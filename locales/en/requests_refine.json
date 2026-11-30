@@ -1,0 +1,384 @@
+{
+  "requests.refine": {
+    "value": "Refine",
+    "description": "Requests area. Name of the button and panel that narrow the movie list by genre, years, theme and more. One short word."
+  },
+  "requests.refine_show": {
+    "value": "Show results",
+    "description": "Requests area, Refine panel. Button that closes the panel and shows the matching movies."
+  },
+  "requests.refine_clear": {
+    "value": "Clear all",
+    "description": "Requests area, Refine panel. Button that removes every filter at once."
+  },
+  "requests.refine_hint": {
+    "value": "Change with Left and Right. OK shows every choice.",
+    "description": "Requests area, Refine panel. One-line hint under the list of filters."
+  },
+  "requests.filter_rating": {
+    "value": "Rating",
+    "description": "Requests area, Refine panel. Name of the control that sets a minimum audience score. One short word."
+  },
+  "requests.rating_any": {
+    "value": "Any rating",
+    "description": "Requests area, Refine panel. Choice that sets no minimum score."
+  },
+  "requests.rating_min": {
+    "value": "{score}+",
+    "description": "Requests area, Refine panel. A minimum score, such as 7+ or 6.5+. Keep the plus sign.",
+    "args": {
+      "score": "str"
+    }
+  },
+  "requests.rating_few_votes": {
+    "value": "Hide titles with few votes",
+    "description": "Requests area, Refine panel. Switch that leaves out movies that only a handful of people have rated."
+  },
+  "requests.filter_watched": {
+    "value": "Watched",
+    "description": "Requests area, Refine panel. Name of the control that hides or shows titles already watched. One short word."
+  },
+  "requests.watched_hidden": {
+    "value": "Hidden",
+    "description": "Requests area, Refine panel. Value of the Watched control: watched titles are left out of the lists."
+  },
+  "requests.watched_shown": {
+    "value": "Shown",
+    "description": "Requests area, Refine panel. Value of the Watched control: watched titles stay in the lists, marked with a small check."
+  },
+  "requests.moods": {
+    "value": "Moods",
+    "description": "Requests area. Heading of the row of ready-made searches, such as Whodunits or Road trips."
+  },
+  "requests.moods_all": {
+    "value": "All themes",
+    "description": "Requests area, Moods row. Last card; opens the full list of themes."
+  },
+  "requests.moods_all_sub": {
+    "value": "{count} to choose from",
+    "description": "Requests area, Moods row. Second line of the All themes card.",
+    "args": {
+      "count": "str"
+    }
+  },
+  "requests.mood_sub": {
+    "value": "{genre} + {theme}",
+    "description": "Requests area, Moods row. Second line of a mood card: the genre and the theme it searches for, such as Comedy + Caper.",
+    "args": {
+      "genre": "str",
+      "theme": "str"
+    }
+  },
+  "requests.moodcard_caper": {
+    "value": "Capers",
+    "description": "Requests area, Moods row. Name of a ready-made search card: a light crime story about a clever scheme. Short."
+  },
+  "requests.moodcard_heist": {
+    "value": "Heists",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies about a robbery being planned and carried out. Short."
+  },
+  "requests.moodcard_noir": {
+    "value": "Noir",
+    "description": "Requests area, Moods row. Name of a ready-made search card: dark, moody crime stories. Short."
+  },
+  "requests.moodcard_whodunit": {
+    "value": "Whodunits",
+    "description": "Requests area, Moods row. Name of a ready-made search card: mysteries where the culprit is found at the end. Short."
+  },
+  "requests.moodcard_time": {
+    "value": "Time travel",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies about travelling to the past or future. Short."
+  },
+  "requests.moodcard_dark": {
+    "value": "Dark comedies",
+    "description": "Requests area, Moods row. Name of a ready-made search card: comedies with a grim sense of humour. Short."
+  },
+  "requests.moodcard_road": {
+    "value": "Road trips",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies about a journey by car. Short."
+  },
+  "requests.moodcard_true": {
+    "value": "True stories",
+    "description": "Requests area, Moods row. Name of a ready-made search card: dramas based on real events. Short."
+  },
+  "requests.moodcard_coming": {
+    "value": "Coming of age",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies about growing up. Short."
+  },
+  "requests.moodcard_survival": {
+    "value": "Survival",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies about staying alive against the odds. Short."
+  },
+  "requests.moodcard_haunted": {
+    "value": "Haunted houses",
+    "description": "Requests area, Moods row. Name of a ready-made search card: horror movies set in a house with ghosts. Short."
+  },
+  "requests.moodcard_spy": {
+    "value": "Spy games",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies about secret agents. Short."
+  },
+  "requests.moodcard_xmas": {
+    "value": "Christmas",
+    "description": "Requests area, Moods row. Name of a ready-made search card: movies set around Christmas. Short."
+  },
+  "requests.family_capers": {
+    "value": "Capers and crime",
+    "description": "Requests area, Refine panel. Name of a group of themes: heists, schemes, detectives and courtrooms. Short."
+  },
+  "requests.family_laughs": {
+    "value": "Laughs",
+    "description": "Requests area, Refine panel. Name of a group of themes: kinds of comedy. Short."
+  },
+  "requests.family_mind": {
+    "value": "Mind-benders",
+    "description": "Requests area, Refine panel. Name of a group of themes: time, machines and twists. Short."
+  },
+  "requests.family_thrills": {
+    "value": "Thrills",
+    "description": "Requests area, Refine panel. Name of a group of themes: action, danger and survival. Short."
+  },
+  "requests.family_scares": {
+    "value": "Scares",
+    "description": "Requests area, Refine panel. Name of a group of themes: horror in its many forms. Short."
+  },
+  "requests.family_real": {
+    "value": "Real life",
+    "description": "Requests area, Refine panel. Name of a group of themes: true stories, history and everyday life. Short."
+  },
+  "requests.family_places": {
+    "value": "Places",
+    "description": "Requests area, Refine panel. Name of a group of themes: where the story is set. Short."
+  },
+  "requests.family_times": {
+    "value": "Times",
+    "description": "Requests area, Refine panel. Name of a group of themes: the season or era of the story. Short."
+  },
+  "requests.theme_caper": {
+    "value": "Caper",
+    "description": "Requests area, Refine panel. Name of a movie theme: a light crime story about a clever scheme. Short."
+  },
+  "requests.theme_con_artist": {
+    "value": "Con artist",
+    "description": "Requests area, Refine panel. Name of a movie theme: a trickster who cheats people. Short."
+  },
+  "requests.theme_gangster": {
+    "value": "Gangster",
+    "description": "Requests area, Refine panel. Name of a movie theme: organised crime. Short."
+  },
+  "requests.theme_parody": {
+    "value": "Parody",
+    "description": "Requests area, Refine panel. Name of a movie theme: a comedy that imitates another genre. Short."
+  },
+  "requests.theme_mockumentary": {
+    "value": "Mockumentary",
+    "description": "Requests area, Refine panel. Name of a movie theme: a comedy made to look like a documentary. Short."
+  },
+  "requests.theme_slapstick": {
+    "value": "Slapstick",
+    "description": "Requests area, Refine panel. Name of a movie theme: physical comedy. Short."
+  },
+  "requests.theme_culture_clash": {
+    "value": "Culture clash",
+    "description": "Requests area, Refine panel. Name of a movie theme: people from different backgrounds meeting. Short."
+  },
+  "requests.theme_time_loop": {
+    "value": "Time loop",
+    "description": "Requests area, Refine panel. Name of a movie theme: a day that repeats. Short."
+  },
+  "requests.theme_robots": {
+    "value": "Robots",
+    "description": "Requests area, Refine panel. Name of a movie theme: robots and machines. Short."
+  },
+  "requests.theme_parallel_world": {
+    "value": "Parallel world",
+    "description": "Requests area, Refine panel. Name of a movie theme: another version of the world. Short."
+  },
+  "requests.theme_simulation": {
+    "value": "Simulation",
+    "description": "Requests area, Refine panel. Name of a movie theme: a world that turns out to be a simulation. Short."
+  },
+  "requests.theme_twist_ending": {
+    "value": "Twist ending",
+    "description": "Requests area, Refine panel. Name of a movie theme: a surprising final turn. Short."
+  },
+  "requests.theme_disaster": {
+    "value": "Disaster",
+    "description": "Requests area, Refine panel. Name of a movie theme: a catastrophe such as a flood or an earthquake. Short."
+  },
+  "requests.theme_car_chase": {
+    "value": "Car chase",
+    "description": "Requests area, Refine panel. Name of a movie theme: pursuit by car. Short."
+  },
+  "requests.theme_hostage": {
+    "value": "Hostage",
+    "description": "Requests area, Refine panel. Name of a movie theme: people held captive. Short."
+  },
+  "requests.theme_treasure_hunt": {
+    "value": "Treasure hunt",
+    "description": "Requests area, Refine panel. Name of a movie theme: a search for hidden treasure. Short."
+  },
+  "requests.theme_vampire": {
+    "value": "Vampire",
+    "description": "Requests area, Refine panel. Name of a movie theme: vampires. Short."
+  },
+  "requests.theme_possession": {
+    "value": "Possession",
+    "description": "Requests area, Refine panel. Name of a movie theme: a person taken over by a spirit. Short."
+  },
+  "requests.theme_folk_horror": {
+    "value": "Folk horror",
+    "description": "Requests area, Refine panel. Name of a movie theme: horror rooted in rural traditions and rituals. Short."
+  },
+  "requests.theme_creature": {
+    "value": "Creature",
+    "description": "Requests area, Refine panel. Name of a movie theme: a monster or creature feature. Short."
+  },
+  "requests.theme_biography": {
+    "value": "Biography",
+    "description": "Requests area, Refine panel. Name of a movie theme: the life story of a real person. Short."
+  },
+  "requests.theme_sports": {
+    "value": "Sports",
+    "description": "Requests area, Refine panel. Name of a movie theme: sports and athletes. Short."
+  },
+  "requests.theme_historical": {
+    "value": "Historical",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set in a real past. Short."
+  },
+  "requests.theme_war": {
+    "value": "War",
+    "description": "Requests area, Refine panel. Name of a movie theme: war and soldiers. Short."
+  },
+  "requests.theme_music": {
+    "value": "Music",
+    "description": "Requests area, Refine panel. Name of a movie theme: musicians and music-making. Short."
+  },
+  "requests.theme_journalism": {
+    "value": "Journalism",
+    "description": "Requests area, Refine panel. Name of a movie theme: reporters and newsrooms. Short."
+  },
+  "requests.theme_family_drama": {
+    "value": "Family drama",
+    "description": "Requests area, Refine panel. Name of a movie theme: family relationships. Short."
+  },
+  "requests.theme_halloween": {
+    "value": "Halloween",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set around Halloween. Short."
+  },
+  "requests.theme_summer": {
+    "value": "Summer",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set in summer. Short."
+  },
+  "requests.theme_world_war_ii": {
+    "value": "World War II",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set during the Second World War. Short."
+  },
+  "requests.theme_cold_war": {
+    "value": "Cold War",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set during the Cold War. Short."
+  },
+  "requests.theme_medieval": {
+    "value": "Medieval",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set in the Middle Ages. Short."
+  },
+  "requests.theme_victorian": {
+    "value": "Victorian era",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set in 19th-century Britain. Short."
+  },
+  "requests.theme_eighties": {
+    "value": "The 1980s",
+    "description": "Requests area, Refine panel. Name of a movie theme: stories set in the 1980s. Short."
+  },
+  "requests.theme_space": {
+    "value": "Space",
+    "description": "Requests area, Refine panel. Name of a movie theme: outer space. Short."
+  },
+  "requests.theme_small_town": {
+    "value": "Small town",
+    "description": "Requests area, Refine panel. Name of a movie theme: a small town setting. Short."
+  },
+  "requests.theme_big_city": {
+    "value": "Big city",
+    "description": "Requests area, Refine panel. Name of a movie theme: a big city setting. Short."
+  },
+  "requests.theme_island": {
+    "value": "Island",
+    "description": "Requests area, Refine panel. Name of a movie theme: an island setting. Short."
+  },
+  "requests.theme_high_school": {
+    "value": "High school",
+    "description": "Requests area, Refine panel. Name of a movie theme: a high school setting. Short."
+  },
+  "requests.theme_ocean": {
+    "value": "Ocean",
+    "description": "Requests area, Refine panel. Name of a movie theme: the sea. Short."
+  },
+  "requests.theme_wild_west": {
+    "value": "Wild West",
+    "description": "Requests area, Refine panel. Name of a movie theme: the American frontier. Short."
+  },
+  "requests.theme_snowbound": {
+    "value": "Snowbound",
+    "description": "Requests area, Refine panel. Name of a movie theme: snow and winter isolation. Short."
+  },
+  "requests.theme_jungle": {
+    "value": "Jungle",
+    "description": "Requests area, Refine panel. Name of a movie theme: a jungle setting. Short."
+  },
+  "requests.narrow": {
+    "value": "Add a theme or a rating to narrow the list",
+    "description": "Requests area, results. Shown at the end of a very long list of matches, as a hint to filter further."
+  },
+  "requests.sort_voted": {
+    "value": "Most voted",
+    "description": "Requests area, sort choices. Orders movies by how many people rated them."
+  },
+  "requests.score_imdb": {
+    "value": "IMDb {score}",
+    "description": "Requests area, under a poster. The IMDb audience score out of 10, such as IMDb 7.8. Keep IMDb.",
+    "args": {
+      "score": "str"
+    }
+  },
+  "requests.score_rt": {
+    "value": "RT {score}%",
+    "description": "Requests area, under a poster. The Rotten Tomatoes critics score as a percentage, such as RT 98%. RT is short for Rotten Tomatoes.",
+    "args": {
+      "score": "str"
+    }
+  },
+  "requests.score_imdb_long": {
+    "value": "IMDb {score}/10",
+    "description": "Requests area, title page. The IMDb audience score out of 10, such as IMDb 7.1/10. Keep IMDb.",
+    "args": {
+      "score": "str"
+    }
+  },
+  "requests.score_rt_long": {
+    "value": "Rotten Tomatoes {score}%",
+    "description": "Requests area, title page. The Rotten Tomatoes critics score as a percentage, such as Rotten Tomatoes 79%. Keep the name Rotten Tomatoes.",
+    "args": {
+      "score": "str"
+    }
+  },
+  "requests.open_title": {
+    "value": "Open",
+    "description": "Requests area, poster menu. Opens the title page of the movie or show."
+  },
+  "requests.mark_watched": {
+    "value": "Mark watched",
+    "description": "Requests area, poster menu and title page. Records that the viewer has already seen this title, so it is left out of the lists."
+  },
+  "requests.watched_undo": {
+    "value": "Undo watched",
+    "description": "Requests area, poster menu and title page. Takes back Mark watched."
+  },
+  "requests.not_interested": {
+    "value": "Not interested",
+    "description": "Requests area, poster menu and title page. Hides this title from the lists because the viewer does not want it suggested."
+  },
+  "requests.interested_again": {
+    "value": "Interested again",
+    "description": "Requests area, poster menu and title page. Takes back Not interested."
+  }
+}
