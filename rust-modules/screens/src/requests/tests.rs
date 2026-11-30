@@ -247,7 +247,7 @@ fn seats(out: &[Stamped<ReqHost>], elem: u32) -> bool {
 fn combined_filters_use_one_preview_and_page_the_full_grid() {
     let mut h = Harness::new(vec![1]);
     let filter = Browse { genre: Some(35), keywords: vec![10051, 10123], from: Some(1920), to: Some(1929),
-        language: Some("fr"), runtime_min: Some(1), runtime_max: Some(90) };
+        language: Some("fr"), runtime_min: Some(1), runtime_max: Some(90), ..Browse::default() };
     let out = with_fx(&mut h, |s, fx| s.set_filter(filter.clone(), fx));
     let preview_gen = h.screen.browse_gen;
     assert!(matches!(app(&out).as_slice(), [AppFx::Requests(RequestsCmd::Browse {

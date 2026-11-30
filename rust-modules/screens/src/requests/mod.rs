@@ -405,7 +405,8 @@ impl RequestsScreen {
             }
             RequestsReply::ProgressList { gen, kind, result } => self.progress.land(gen, kind, result),
             RequestsReply::Detail { .. } | RequestsReply::Requested { .. } | RequestsReply::Stills { .. }
-            | RequestsReply::Trailer { .. } | RequestsReply::Progress { .. } => false,
+            | RequestsReply::Trailer { .. } | RequestsReply::Progress { .. } | RequestsReply::Scores { .. }
+            | RequestsReply::Watched(_) | RequestsReply::Marked { .. } => false,
         };
         if changed {
             self.rev = self.rev.wrapping_add(1);

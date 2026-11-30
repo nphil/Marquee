@@ -12,7 +12,9 @@
 //! A request is never sent blind: [`Seerr::request`] reads the title's status first and answers
 //! `AlreadyRequested` when Seerr (or Pulsarr, which asks for every Watchlist add) already has it.
 use super::*;
-use plx_plex::plex::seerr::{Browse, CurlTransport, Kind, Seerr, SeerrError, Shelf, Sort};
+use plx_plex::plex::discover_titles::WatchedSet;
+use plx_plex::plex::seerr::{Browse, CurlTransport, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
+use std::sync::{Arc, Mutex};
 use plx_plex::plex::ServerId;
 use plx_plex::plex::seerr_cache::{self, Hub, Key, Login, Part, Piece, Sink, Work};
 use plx_plex::plex::session::SeerrChange;
@@ -85,6 +87,7 @@ enum SeerrJob {
     Browse { filter: Browse, sort: Sort, page: u32, gen: u32 },
     Genres,
     Keywords { query: String, page: u32, gen: u32 },
+    Scores { kind: Kind, tmdb: u32 },
 }
 
 impl SeerrJob {
@@ -99,6 +102,7 @@ impl SeerrJob {
             Self::Browse { gen, sort, page, .. } => RequestsReply::Browse { gen, sort, page, result: Err(error) },
             Self::Genres => RequestsReply::Genres(Err(error)),
             Self::Keywords { gen, page, .. } => RequestsReply::Keywords { gen, page, result: Err(error) },
+            Self::Scores { kind, tmdb } => RequestsReply::Scores { kind, tmdb, scores: Scores::default() },
         }
     }
 
@@ -155,6 +159,15 @@ impl SeerrJob {
             }
             Self::Genres => RequestsReply::Genres(seerr.genres()),
             Self::Keywords { query, page, gen } => RequestsReply::Keywords { gen, page, result: seerr.keywords(&query, page) },
+            Self::Scores { kind, tmdb } => {
+                let seerr_scores = seerr.scores(kind, tmdb).unwrap_or_default();
+                let scores = if scores_complete(&seerr_scores) {
+                    seerr_scores
+                } else {
+                    discover_scores(kind, tmdb).map_or(seerr_scores, |discover| merge_scores(seerr_scores, discover))
+                };
+                RequestsReply::Scores { kind, tmdb, scores }
+            }
         }
     }
 }
@@ -185,6 +198,108 @@ fn run(job: SeerrJob, reply: Sender<RequestsReply>) {
 fn say(reply: &Sender<RequestsReply>, answer: RequestsReply) {
     let _ = reply.send(answer);
     plx_machine::idle::invalidate();
+}
+
+/// The seated account's plex.tv client, or `None` when nobody is signed in to plex.tv.
+fn account_client() -> Option<plx_plex::plex::account::AccountClient> {
+    let user = plx_plex::plex::session::current()?;
+    let credential = plx_plex::plex::session::plex_tv_credential(&user)?;
+    let client_id = plx_plex::plex::session::peek().client_id.clone();
+    Some(plx_plex::plex::account::AccountClient::new(&client_id, Some(&credential)))
+}
+
+/// The seated profile's title feedback; the default when nobody is seated.
+fn seated_feedback() -> plx_plex::plex::session::TitleFeedback {
+    plx_plex::plex::session::own_title_feedback(&plx_plex::plex::session::peek(), &plx_plex::plex::session::current_seat())
+}
+
+/// How long the watched set is held before plex.tv is read again.
+const WATCHED_TTL_SECS: u64 = 15 * 60;
+
+type WatchedHeld = Option<(u64, Arc<WatchedSet>)>;
+
+/// The watched set, one per process.
+static WATCHED: Mutex<WatchedHeld> = Mutex::new(None);
+
+fn watched_held(slot: &Mutex<WatchedHeld>, now: u64) -> Option<Arc<WatchedSet>> {
+    let held = slot.lock().unwrap_or_else(|e| e.into_inner());
+    held.as_ref().filter(|(at, _)| now.saturating_sub(*at) < WATCHED_TTL_SECS).map(|(_, set)| set.clone())
+}
+
+fn watched_keep(slot: &Mutex<WatchedHeld>, now: u64, set: Arc<WatchedSet>) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, set));
+}
+
+fn watched_clear(slot: &Mutex<WatchedHeld>) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Seerr's scores with the gaps filled from plex.tv's discover scores.
+fn merge_scores(seerr: Scores, discover: Scores) -> Scores {
+    Scores {
+        imdb: seerr.imdb.or(discover.imdb),
+        rt_critic: seerr.rt_critic.or(discover.rt_critic),
+        rt_audience: seerr.rt_audience.or(discover.rt_audience),
+        tmdb: seerr.tmdb.or(discover.tmdb),
+    }
+}
+
+/// Whether Seerr's answer already holds the two scores the page leads with.
+fn scores_complete(scores: &Scores) -> bool {
+    scores.imdb.is_some() || scores.rt_critic.is_some()
+}
+
+fn discover_scores(kind: Kind, tmdb: u32) -> Option<Scores> {
+    let account = account_client()?;
+    let mut transport = account.discover_transport();
+    account.lookup(kind, tmdb, &mut transport).ok().flatten().map(|matched| matched.scores)
+}
+
+/// The movies the account has watched: held for a while, read on its own worker on a miss.
+fn watched_worker(reply: Sender<RequestsReply>) {
+    if let Some(set) = watched_held(&WATCHED, seerr_cache::now()) {
+        say(&reply, RequestsReply::Watched(Some(set)));
+        return;
+    }
+    let back = reply.clone();
+    let spawned = plx_base::task::spawn_small("watched", move || {
+        let read = account_client().and_then(|account| {
+            let mut transport = account.discover_transport();
+            account.watched_movies(&mut transport).ok()
+        });
+        let set = read.map(Arc::new);
+        if let Some(set) = &set {
+            watched_keep(&WATCHED, seerr_cache::now(), set.clone());
+        }
+        say(&reply, RequestsReply::Watched(set));
+    });
+    if !spawned {
+        say(&back, RequestsReply::Watched(None));
+    }
+}
+
+/// Mark a movie watched or unwatched on the account. Shows are not marked here.
+fn mark_worker(kind: Kind, tmdb: u32, watched: bool, reply: Sender<RequestsReply>) {
+    let refused = RequestsReply::Marked { kind, tmdb, watched, written: false };
+    if matches!(kind, Kind::Tv) {
+        say(&reply, refused);
+        return;
+    }
+    let back = reply.clone();
+    let spawned = plx_base::task::spawn_small("mark", move || {
+        let written = account_client().is_some_and(|account| {
+            let mut transport = account.discover_transport();
+            let Ok(Some(found)) = account.lookup(kind, tmdb, &mut transport) else { return false };
+            account.scrobble(&found.hex, watched, &mut transport).is_ok()
+        });
+        if written {
+            watched_clear(&WATCHED);
+        }
+        say(&reply, RequestsReply::Marked { kind, tmdb, watched, written });
+    });
+    if !spawned {
+        say(&back, refused);
+    }
 }
 
 /// Whether a progress call is out. One at a time across the Requests list's chips and a title page's
@@ -281,7 +396,7 @@ struct Listener {
 impl Sink for Listener {
     fn take(&self, piece: Piece) -> bool {
         let answer = match piece {
-            Piece::Ready(rules) => RequestsReply::Ready { rules, art: self.art },
+            Piece::Ready(rules) => RequestsReply::Ready { rules, art: self.art, feedback: seated_feedback() },
             Piece::Mine(mine) => RequestsReply::Mine { skip: 0, result: Ok((mine.items, mine.more)) },
             Piece::Shelf(shelf, page) => RequestsReply::Shelf { shelf, page: 1, result: Ok(page) },
             Piece::Lost(Part::Mine, error) => RequestsReply::Mine { skip: 0, result: Err(error) },
@@ -470,6 +585,15 @@ impl Bridge {
             RequestsCmd::Keywords { query, page, gen, reply } => run(SeerrJob::Keywords { query, page, gen }, reply),
             RequestsCmd::Progress { order, reply } => progress_worker(ProgressJob::Title(order), reply),
             RequestsCmd::ProgressList { gen, kind, reply } => progress_worker(ProgressJob::List { gen, kind }, reply),
+            RequestsCmd::Scores { kind, tmdb, reply } => run(SeerrJob::Scores { kind, tmdb }, reply),
+            RequestsCmd::Watched { reply } => watched_worker(reply),
+            RequestsCmd::Mark { kind, tmdb, watched, reply } => mark_worker(kind, tmdb, watched, reply),
+            RequestsCmd::Feedback(feedback) => {
+                let Some(write) = plx_plex::plex::session::ProfileWrite::capture() else { return };
+                let _ = plx_base::storage_worker::submit_retained(move || {
+                    plx_plex::plex::session::persist_profile_title_feedback(&write, &feedback);
+                });
+            }
         }
     }
 
@@ -528,5 +652,29 @@ impl Bridge {
                 warm.tries = 0;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watched_cache_hits_expires_and_clears() {
+        let slot = Mutex::new(None);
+        assert!(watched_held(&slot, 100).is_none());
+        watched_keep(&slot, 100, Arc::new(WatchedSet::new()));
+        assert!(watched_held(&slot, 100 + WATCHED_TTL_SECS - 1).is_some());
+        assert!(watched_held(&slot, 100 + WATCHED_TTL_SECS).is_none());
+        watched_clear(&slot);
+        assert!(watched_held(&slot, 100).is_none());
+    }
+
+    #[test]
+    fn seerr_scores_win_and_discover_fills_gaps() {
+        let seerr = Scores { imdb: Some(78), ..Scores::default() };
+        let discover = Scores { imdb: Some(50), rt_critic: Some(90), ..Scores::default() };
+        let merged = merge_scores(seerr, discover);
+        assert_eq!((merged.imdb, merged.rt_critic), (Some(78), Some(90)));
     }
 }

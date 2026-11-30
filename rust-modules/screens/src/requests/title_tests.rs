@@ -22,7 +22,7 @@ fn page(kind: Kind, have: Have, requested: bool, seasons: Vec<Season>, rules: Ru
     t.kind = kind;
     t.state = MediaState { have, downloading: false };
     TitlePage {
-        detail: Detail { title: t, minutes: 100, genres: vec!["Drama".into()], seasons, requested, plex: None, info: Default::default() },
+        detail: Detail { title: t, minutes: 100, genres: vec!["Drama".into()], keywords: Vec::new(), seasons, requested, plex: None, info: Default::default() },
         plex: None,
         rules,
         art: None,

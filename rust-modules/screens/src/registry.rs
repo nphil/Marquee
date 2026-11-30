@@ -134,6 +134,17 @@ pub enum RequestsCmd {
     Progress { order: plx_plex::plex::progress::Order, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// The whole Radarr or Sonarr queue, for the chips on the viewer's requests; `Busy` as above.
     ProgressList { gen: u32, kind: plx_plex::plex::seerr::Kind, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The scores of one title (IMDb and Rotten Tomatoes) for the caption under a focused poster and for
+    /// the title page. The driver answers with an empty set when no source knows the title.
+    Scores { kind: plx_plex::plex::seerr::Kind, tmdb: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The movies the account has watched, from plex.tv's watch history, for hiding them. Held by the
+    /// driver for a while, so asking again on every page open is cheap.
+    Watched { reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// Mark a movie watched (or unwatched) on the plex.tv account. The viewer's own record is the
+    /// page's: this only reaches the account, and says in the reply whether the account took it.
+    Mark { kind: plx_plex::plex::seerr::Kind, tmdb: u32, watched: bool, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The page's title feedback changed: save the whole record in the seated profile.
+    Feedback(plx_plex::plex::session::TitleFeedback),
 }
 
 /// A title's page as the Requests page shows it: Seerr's facts and, when Plex has it on a server
@@ -150,8 +161,13 @@ pub struct TitlePage {
 
 /// One answer of the Seerr driver.
 pub enum RequestsReply {
-    /// Signed in: the server's request rules, and the Plex server whose photo proxy fetches posters.
-    Ready { rules: plx_plex::plex::seerr::Rules, art: Option<plx_plex::plex::ServerId> },
+    /// Signed in: the server's request rules, the Plex server whose photo proxy fetches posters and what
+    /// this profile has marked (watched, not interested) on earlier visits.
+    Ready {
+        rules: plx_plex::plex::seerr::Rules,
+        art: Option<plx_plex::plex::ServerId>,
+        feedback: plx_plex::plex::session::TitleFeedback,
+    },
     Shelf {
         shelf: plx_plex::plex::seerr::Shelf,
         page: u32,
@@ -188,6 +204,12 @@ pub enum RequestsReply {
     Progress { gen: u32, step: plx_plex::plex::progress::Step, outcome: plx_plex::plex::progress::Outcome },
     /// One Radarr or Sonarr queue read for the Mine row's chips.
     ProgressList { gen: u32, kind: plx_plex::plex::seerr::Kind, result: Result<Vec<plx_plex::plex::progress::Live>, plx_plex::plex::progress::Fail> },
+    /// One title's scores; empty when no source holds any.
+    Scores { kind: plx_plex::plex::seerr::Kind, tmdb: u32, scores: plx_plex::plex::seerr::Scores },
+    /// The movies the account watched, or `None` when plex.tv could not be read.
+    Watched(Option<std::sync::Arc<plx_plex::plex::discover_titles::WatchedSet>>),
+    /// Whether the plex.tv account took a mark (informational: the profile's own record is already saved).
+    Marked { kind: plx_plex::plex::seerr::Kind, tmdb: u32, watched: bool, written: bool },
 }
 
 /// The plain words for why a call to Seerr did not go through; the Settings page and the Requests

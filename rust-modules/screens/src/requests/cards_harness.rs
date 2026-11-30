@@ -35,6 +35,8 @@ pub(crate) fn title(tmdb: u32) -> Title {
         backdrop: String::new(),
         overview: String::new(),
         state: MediaState::default(),
+        rating_tenths: 0,
+        votes: 0,
     }
 }
 

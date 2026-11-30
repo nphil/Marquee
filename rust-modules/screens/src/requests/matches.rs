@@ -73,6 +73,7 @@ pub(super) fn sort_label(sort: Sort) -> &'static str {
         Sort::Popular => msg::requests_sort_popular(),
         Sort::TopRated => msg::requests_sort_rated(),
         Sort::Newest => msg::requests_sort_released(),
+        Sort::MostVoted => msg::requests_sort_voted(),
     }
 }
 
