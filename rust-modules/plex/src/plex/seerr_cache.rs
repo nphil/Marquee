@@ -687,6 +687,8 @@ mod tests {
             backdrop: String::new(),
             overview: String::new(),
             state: MediaState { have, downloading: false },
+            rating_tenths: 0,
+            votes: 0,
         }
     }
 

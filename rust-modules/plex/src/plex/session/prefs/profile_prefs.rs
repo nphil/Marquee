@@ -42,6 +42,7 @@ use crate::plex::session::{
     SubtitlePosition, SubtitleSize, SubtitleTone, UnderPosters,
 };
 use crate::plex::AudioEnhancements;
+use super::title_feedback::TitleFeedback;
 use serde::{Deserialize, Serialize};
 
 /// One profile's own setting values; `None` is "this profile has no value of its own".
@@ -99,6 +100,10 @@ pub struct ProfilePrefs {
     /// [`Setting`]: no legacy key, and absent reads as none.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
     pub rewatch_hidden: Option<Vec<RewatchHide>>,
+    /// What this profile did with titles on the Requests page. Not a [`Setting`]: no legacy key,
+    /// and absent reads as an empty record. Unreadable reads as absent.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
+    pub title_feedback: Option<TitleFeedback>,
 }
 
 /// A show whose next-episode entry the profile removed: the show's catalog id (24 hex digits) and
@@ -265,6 +270,36 @@ pub fn put_own_rewatch_hidden(records: &mut Vec<ProfilePrefsRecord>, user: &str,
     true
 }
 
+/// The title feedback of the profile `seat` names. Nobody seated: none.
+pub fn own_title_feedback(session: &Session, seat: &Seat) -> TitleFeedback {
+    match seat {
+        Seat::Seated { user, stamp } => {
+            own_prefs(&session.prefs.profile_prefs, user, stamp).and_then(|p| p.title_feedback.clone()).unwrap_or_default()
+        }
+        Seat::Unseated => TitleFeedback::default(),
+    }
+}
+
+/// [`put_own_tour_seen`] for the whole title-feedback record: the same refusals (an empty stamp, a
+/// record the profile already holds) and pruning; a default record is stored as no record.
+pub fn put_own_title_feedback(records: &mut Vec<ProfilePrefsRecord>, user: &str, stamp: &str, feedback: &TitleFeedback) -> bool {
+    if stamp.is_empty() {
+        return false;
+    }
+    let held = own_prefs(records, user, stamp).and_then(|p| p.title_feedback.as_ref());
+    if held.unwrap_or(&TitleFeedback::default()) == feedback {
+        return false;
+    }
+    records.prune_foreign(stamp);
+    let at = records.position_of(user, stamp).unwrap_or_else(|| {
+        records.push(ProfilePrefsRecord { user: user.to_string(), account: stamp.to_string(), ..Default::default() });
+        records.len() - 1
+    });
+    records[at].prefs.title_feedback = (!feedback.is_default()).then(|| feedback.clone());
+    records.prune_empty();
+    true
+}
+
 /// What a profile reads for [`HudSelectionPref`]: its own pick, else the legacy install-wide key; empty is the
 /// built-in. [`effective`]'s counterpart for a `String` value, which no [`Setting`] can carry.
 pub fn effective_hud(legacy: &Preferences, own: Option<&ProfilePrefs>) -> String {
@@ -411,6 +446,11 @@ pub fn persist_profile_tour_seen(w: &ProfileWrite) -> bool {
 /// [`persist_profile_tour_seen`] for one removed next-episode entry, under the same guards.
 pub fn persist_profile_rewatch_hide(w: &ProfileWrite, hide: &RewatchHide) -> bool {
     persist_profile_with(w, |records| put_own_rewatch_hidden(records, &w.user, &w.stamp, hide))
+}
+
+/// [`persist_profile_rewatch_hide`] for the whole title-feedback record, under the same guards.
+pub fn persist_profile_title_feedback(w: &ProfileWrite, feedback: &TitleFeedback) -> bool {
+    persist_profile_with(w, |records| put_own_title_feedback(records, &w.user, &w.stamp, feedback))
 }
 
 /// The read-modify-write both doors share: `put` edits the record list and says whether it changed.

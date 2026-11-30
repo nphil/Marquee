@@ -10,6 +10,7 @@ use super::super::{
 };
 use super::profile_prefs::*;
 use super::{Fallback, Parse, Preferences, Scope, Setting, DESCRIPTORS};
+use super::title_feedback::TitleFeedback;
 use crate::plex::session::test_support::STAMP;
 use crate::plex::AudioEnhancements;
 use serde_json::{json, Value};
@@ -70,11 +71,13 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         hud_selection: Some("com.example.hud".into()),
         tour_seen: Some(true),
         rewatch_hidden: Some(vec![RewatchHide { guid: "5d776831151a1a001f4d2a1b".into(), viewed_at: 1 }]),
+        title_feedback: Some(TitleFeedback { show_watched: true, ..TitleFeedback::default() }),
     };
     let mut fields: BTreeSet<String> = serde_json::to_value(&full).unwrap().as_object().unwrap().keys().cloned().collect();
     // Not settings: no legacy install key to fall back to, so no descriptor row.
     assert!(fields.remove("tour_seen"));
     assert!(fields.remove("rewatch_hidden"));
+    assert!(fields.remove("title_feedback"));
     let rows: BTreeSet<String> = DESCRIPTORS
         .iter()
         .filter(|d| d.fallback == Fallback::LegacyInstallKey)

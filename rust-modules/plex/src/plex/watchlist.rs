@@ -170,6 +170,25 @@ fn permit_write(method: &str, devtriggers_build: bool, armed: bool, live: bool) 
     Ok(())
 }
 
+/// The gate every write to the discover provider passes ([`permit_write`] with the live state read):
+/// a refusal is logged by endpoint shape and remembered for [`last_write_refused`], a write that
+/// may go out clears that. `Ok` says whether the owner's live switch is what let a dev build write.
+pub(super) fn write_gate(method: &str, url: &str, who: &str) -> Result<bool, WatchlistError> {
+    let dev = cfg!(feature = "devtriggers");
+    let (armed, live) = (stand_in_armed(), live_armed());
+    if let Err(e) = permit_write(method, dev, armed, live) {
+        plx_base::eventlog::log(&format!(
+            "{who}: {method} {} refused (dev build: neither the discover stand-in nor the live switch is armed)",
+            endpoint_shape(url)));
+        LAST_WRITE_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+        return Err(e);
+    }
+    if method == "PUT" {
+        LAST_WRITE_REFUSED.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(dev && live && !armed)
+}
+
 /// Was the LAST write this process tried refused by the dev-build failsafe? Set by a refusal,
 /// cleared by a write that went out. Only a `devtriggers` build refuses, so a release build always
 /// answers `false`; the Watchlist page's debug cue reads it (the app feed polls it under
@@ -339,15 +358,7 @@ impl AccountClient {
             if req.method == "GET" && !discover_read_allowed(&req.url) {
                 return Err(WatchlistError::Refused);
             }
-            let dev = cfg!(feature = "devtriggers");
-            let (armed, live) = (stand_in_armed(), live_armed());
-            if let Err(e) = permit_write(req.method, dev, armed, live) {
-                plx_base::eventlog::log(&format!(
-                    "watchlist: {} {} refused (dev build: neither the discover stand-in nor the live switch is armed)",
-                    req.method, endpoint_shape(&req.url)));
-                LAST_WRITE_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
-                return Err(e);
-            }
+            let live_write = write_gate(req.method, &req.url, "watchlist")?;
             let headers = request_headers(self, req);
             let write = req.method == "PUT";
             let body = write.then_some(b"".as_slice());
@@ -355,12 +366,11 @@ impl AccountClient {
                 plx_net::net::API, false, None, None);
             note_response_contact(&req.url, &response);
             if write {
-                LAST_WRITE_REFUSED.store(false, std::sync::atomic::Ordering::Relaxed);
                 let status = match &response {
                     Ok(r) => Ok(r.status),
                     Err(f) => f.status.ok_or(()),
                 };
-                plx_base::eventlog::log(&write_line(&req.url, status, dev && live && !armed));
+                plx_base::eventlog::log(&write_line(&req.url, status, live_write));
             }
             match response {
                 Ok(r) => Ok(WatchResponse { status: r.status, body: r.body, etag: r.etag }),

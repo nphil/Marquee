@@ -193,6 +193,28 @@ fn sign_out_then_in_reads_the_legacy_values() {
     assert_eq!(stored_effective::<SkipIntervalPref>(&next, &seat), SkipInterval::Seconds30);
 }
 
+/// The Requests page's title feedback lives in `profile_prefs`, so a sign-out erases it with the
+/// credentials: nothing of what a profile marked watched or not interested reaches the next account.
+#[test]
+fn sign_out_erases_the_title_feedback() {
+    let mut backend = helper();
+    let mut transport = |request: Request| Ok(backend.dispatch(request));
+    let mut session = rich();
+    let stamp = crate::plex::grant::account_key(&session.account_token);
+    let mut feedback = crate::plex::session::TitleFeedback::default();
+    assert!(feedback.record(603, crate::plex::seerr::Kind::Movie, crate::plex::session::Signal::NotInterested, 7));
+    assert!(super::prefs::put_own_title_feedback(&mut session.prefs.profile_prefs, "u-7", &stamp, &feedback));
+    assert!(matches!(
+        persistence::commit_session_with(&session, false, SaveAuthority::FreshReauthentication, 4, &mut transport),
+        persistence::CanonicalCommit::Durable { .. }));
+    let stored = stored_public(&mut transport);
+    assert!(stored.preferences["profile_prefs"][0]["prefs"].get("title_feedback").is_some(), "control: the record is stored");
+
+    assert!(matches!(persistence::commit_clear_with(&mut transport), persistence::CanonicalCommit::Durable { .. }));
+    let after = stored_public(&mut transport);
+    assert!(after.preferences.get("profile_prefs").is_none(), "sign-out drops the feedback with the picks");
+}
+
 // ---- item 10: queued edits across a tenure / identity change; revoked writes ----------------
 
 /// Hold the persistence worker on a job so that an edit queued behind it runs only after the

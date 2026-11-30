@@ -215,6 +215,12 @@ pub struct Title {
     pub backdrop: String,
     pub overview: String,
     pub state: MediaState,
+    /// TMDB's `voteAverage` times ten, rounded (78 is 7.8); 0 when absent.
+    #[serde(default)]
+    pub rating_tenths: u16,
+    /// TMDB's `voteCount`.
+    #[serde(default)]
+    pub votes: u32,
 }
 
 impl Title {
@@ -233,6 +239,8 @@ impl Title {
             backdrop: text(v, "backdropPath"),
             overview: text(v, "overview"),
             state: v.get("mediaInfo").map(|info| MediaState::of(info, false)).unwrap_or_default(),
+            rating_tenths: v.get("voteAverage").and_then(Value::as_f64).map_or(0, tenths),
+            votes: u32::try_from(int(v, "voteCount")).unwrap_or(0),
         })
     }
 
@@ -245,6 +253,17 @@ impl Title {
         }
     }
 }
+
+/// A 0-10 score as tenths, clamped to what a score can be.
+pub(super) fn tenths(score: f64) -> u16 {
+    (score * 10.0).round().clamp(0.0, 100.0) as u16
+}
+
+/// Titles with fewer TMDB votes than this have scores too thin to rank by.
+pub const FEW_VOTES: u32 = 300;
+
+/// Most themes a detail carries.
+const KEYWORDS_MAX: usize = 12;
 
 /// A TMDB image at one of its published widths (`w342`, `w780`, `w1280`, `original`); empty
 /// when there is no image.
@@ -331,10 +350,11 @@ pub enum Sort {
     Popular,
     TopRated,
     Newest,
+    MostVoted,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 3] = [Sort::Popular, Sort::TopRated, Sort::Newest];
+    pub const ALL: [Sort; 4] = [Sort::Popular, Sort::TopRated, Sort::Newest, Sort::MostVoted];
 }
 
 /// Filters that Seerr passes to TMDB before paging. Keywords match all selected themes.
@@ -349,6 +369,10 @@ pub struct Browse {
     pub language: Option<&'static str>,
     pub runtime_min: Option<u16>,
     pub runtime_max: Option<u16>,
+    /// The lowest TMDB score to list, in tenths (60, 65, 70, 75, 80).
+    pub min_score: Option<u8>,
+    /// `false` hides titles with fewer than [`FEW_VOTES`] votes, which is the default and no filter.
+    pub few_votes: bool,
 }
 
 impl Browse {
@@ -363,6 +387,7 @@ impl Browse {
             Sort::Popular => "popularity.desc",
             Sort::TopRated => "vote_average.desc",
             Sort::Newest => "primary_release_date.desc",
+            Sort::MostVoted => "vote_count.desc",
         };
         let mut path = format!("/api/v1/discover/movies?page={page}&sortBy={order}");
         if let Some(genre) = self.genre {
@@ -388,6 +413,12 @@ impl Browse {
         }
         if let Some(minutes) = self.runtime_max {
             let _ = write!(path, "&withRuntimeLte={minutes}");
+        }
+        if let Some(score) = self.min_score {
+            let _ = write!(path, "&voteAverageGte={}.{}", score / 10, score % 10);
+        }
+        if !self.few_votes {
+            let _ = write!(path, "&voteCountGte={FEW_VOTES}");
         }
         path
     }
@@ -448,6 +479,8 @@ pub struct Detail {
     pub plex: Option<InPlex>,
     /// What the title's page shows besides the request state: credits, pictures, videos.
     pub info: Info,
+    /// TMDB's themes for the title, at most [`KEYWORDS_MAX`].
+    pub keywords: Vec<Keyword>,
 }
 
 /// A request is open until Seerr declines it or completes it (`DECLINED` 3, `COMPLETED` 5).
@@ -504,6 +537,14 @@ impl Detail {
             requested: !requests.is_empty(),
             plex,
             info: Info::of(v, kind),
+            keywords: v.get("keywords").and_then(Value::as_array).into_iter().flatten()
+                .filter_map(|k| {
+                    let id = u32::try_from(int(k, "id")).ok().filter(|id| *id != 0)?;
+                    let name = text(k, "name");
+                    (!name.trim().is_empty()).then_some(Keyword { id, name })
+                })
+                .take(KEYWORDS_MAX)
+                .collect(),
         })
     }
 
@@ -623,6 +664,45 @@ pub enum SeerrError {
     AlreadyRequested,
     /// Seerr failed (a `5xx`).
     Refused,
+}
+
+/// The scores of one title from the sources that rate it; each may be missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scores {
+    /// IMDb, tenths (78 is 7.8).
+    pub imdb: Option<u16>,
+    /// Rotten Tomatoes critics, percent.
+    pub rt_critic: Option<u8>,
+    pub rt_audience: Option<u8>,
+    /// TMDB, tenths.
+    pub tmdb: Option<u16>,
+}
+
+impl Scores {
+    pub fn is_empty(&self) -> bool {
+        *self == Scores::default()
+    }
+
+    fn percent(v: &Value, key: &str) -> Option<u8> {
+        v.get(key).and_then(Value::as_f64).filter(|p| (0.0..=100.0).contains(p)).map(|p| p.round() as u8)
+    }
+
+    /// `/movie/{id}/ratingscombined`: `{"rt":{"criticsScore","audienceScore"},"imdb":{"criticsScore"}}`.
+    pub fn of_combined(v: &Value) -> Self {
+        let rt = v.get("rt");
+        Self {
+            imdb: v.get("imdb").and_then(|i| i.get("criticsScore")).and_then(Value::as_f64)
+                .filter(|s| (0.0..=10.0).contains(s)).map(tenths),
+            rt_critic: rt.and_then(|r| Self::percent(r, "criticsScore")),
+            rt_audience: rt.and_then(|r| Self::percent(r, "audienceScore")),
+            tmdb: None,
+        }
+    }
+
+    /// `/tv/{id}/ratings`: Rotten Tomatoes only, `{"criticsScore","audienceScore"}`.
+    pub fn of_tv(v: &Value) -> Self {
+        Self { rt_critic: Self::percent(v, "criticsScore"), rt_audience: Self::percent(v, "audienceScore"), ..Self::default() }
+    }
 }
 
 // ---- the calls --------------------------------------------------------------------------------------
@@ -804,6 +884,19 @@ impl<'a, T: Transport> Seerr<'a, T> {
     pub fn detail(&self, kind: Kind, tmdb: u32) -> Result<Detail, SeerrError> {
         let v = self.get(format!("/api/v1/{}/{tmdb}", kind.word()))?;
         Detail::of(&v, kind).ok_or(SeerrError::NotSeerr)
+    }
+
+    /// The title's critic and audience scores from Seerr's rating sources. A title they do not
+    /// know has none.
+    pub fn scores(&self, kind: Kind, tmdb: u32) -> Result<Scores, SeerrError> {
+        let scores = match kind {
+            Kind::Movie => self.get(format!("/api/v1/movie/{tmdb}/ratingscombined")).map(|v| Scores::of_combined(&v)),
+            Kind::Tv => self.get(format!("/api/v1/tv/{tmdb}/ratings")).map(|v| Scores::of_tv(&v)),
+        };
+        match scores {
+            Err(SeerrError::NotFound) => Ok(Scores::default()),
+            other => other,
+        }
     }
 
     /// The id Seerr gives the title's media record (`mediaInfo.id`), or `None` when it holds none.
@@ -1067,15 +1160,79 @@ mod tests {
             language: Some("ko"),
             runtime_min: Some(91),
             runtime_max: Some(120),
+            ..Browse::default()
         };
-        let filters = "&genre=35&keywords=10051,10123&primaryReleaseDateGte=1999-01-01&primaryReleaseDateLte=1999-12-31&language=ko&withRuntimeGte=91&withRuntimeLte=120";
-        for (sort, order) in Sort::ALL.into_iter().zip(["popularity.desc", "vote_average.desc", "primary_release_date.desc"]) {
+        let filters = "&genre=35&keywords=10051,10123&primaryReleaseDateGte=1999-01-01&primaryReleaseDateLte=1999-12-31&language=ko&withRuntimeGte=91&withRuntimeLte=120&voteCountGte=300";
+        for (sort, order) in Sort::ALL.into_iter().zip(["popularity.desc", "vote_average.desc", "primary_release_date.desc", "vote_count.desc"]) {
             assert_eq!(filter.path(sort, 2), format!("/api/v1/discover/movies?page=2&sortBy={order}{filters}"));
         }
         let open = Browse { from: Some(2010), language: Some("all"), ..Browse::default() };
-        assert!(open.path(Sort::Popular, 1).ends_with("&primaryReleaseDateGte=2010-01-01&primaryReleaseDateLte=9999-12-31&language=all"));
+        assert!(open.path(Sort::Popular, 1).ends_with("&primaryReleaseDateGte=2010-01-01&primaryReleaseDateLte=9999-12-31&language=all&voteCountGte=300"));
         let until = Browse { to: Some(1899), ..Browse::default() };
-        assert!(until.path(Sort::Newest, 1).ends_with("&primaryReleaseDateGte=1800-01-01&primaryReleaseDateLte=1899-12-31"));
+        assert!(until.path(Sort::Newest, 1).ends_with("&primaryReleaseDateGte=1800-01-01&primaryReleaseDateLte=1899-12-31&voteCountGte=300"));
+    }
+
+    #[test]
+    fn the_score_floor_and_the_few_votes_switch_are_query_params() {
+        let plain = Browse::default();
+        assert!(plain.is_empty(), "hiding few-vote titles is the default, not a filter");
+        assert_eq!(plain.path(Sort::TopRated, 1), "/api/v1/discover/movies?page=1&sortBy=vote_average.desc&voteCountGte=300");
+        let floor = Browse { min_score: Some(75), runtime_max: Some(120), ..Browse::default() };
+        assert!(!floor.is_empty());
+        assert_eq!(floor.path(Sort::Popular, 1),
+            "/api/v1/discover/movies?page=1&sortBy=popularity.desc&withRuntimeLte=120&voteAverageGte=7.5&voteCountGte=300");
+        let all = Browse { min_score: Some(60), few_votes: true, ..Browse::default() };
+        assert!(!all.is_empty());
+        assert_eq!(all.path(Sort::MostVoted, 3), "/api/v1/discover/movies?page=3&sortBy=vote_count.desc&voteAverageGte=6.0");
+    }
+
+    #[test]
+    fn a_title_carries_its_tmdb_score_and_votes() {
+        let t = Title::of_result(&serde_json::from_str(
+            r#"{"id":1,"mediaType":"movie","title":"A","voteAverage":7.76,"voteCount":4321}"#).unwrap()).unwrap();
+        assert_eq!((t.rating_tenths, t.votes), (78, 4321));
+        let bare = Title::of_result(&serde_json::from_str(r#"{"id":2,"mediaType":"tv","name":"B"}"#).unwrap()).unwrap();
+        assert_eq!((bare.rating_tenths, bare.votes), (0, 0));
+        let old: Title = serde_json::from_str(
+            r#"{"kind":"Movie","tmdb":3,"name":"C","year":"","poster":"","backdrop":"","overview":"","state":{"have":"Nothing","downloading":false}}"#).unwrap();
+        assert_eq!((old.rating_tenths, old.votes), (0, 0), "a cached title from before the fields still loads");
+    }
+
+    #[test]
+    fn scores_read_from_either_rating_shape_and_a_missing_part_is_none() {
+        let combined = serde_json::from_str(r#"{"rt":{"title":"X","criticsScore":98,"audienceScore":86},"imdb":{"title":"X","criticsScore":7.8}}"#).unwrap();
+        assert_eq!(Scores::of_combined(&combined), Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(86), tmdb: None });
+        let imdb_only = serde_json::from_str(r#"{"imdb":{"criticsScore":6.25}}"#).unwrap();
+        assert_eq!(Scores::of_combined(&imdb_only), Scores { imdb: Some(63), ..Scores::default() });
+        assert!(Scores::of_combined(&serde_json::from_str("{}").unwrap()).is_empty());
+        let tv = serde_json::from_str(r#"{"criticsScore":91}"#).unwrap();
+        assert_eq!(Scores::of_tv(&tv), Scores { rt_critic: Some(91), ..Scores::default() });
+    }
+
+    #[test]
+    fn scores_use_each_kinds_endpoint_and_a_404_is_no_scores() {
+        let fake = Fake::new(&[
+            ("/api/v1/movie/603/ratingscombined", 200, r#"{"rt":{"criticsScore":83,"audienceScore":85},"imdb":{"criticsScore":8.7}}"#),
+            ("/api/v1/tv/7/ratings", 200, r#"{"criticsScore":100,"audienceScore":90}"#),
+            ("/api/v1/movie/9/ratingscombined", 500, "{}"),
+        ]);
+        let seerr = Seerr::new(BASE, SESSION, "plex-token", &fake);
+        assert_eq!(seerr.scores(Kind::Movie, 603), Ok(Scores { imdb: Some(87), rt_critic: Some(83), rt_audience: Some(85), tmdb: None }));
+        assert_eq!(seerr.scores(Kind::Tv, 7), Ok(Scores { rt_critic: Some(100), rt_audience: Some(90), ..Scores::default() }));
+        assert_eq!(seerr.scores(Kind::Movie, 1), Ok(Scores::default()), "unrouted answers 404");
+        assert_eq!(seerr.scores(Kind::Movie, 9), Err(SeerrError::Refused));
+    }
+
+    #[test]
+    fn a_detail_reads_its_keywords_up_to_the_cap_and_skips_incomplete_ones() {
+        let mut entries = vec![r#"{"id":0,"name":"zero"}"#.to_string(), r#"{"id":5}"#.to_string(), r#"{"id":6,"name":" "}"#.to_string()];
+        entries.extend((1..=14).map(|n| format!(r#"{{"id":{},"name":"k{n}"}}"#, 100 + n)));
+        let with = format!(r#"{{"id":1,"title":"A","keywords":[{}]}}"#, entries.join(","));
+        let detail = Detail::of(&serde_json::from_str(&with).unwrap(), Kind::Movie).unwrap();
+        assert_eq!(detail.keywords.len(), 12);
+        assert_eq!(detail.keywords[0], Keyword { id: 101, name: "k1".into() });
+        let none = Detail::of(&serde_json::from_str(r#"{"id":1,"title":"A"}"#).unwrap(), Kind::Movie).unwrap();
+        assert!(none.keywords.is_empty());
     }
 
     #[test]
@@ -1087,8 +1244,8 @@ mod tests {
         let hit = Browse { genre: Some(28), keywords: vec![779], from: Some(1990), to: Some(1999), ..Browse::default() };
         let miss = Browse { genre: Some(99), keywords: vec![12339], from: Some(1930), to: Some(1939), ..Browse::default() };
         let fake = Fake::new(&[
-            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=28&keywords=779&primaryReleaseDateGte=1990-01-01&primaryReleaseDateLte=1999-12-31", 200, found),
-            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=99&keywords=12339&primaryReleaseDateGte=1930-01-01&primaryReleaseDateLte=1939-12-31", 200, none),
+            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=28&keywords=779&primaryReleaseDateGte=1990-01-01&primaryReleaseDateLte=1999-12-31&voteCountGte=300", 200, found),
+            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=99&keywords=12339&primaryReleaseDateGte=1930-01-01&primaryReleaseDateLte=1939-12-31&voteCountGte=300", 200, none),
         ]);
         let seerr = Seerr::new(BASE, SESSION, "plex-token", &fake);
         let BrowsePage { titles: page, total, capped } = seerr.browse(&hit, Sort::Popular, 1).unwrap();

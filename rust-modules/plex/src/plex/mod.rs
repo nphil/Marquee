@@ -119,6 +119,10 @@ pub mod discover;
 // The plex.tv Watchlist (discover provider): `impl AccountClient`, contract frozen in watchlist.rs.
 pub mod watchlist;
 
+// Title look-ups by TMDB id, watch history and the watched mark on the plex.tv account services,
+// for the Requests page (`impl AccountClient`, beside `watchlist`; `discover` above is the person page).
+pub mod discover_titles;
+
 // The hub fetch's backoff ladder and the advisory "re-discover this server's endpoint" request —
 // shared by `grant`'s upgrade retry here and by the data layer (`pms`, `stores`), which re-export
 // them under their historical names.

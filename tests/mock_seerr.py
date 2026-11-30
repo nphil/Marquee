@@ -49,6 +49,23 @@ TV_QUEUE = {"Caminandes": [((1, 1), 1_200_000_000, 480_000_000, "00:06:10"),
                            ((1, 2), 1_150_000_000, 1_150_000_000, "00:00:00")]}
 UPCOMING_FROM = 2021
 
+# Demo titles whose vote_average is pinned to widen the spread (the formula alone spans 6.4-8.3).
+VOTE_AVERAGE = {"Coffee Run": 5.5, "Glass Half": 5.9, "The Cabinet of Dr. Caligari": 8.5}
+# The only titles under the app's default 300-vote floor; the rest get 320-11999 votes (distinct per order).
+LOW_VOTES = {"Coffee Run": 190, "Glass Half": 184, "Singularity": 178, "Seder-Masochism": 172}
+# Details keywords: every title takes 2-5 of these (real TMDB ids), except the one that has none.
+DETAIL_KEYWORDS = [(10051, "heist"), (9728, "caper"), (207268, "neo-noir"), (12570, "whodunit"),
+                   (4379, "time travel"), (7312, "road trip"), (10349, "survival"), (9672, "true story")]
+NO_KEYWORDS = ("movie", "Singularity")
+# Scores gaps: the movie answering `{}` and the one answering 404.
+NO_SCORES = ("movie", "Wing It!")
+NO_SCORES_404 = ("movie", "Seder-Masochism")
+
+
+def _rt_rating(score):
+    return "Certified Fresh" if score >= 90 else "Fresh" if score >= 60 else "Rotten"
+
+
 TEARS_OF_STEEL_PLOT = (
     "\n\nYears later, Amsterdam is under siege. Thom joins a small team of scientists and fighters "
     "who have turned a former church into a last-ditch research lab. They believe that one conversation "
@@ -76,8 +93,9 @@ class SeerrFixture:
         for kind, rows, base in (("movie", catalog["movies"], 700_000), ("tv", catalog["shows"], 800_000)):
             for n, row in enumerate(rows):
                 row = dict(row, kind=kind, tmdb=base + n, tvdb=900_000 + n if kind == "tv" else None,
-                           order=n, slug=row["id"], vote_count=250 - 3 * n,
-                           vote_average=round(6.4 + (n * 7 % 20) / 10, 1))
+                           order=n, slug=row["id"],
+                           vote_count=LOW_VOTES.get(row["title"], 320 + n * 2917 % 11680),
+                           vote_average=VOTE_AVERAGE.get(row["title"], round(6.4 + (n * 7 % 20) / 10, 1)))
                 self.titles.append(row)
         self.by_key = {(t["kind"], t["tmdb"]): t for t in self.titles}
         self.by_title = {(t["kind"], t["title"]): t for t in self.titles}
@@ -144,6 +162,27 @@ class SeerrFixture:
     def _keywords(self, t):
         return [k for k, (_n, titles) in KEYWORDS.items() if t["title"] in titles and t["kind"] == "movie"]
 
+    def _detail_keywords(self, t):
+        if (t["kind"], t["title"]) == NO_KEYWORDS:
+            return None
+        n = t["order"]
+        return [{"id": i, "name": name} for i, name in
+                (DETAIL_KEYWORDS[(n + k) % len(DETAIL_KEYWORDS)] for k in range(2 + n % 4))]
+
+    def _ratings(self, t):
+        """`(RT, IMDb)` score blocks derived from the title's vote_average."""
+        n, avg = t["order"], t["vote_average"]
+        critics = min(99, int(avg * 10) + 8 + n % 5)
+        audience = max(0, critics - 12 + n % 3)
+        kind = "m" if t["kind"] == "movie" else "tv"
+        rt = {"title": t["title"], "url": f"https://www.rottentomatoes.com/{kind}/{t['slug']}",
+              "criticsRating": _rt_rating(critics), "criticsScore": critics,
+              "audienceRating": "Upright" if audience >= 60 else "Spilled", "audienceScore": audience,
+              "year": t["year"]}
+        imdb = {"title": t["title"], "url": f"https://www.imdb.com/title/tt{9_000_000 + t['tmdb'] % 100_000:07d}/",
+                "criticsScore": avg, "criticsScoreCount": 8000 + n * 731}
+        return rt, imdb
+
     def _row(self, t):
         date = t.get("originallyAvailableAt") or f"{t['year']}-01-01"
         row = {"id": t["tmdb"], "mediaType": t["kind"], "posterPath": f"/demo/{t['slug']}/poster.jpg",
@@ -182,9 +221,12 @@ class SeerrFixture:
             want = {int(k) for k in re.split(r"[,|]", q["keywords"]) if k.isdigit()}
             rows = [t for t in rows if want <= set(self._keywords(t))]
         rows = [t for t in rows if t["vote_count"] >= int(q.get("voteCountGte", 0))]
+        rows = [t for t in rows if t["vote_average"] >= float(q.get("voteAverageGte", 0) or 0)]
         sort = q.get("sortBy", "popularity.desc")
         if sort.startswith("vote_average"):
             rows.sort(key=lambda t: (-t["vote_average"], t["order"]))
+        elif sort.startswith("vote_count"):
+            rows.sort(key=lambda t: (-t["vote_count"], t["tmdb"]))
         elif "release_date" in sort or "first_air_date" in sort:
             rows.sort(key=lambda t: (-t["year"], t["order"]))
         else:
@@ -216,6 +258,9 @@ class SeerrFixture:
                         seasons=[{"seasonNumber": s["index"], "episodeCount": len(s["episodes"]),
                                   "name": f"Season {s['index']}", "posterPath": f"/demo/{t['slug']}/poster.jpg",
                                   "airDate": s["episodes"][0]["date"]} for s in t["seasons"]])
+        keywords = self._detail_keywords(t)
+        if keywords is not None:
+            body["keywords"] = keywords
         info = self._media_info(t)
         if info:
             body["mediaInfo"] = info
@@ -372,6 +417,19 @@ class SeerrFixture:
         if m:
             t = self.by_key.get((m.group(1), int(m.group(2))))
             return _json(self._detail(t)) if t else _json({"message": "Not found"}, 404)
+        m = re.fullmatch(r"movie/(\d+)/ratingscombined", rest)
+        if m:
+            t = self.by_key.get(("movie", int(m.group(1))))
+            if t is None or (t["kind"], t["title"]) == NO_SCORES_404:
+                return _json({"message": "Not found"}, 404)
+            if (t["kind"], t["title"]) == NO_SCORES:
+                return _json({})
+            rt, imdb = self._ratings(t)
+            return _json({"rt": rt, "imdb": imdb})
+        m = re.fullmatch(r"tv/(\d+)/ratings", rest)
+        if m:
+            t = self.by_key.get(("tv", int(m.group(1))))
+            return _json(self._ratings(t)[0]) if t else _json({"message": "Not found"}, 404)
         m = re.fullmatch(r"tv/(\d+)/season/(\d+)", rest)
         if m:
             t = self.by_key.get(("tv", int(m.group(1))))

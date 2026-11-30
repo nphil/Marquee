@@ -66,6 +66,49 @@ class SeerrMock(unittest.TestCase):
         self.assertEqual(queue[0]["size"] - queue[0]["sizeleft"], 2_976_000_000)
         self.assertEqual(get(self.fx, "/api/v3/queue", {})[0], 401)
 
+    def _id(self, kind, title):
+        return next(t["tmdb"] for t in self.fx.titles if t["kind"] == kind and t["title"] == title)
+
+    def test_vote_average_floor_and_vote_count_sort(self):
+        _, page = get(self.fx, "/api/v1/discover/movies?voteAverageGte=7.5&sortBy=vote_count.desc")
+        rows = page["results"]
+        self.assertTrue(rows and all(r["voteAverage"] >= 7.5 for r in rows))
+        self.assertEqual([r["voteCount"] for r in rows], sorted((r["voteCount"] for r in rows), reverse=True))
+        _, low = get(self.fx, "/api/v1/discover/movies?voteAverageGte=5.5&sortBy=vote_average.asc")
+        self.assertEqual(low["totalResults"], 27)
+
+    def test_catalogue_spread_and_second_page(self):
+        movies = [t for t in self.fx.titles if t["kind"] == "movie"]
+        self.assertEqual(sorted(t["title"] for t in movies if t["vote_count"] < 300), sorted(mock_seerr.LOW_VOTES))
+        self.assertEqual((min(t["vote_average"] for t in movies), max(t["vote_average"] for t in movies)), (5.5, 8.5))
+        self.assertEqual(len({t["vote_count"] for t in movies}), len(movies))
+        self.fx.browse_page_size = 14
+        _, page = get(self.fx, "/api/v1/discover/movies?voteCountGte=300&voteAverageGte=7&sortBy=popularity.desc")
+        self.assertGreaterEqual(page["totalPages"], 2)
+        self.assertEqual(len(page["results"]), 14)
+        _, shelf = get(self.fx, "/api/v1/discover/movies?voteCountGte=300")
+        self.assertGreaterEqual(len(shelf["results"]), 20)
+
+    def test_ratings_combined_and_gaps(self):
+        _, r = get(self.fx, f"/api/v1/movie/{self._id('movie', 'Sintel')}/ratingscombined")
+        self.assertEqual((r["rt"]["criticsScore"], r["rt"]["criticsRating"], r["imdb"]["criticsScore"]),
+                         (80, "Fresh", 7.1))
+        self.assertEqual(get(self.fx, f"/api/v1/movie/{self._id(*mock_seerr.NO_SCORES)}/ratingscombined"), (200, {}))
+        self.assertEqual(get(self.fx, f"/api/v1/movie/{self._id(*mock_seerr.NO_SCORES_404)}/ratingscombined")[0], 404)
+
+    def test_tv_ratings_are_rt_only(self):
+        _, r = get(self.fx, f"/api/v1/tv/{self._id('tv', 'Hubblecast')}/ratings")
+        self.assertEqual(set(r), {"title", "year", "url", "criticsRating", "criticsScore",
+                                  "audienceRating", "audienceScore"})
+
+    def test_detail_keywords(self):
+        _, d = get(self.fx, f"/api/v1/movie/{self._id('movie', 'Spring')}")
+        self.assertEqual([k["id"] for k in d["keywords"]], [10051, 9728])
+        _, tv = get(self.fx, f"/api/v1/tv/{self._id('tv', 'Caminandes')}")
+        self.assertTrue(2 <= len(tv["keywords"]) <= 5)
+        _, none = get(self.fx, f"/api/v1/movie/{self._id(*mock_seerr.NO_KEYWORDS)}")
+        self.assertNotIn("keywords", none)
+
 
 if __name__ == "__main__":
     unittest.main()
