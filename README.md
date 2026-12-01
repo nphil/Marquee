@@ -90,8 +90,7 @@ above. What Developer Mode costs you is renewal: if the session lapses, LG remov
 installed through it ([how to keep them](docs/install-and-verify.md#important-developer-mode-expires)).
 A rooted TV with Homebrew Channel has no expiry.
 
-If something goes wrong, check [Troubleshooting](docs/troubleshooting.md) first, then
-[report it](https://github.com/nphil/Marquee/issues) with the television model and webOS version.
+If something goes wrong, check [Troubleshooting](docs/troubleshooting.md).
 
 ## Installing
 

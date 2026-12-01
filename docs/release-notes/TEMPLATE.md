@@ -58,8 +58,6 @@ file read as a complete document on its own.
 - **Starts, and nothing further is known — every other firmware from webOS <N> up.** The loader resolves this binary's libraries and symbols against all <n> firmware images webosbrew has at <N> or newer. That grades startup and says nothing about whether video plays; the matrix is in the [technical audit](https://github.com/nphil/Marquee/blob/main/docs/release-audits/vX.Y.Z.md).
 - **Does not start — webOS <M> and older.** Symbols the app needs are missing there, so the process is killed before anything appears.
 
-If your set is in the middle two groups, [tell us what happened](https://github.com/nphil/Marquee/issues). It working is as useful a report as it failing.
-
 <!-- CONDITIONAL. Actual defects in THIS version, with a trajectory. Not product decisions —
      "no music library" is scope and lives in docs/install-and-verify.md, not here. -->
 ## Known issues
@@ -70,7 +68,7 @@ If your set is in the middle two groups, [tell us what happened](https://github.
      we know. Name the ask, not the wish. -->
 ## Help test this release
 
-**<If you have X, try Y.>** <What changed on that path, and that nobody has run it there.> [Open an issue](https://github.com/nphil/Marquee/issues). It working is as useful a report as it failing.
+**<If you have X, try Y.>** <What changed on that path, and that nobody has run it there.>
 
 <!-- ALWAYS. Fixed shape — the invariant half lives in docs/install-and-verify.md. -->
 ## Installing

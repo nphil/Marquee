@@ -151,9 +151,8 @@ def render_notes(*, label: str, sha: str, base_tag: "str | None", prev_tag: "str
 
         changes_section,
 
-        "## Reporting problems\n\n"
-        f"[Open an issue](https://github.com/{repo}/issues/new) and include the version string "
-        f"`{label}`. If error reporting is enabled, reports from this build are filed under "
+        "## Error reporting\n\n"
+        f"If error reporting is enabled, reports from this build are filed under "
         f"`plxnative@{label}`, apart from any release.",
 
         "## Installing\n\n"

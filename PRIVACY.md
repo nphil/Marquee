@@ -6,4 +6,4 @@ Crash reporting and usage analytics are separate choices. Both default to off. W
 
 Turning reporting off removes its local identifier and queued reports; a report already being sent can still complete. Removing local data does not remove reports already received by another service. Signing out removes the account's stored credentials and reporting choices; uninstalling alone may leave data outside the application directory.
 
-Source and issue tracker: https://github.com/nphil/Marquee
+Source: https://github.com/nphil/Marquee

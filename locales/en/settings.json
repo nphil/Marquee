@@ -575,7 +575,7 @@
     "description": "Settings, account, onboarding or privacy UI: settings.legal.trademarks.body"
   },
   "settings.legal.contact.body": {
-    "value": "@APP_NAME@ support: github.com/nphil/Marquee/issues. Do not include tokens, server addresses or personal media data in public reports. Report security vulnerabilities privately through GitHub Security Advisories.",
+    "value": "Report security vulnerabilities privately through GitHub Security Advisories.",
     "description": "Settings, account, onboarding or privacy UI: settings.legal.contact.body"
   },
   "settings.legal.opensource.body": {

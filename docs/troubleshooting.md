@@ -24,9 +24,7 @@ expiry.
 
 This used to happen and is fixed: Marquee now keeps your sign-in in its own private storage, and
 uses the TV's key manager service where the platform provides one. If you still see it on the
-current release, [open an issue](https://github.com/nphil/Marquee/issues)
-with your TV model and webOS platform release. If the sign-in screen shows a failure, also use
-**Details → Send report** and quote the **Report ID** it then shows in your issue, as described in
+current release, use **Details → Send report** on the sign-in screen, as described in
 [Can't sign in, or no servers are found](#cant-sign-in-or-no-servers-are-found). A report on its
 own carries no way to reply to you.
 
@@ -56,11 +54,7 @@ or saved, the card shows **Report ID** followed by letters and digits in groups 
 and how the connection answered; it never includes your account name, tokens, PIN, sign-in code or
 network addresses.
 
-A report carries no name or account, so I can only find yours by its Report ID. Please quote the
-**Report ID** when you ask for help, either in [Discussions >
-Q&A](https://github.com/nphil/Marquee/issues) or in a [GitHub
-issue](https://github.com/nphil/Marquee/issues), together with your TV model and
-webOS platform release.
+A report carries no name or account, so its Report ID is the only way to find it.
 
 <a name="jail"></a>
 
@@ -136,8 +130,6 @@ cleared when the TV restarts, because `/tmp` is.
    **com.beb.plxnative.nightly**.
 4. Click a log file to select it, then click the **Download** button in the toolbar and choose
    where to save it on your computer.
-5. Attach the downloaded files to your [GitHub issue](https://github.com/nphil/Marquee/issues).
-   If a file is large, compress it first.
 
 If a file is missing, the app has not run since the TV last restarted, or you are looking in the
 wrong folder for your install. If Dev Manager shows the file but cannot download it, say so in
@@ -203,8 +195,7 @@ install the current [Marquee release](https://github.com/nphil/Marquee/releases)
 
 1. Install the release as described in the [installation guide](install-and-verify.md).
 2. Play the AV1 or VP9 item.
-3. If it still doesn't play, [collect the event log](#collecting-logs) before you reopen the app
-   and attach it to a [GitHub issue](https://github.com/nphil/Marquee/issues).
+3. If it still doesn't play, [collect the event log](#collecting-logs) before you reopen the app.
    The log's `devcaps:` line says `av1=true` (or `vp9=true`) when the TV reports that decoder, and
    `av1=false` (`vp9=false`) when it doesn't, which tells us right away whether the TV or the app is
    at fault.
@@ -212,15 +203,13 @@ install the current [Marquee release](https://github.com/nphil/Marquee/releases)
 ## Other playback failures
 
 Try the current release first, then photograph the failure screen and [collect the
-logs](#collecting-logs) before you reopen the app. Include:
+logs](#collecting-logs) before you reopen the app. Note:
 
 - your TV model (from the sticker on the back, or Settings, then About This TV) and webOS
   platform release;
 - the Marquee version;
 - whether the item was Direct Play or a chosen quality;
 - what happened after you pressed Play.
-
-Report it in [GitHub Issues](https://github.com/nphil/Marquee/issues).
 
 If you're sharing an old event log, know that log redaction has improved across releases — a log
 written by a much older Marquee version can still show an address that a current release would

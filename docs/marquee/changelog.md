@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- The in-app contact text in all 11 languages, the README, PRIVACY, the docs and the nightly and release-candidate notes no longer point to GitHub Issues or Discussions, which are disabled.
+
 ## 0.13.1
 
 - About, the interface text in all 11 languages, the site, the HUD schema address and the docs no longer name the project Marquee began from; the credit stays in the README and the licence notices.

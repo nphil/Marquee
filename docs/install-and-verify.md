@@ -96,7 +96,7 @@ See [LG's session guidance](https://webostv.developer.lge.com/develop/getting-st
 
 **Marquee opens but your libraries are missing:** make sure you signed in to a Plex account with access to a server and that the server is reachable. Marquee does not include a media library or set up Plex Media Server for you.
 
-For connection help, see [webOSbrew's troubleshooting guide](https://www.webosbrew.org/devmode/#troubleshooting). To [report a Marquee problem](https://github.com/nphil/Marquee/issues), include the TV model, webOS version, Marquee version, installation method and exact error. Do not post passwords, passphrases, Plex tokens or screenshots containing them.
+For connection help, see [webOSbrew's troubleshooting guide](https://www.webosbrew.org/devmode/#troubleshooting).
 
 If Marquee itself is installed and opens but something inside it doesn't work — sign-in, playback, or anything else — see [Troubleshooting](troubleshooting.md).
 

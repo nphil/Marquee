@@ -228,9 +228,8 @@ def render_notes(*, label: str, sha: str, prev_tag: "str | None", ipk: str, sha2
 
         changes_section,
 
-        "## Reporting problems\n\n"
-        f"[Open an issue](https://github.com/{repo}/issues/new) and include the version string "
-        f"`{label}`. If error reporting is enabled, reports from this build go to the project's "
+        "## Error reporting\n\n"
+        "If error reporting is enabled, reports from this build go to the project's "
         "development tracker, kept apart from reports the stable app sends.",
 
         "## Installing\n\n"
@@ -399,9 +398,7 @@ def description_html(*, label: str, sha: str, release_url: str, repo: str) -> st
         f"<p>Build {esc(date)} &middot; version {esc(label)} &middot; commit "
         f'<a href="https://github.com/{esc(repo)}/commit/{esc(sha)}">{esc(short)}</a></p>',
         f'<p><a href="{esc(release_url, quote=True)}">What changed in this build</a> &middot; '
-        f'<a href="{GUIDE_URL}">How nightlies work</a> &middot; '
-        f'<a href="https://github.com/{esc(repo)}/issues/new">Report a problem</a> (include the '
-        "version above).</p>",
+        f'<a href="{GUIDE_URL}">How nightlies work</a></p>',
         "<p>A new build is published most days that <code>main</code> changes, and appears here as "
         "an update. Builds are deleted after 30 days.</p>",
     ]) + "\n"
