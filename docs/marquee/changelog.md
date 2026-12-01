@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+## 0.13.0
+
 - Requests Discover is rebuilt around a slim Search field and a Refine sheet (genre, release years, themes, original language, length, minimum score, Hide watched). A rail of 13 moods, each a theme and some with a genre, opens the Films page in one press; its last card, All themes, opens the theme list. Films are a grid of 14 per page with a Sort menu (Popular, Top rated, Newest, Most voted). Back returns to the first page, then to Discover with the filters cleared. Not yet checked on the TV.
 - The focused poster shows its IMDb and Rotten Tomatoes scores under the title, and title pages show both. Seerr supplies them and plex.tv Discover fills what Seerr lacks; a score that no source has is left out. Not yet checked on the TV.
 - Movies in the account's plex.tv watch history and anything marked Not interested are left out of the Films page and the Discover rows; Hide watched in Refine shows the watched ones again, with a mark. Typed searches and My requests list everything. Holding OK on a poster opens a menu with Open, Mark watched (movies) and Not interested, and an Undo button stays for about 8 seconds. Marking a movie watched is also written to the plex.tv account, and reading the history contacts community.plex.tv. Not yet checked on the TV.
+- Requests title pages show a Themes row under the artwork, one chip per theme the title has that fits on the row; the row is absent when there are none. Pressing a chip opens the Films page filtered by that theme, and Back returns to the title (from page 2 onward, first to page 1). Films lists movies only, so a chip on a show lists films. Not yet checked on the TV.
 
 ## 0.12.0
 
