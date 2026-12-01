@@ -243,7 +243,7 @@ Other subsystems the plan touches
   the redirect doors are `https_get_public(url)` (no headers, no body bound) and, since PR11,
   `https_get_public_bounded(url, max_body)` (the same request with `Some(max_body)`),
   `PUBLIC_MAX_REDIRECTS = 5` (`:146`); curl 7.53.1 (`:2098`). App text entry is `src/textinput.rs`; a QR
-  encoder is `ui/src/qr.rs`. The site is static GitHub Pages (`site/CNAME`, `.github/workflows/pages.yml`).
+  encoder is `ui/src/qr.rs`. The site is static GitHub Pages (`.github/workflows/pages.yml`).
 - F41. Crypto and parsing: no signature crate (`grep ed25519|minisign|ring =|signature` over every
   `Cargo.toml` prints nothing); `plx_base` has `sha256`, `b64`, `spki`; a duplicate-key-preserving JSON
   reader exists, private (`ui/src/rec/strict_json.rs`, `mod strict_json;` at `ui/src/rec.rs:40`); no JSON
@@ -994,7 +994,7 @@ image's proportions rounded to tokens and are approximate.
 
 ```json
 {
-  "$schema": "https://plxnative.com/hud/schema/1.0.json",
+  "$schema": "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json",
   "format": "1.0",
   "id": "com.plxnative.examples.reference",
   "version": "1.0.0",
@@ -1503,7 +1503,7 @@ this session, no network).
 - Re-lint on every app release, with `unfit`, `app.max` and an issue for the author (Text fit, (a)).
 - Publish on merge: a static `index.json` (`id`, `version`, `format`, `app` range, `sha256`, `bytes`, preview
   URLs, author, license, `unfit` per Text fit), packages at `p/<sha256>.plxhud.json`, a `revoked` list of hashes with reasons, and
-  `index.json.sig` (PR14). Hosted on that repo's Pages under a plxnative.com subdomain (UNVERIFIED: DNS), or
+  `index.json.sig` (PR14). Hosted on that repo's own Pages site (UNVERIFIED: DNS), or
   under this repo's `site/` if the owner prefers one Pages site.
 - TV side: one conditional GET of the index (ETag) that does NOT follow redirects, because a
   redirect-following request may carry no headers (F40); the URL is pinned to the host that serves it, and a
@@ -1546,7 +1546,7 @@ spelling per concept and no expressions. Goal: a model given the guide, the sche
 authoring exercise; the other external comparisons below remain design notes.
 
 1. Schema.
-- Where: `https://plxnative.com/hud/schema/1.N.json`, served from this repo's `site/` (static Pages, F40), so the
+- Where: `https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.N.json`, served from this repo's `site/` (static Pages, F40), so the
   URL is app-owned and stable; the registry mirrors it under `schema/`. A package's schema-URL key names it; the
   strict parser accepts the key, the TV never fetches it, and lint checks its MAJOR.MINOR equals `format`'s.
 - One file per MAJOR.MINOR, immutable once published; a minor only adds, so `1.0.json` validates every 1.0
@@ -1787,11 +1787,11 @@ in `hudpacks/address.rs`, the store's Fetch / Fetched / InstallOffer / DeclineOf
 row and the offer prompt. Verified on the host (parser, store, runner and page tests; the bounded door against a local
 server). STILL OWED on the set: a real GitHub release fetch and the CA question.
 
-PR12. Registry repository (shipped): [plxnative-huds](https://github.com/GLinnik21/plxnative-huds) with CI
+PR12. Registry repository (shipped, a separate repository) with CI
 (lint, xvfb previews, diff), the publisher (index, original-byte packs, revoked list),
-[Pages](https://glinnik21.github.io/plxnative-huds/), and the authoring kit (`AGENTS.md`, `llms.txt`, `AUTHORING.md`,
+Pages, and the authoring kit (`AGENTS.md`, `llms.txt`, `AUTHORING.md`,
 examples, schema mirror and schema/parser agreement test); this repo publishes the `plxnative-sim` artifact.
-[Seeded PR #1](https://github.com/GLinnik21/plxnative-huds/pull/1) passed 70 Reference and 32 Minimal native Linux
+Seeded PR #1 passed 70 Reference and 32 Minimal native Linux
 states, all eleven languages, and the two-iteration authoring exercise. Public readback matched all 87 catalog files.
 Immutable per-release pins select the oldest compatible app. App-release dispatch and the weekly re-lint backstop
 record `unfit` and `app.max` and deduplicate author issues; incompatible executable protocol fixtures exercise failure
@@ -1799,7 +1799,7 @@ and recovery. A live app probe triggered the registry receiver and its green, la
 actual stable app release carrying the SDK remains a future observation; the current bootstrap is a source-bound
 development utility. The real TV/Linux corpus measures 12,276 widths and sets per-rung registry-only skew margins
 of 4–9 px, leaving TV admission unchanged. The registry's
-[acceptance record](https://github.com/GLinnik21/plxnative-huds/blob/main/IMPLEMENTATION.md) links the exact runs,
+acceptance record links the exact runs,
 source pins and verification evidence.
 
 PR13. Gallery: a Settings FormTable page with preview art through the image cache, the refresh policy, updates by

@@ -102,7 +102,7 @@ These integration requests remain a separate backlog; the scaling and volume-pop
 - [ ] Remove measured UI frame stalls
   Two saved16.7ms intervals lack causal app-buffer/commit/draw/fence/flip attribution; zero-stutter acceptance remains unproven. Requires a separately scoped measurement window.
 - [x] Enable 120 fps UI if the TV presentation path supports it
-- [x] Remove remaining legacy Plx Native branding and old project links from the app UI
+- [x] Remove remaining legacy branding and old project links from the app UI
 - [x] Fix cold-start dialogue enhancement and preserve playback on enhancement failure
 - [x] Fix hitching while Home banners transition and settle
 - [x] Match video cadence without extra flashing and restore the fastest supported UI refresh

@@ -2326,7 +2326,7 @@ video::-webkit-media-controls-start-playback-button {
    to fit under the header, alone on the screen. After the phone rule above,
    which a phone on its side can match as well. */
 /* Under 390px (iPhone SE and mini) the brand, GitHub, Ko-fi and Install do
-   not fit on one capsule, the sub-pages' "<- PlxNative" being the widest:
+   not fit on one capsule, the sub-pages' "<- Marquee" being the widest:
    the PLX mark stands for the name, and the link keeps its aria-label. */
 @media (max-width: 389px) {
   .brand-name {
@@ -2626,11 +2626,11 @@ video::-webkit-media-controls-start-playback-button {
    the picture on the app's plate and on the screen, glass with a fine
    wireframe between. As the page scrolls, the three browser plates
    (JavaScript, browser engine, compositor) slide away, the four that stay
-   close up into a tight stack, the label turns to "PlxNative", and a still
+   close up into a tight stack, the label turns to "Marquee", and a still
    motion blur of the picture shows it dropping straight from the app to the
    screen, over "60 fps". site.js drives it: --t (0..1, leaving) on each
    browser plate, --f (its height, in plate widths) on every layer, --k (0..1,
-   the PlxNative end state) on .stack-sticky. Without it (no JS, reduced
+   the Marquee end state) on .stack-sticky. Without it (no JS, reduced
    motion) every value is the settled end state. Pinned for a stretch of
    scroll, phones included: in the flow the whole scene had to play inside
    under half a screen of scrolling, so a swipe raced through it and the frames
@@ -2697,7 +2697,7 @@ video::-webkit-media-controls-start-playback-button {
   gap: clamp(8px, 1.4vh, 16px);
   text-align: left;
 }
-/* "A typical TV app" gives way to "PlxNative": one out, then the other in. */
+/* "A typical TV app" gives way to "Marquee": one out, then the other in. */
 .stack-kicker,
 .layer-sub {
   display: grid;
@@ -2804,8 +2804,8 @@ video::-webkit-media-controls-start-playback-button {
   object-fit: cover;
 }
 /* While the stack is "a typical TV app" its picture is a plain wireframe of
-   a TV app, so PlxNative is never drawn on a browser; it gives way to
-   PlxNative's own picture as the label turns (an opacity, so the compositor
+   a TV app, so Marquee is never drawn on a browser; it gives way to
+   Marquee's own picture as the label turns (an opacity, so the compositor
    does it). Drawn here rather than shipped as an image: a nav dot and pill, a
    title, two lines, a button and a row of posters, placed in percent of a
    960x540 screen. */

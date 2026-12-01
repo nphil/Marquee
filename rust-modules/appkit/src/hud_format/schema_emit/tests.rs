@@ -131,14 +131,14 @@ fn the_schema_names_its_draft_and_its_published_address() {
         "https://json-schema.org/draft/2020-12/schema"
     );
     assert_eq!(root["$schema"], SCHEMA_DRAFT);
-    assert_eq!(root["$id"], "https://plxnative.com/hud/schema/1.0.json");
+    assert_eq!(root["$id"], "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json");
     assert_eq!(
         schema_id((1, 0)),
-        "https://plxnative.com/hud/schema/1.0.json"
+        "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json"
     );
     assert_eq!(
         schema_id((2, 13)),
-        "https://plxnative.com/hud/schema/2.13.json"
+        "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/2.13.json"
     );
     assert_eq!(root["type"], "object");
 }
@@ -162,7 +162,7 @@ fn an_earlier_format_leaves_out_what_arrived_after_it() {
     // Nothing of the table is older than 1.0, so format 0.9 holds none of it: the proof that `since` filters.
     let old = emit((0, 9));
     assert!(keys(&old["properties"]).is_empty());
-    assert_eq!(old["$id"], "https://plxnative.com/hud/schema/0.9.json");
+    assert_eq!(old["$id"], "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/0.9.json");
     assert!(strs(&old["$defs"]["when"]["oneOf"][0]["enum"]).is_empty());
     assert!(old["$defs"]["item"]["oneOf"].as_array().unwrap().is_empty());
     assert_only_listed_keywords(&old);
@@ -785,7 +785,7 @@ fn every_pattern_regex_gives_the_parsers_answer() {
         "schema URL",
         Pattern::SchemaUrl.regex(),
         &[
-            "https://plxnative.com/hud/schema/1.0.json",
+            "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json",
             "https://",
             "http://x",
             "https:/x",

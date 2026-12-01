@@ -474,14 +474,6 @@
     "value": "A native media client built for LG webOS.",
     "description": "Settings, account, onboarding or privacy UI: settings.about.subtitle"
   },
-  "settings.legal.privacy.responsible": {
-    "value": "UPSTREAM PRIVACY NOTICE",
-    "description": "Settings, account, onboarding or privacy UI: settings.legal.privacy.responsible"
-  },
-  "settings.legal.privacy.responsible_body": {
-    "value": "Privacy information",
-    "description": "Settings, account, onboarding or privacy UI: settings.legal.privacy.responsible_body"
-  },
   "settings.legal.privacy.plex": {
     "value": "PLEX SERVICES",
     "description": "Settings, account, onboarding or privacy UI: settings.legal.privacy.plex"
@@ -598,7 +590,7 @@
     }
   },
   "settings.about.body": {
-    "value": "Version {version}\nBuild {build}\n\n© 2026 Gleb Linnik\n\nOpen source under GPL-3.0-or-later\ngithub.com/nphil/Marquee\n\n@APP_NAME@ is an independent, unofficial application. It is not produced by, endorsed by, or affiliated with Plex, Inc. or LG Electronics Inc.",
+    "value": "Version {version}\nBuild {build}\n\nOpen source under GPL-3.0-or-later\ngithub.com/nphil/Marquee\n\n@APP_NAME@ is an independent, unofficial application. It is not produced by, endorsed by, or affiliated with Plex, Inc. or LG Electronics Inc.",
     "description": "Settings, account, onboarding or privacy UI: settings.about.body",
     "args": {
       "build": "str",

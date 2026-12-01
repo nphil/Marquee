@@ -382,7 +382,7 @@ the pinned Sentry Native cross-build), and `sshpass` (Homebrew; deploy/run use y
     the failing message says the same. Run it locally with
     `python3 ci/check-build-budgets.py --graph --src rust-modules/src` plus one `--src` per layer crate,
     as `ci.yml` spells it (add `--binary <path>` to grade a stripped binary); `ci/test_build_budgets.py` covers pass, fail, warn and the json schema.
-  - *Live chart.* https://plxnative.com/ci/ (`site/ci/index.html`, noindex, not linked from the
+  - *Live chart.* https://nphil.github.io/Marquee/ci/ (`site/ci/index.html`, noindex, not linked from the
     landing page) is the working instrument for what a developer waits on: a "now" block (each
     metric's 7-day median, its change against the previous 7 days and 30 days ago: worse ones first,
     then the waits, the local loop and the longest jobs; a job under a minute, a part of a whole and a
@@ -492,7 +492,7 @@ the pinned Sentry Native cross-build), and `sshpass` (Homebrew; deploy/run use y
   changed. The benchmark now restores the file's original mtime, so only the first build of a run is
   an untimed warm-up. One record per day is appended to `build-history.json` on the `ci-metrics`
   branch (the same branch as `ci-history.json`, pushed with a retry because `ci-metrics.yml` writes it
-  too) and summarised into `ci-summary.json` beside it; the page at plxnative.com/ci/ reads those
+  too) and summarised into `ci-summary.json` beside it; the page at nphil.github.io/Marquee/ci/ reads those
   files. The numbers are for the trend of one runner type (3 vCPUs of a shared Apple M1 virtual
   machine; the record names it and the page prints that next to the charts), not the absolute time on
   a dev Mac. **Failures are loud and cost only their own rows.** A build that failed, or a leg that
@@ -731,11 +731,11 @@ the pinned Sentry Native cross-build), and `sshpass` (Homebrew; deploy/run use y
   `--worktrees` for lanes idle past `PLX_GC_IDLE_MIN` and holding no non-build ignored file, then the planner's order — and `make disk`
   remains the report to read before deciding whether to intervene yourself. Its last
   section is the disk budget (`tools/disk-budget.py report`, `docs/disk-budget.md`): each tree's
-  PRIVATE bytes, which is what deleting it really frees and not what `du` says, the PlxNative cargo
+  PRIVATE bytes, which is what deleting it really frees and not what `du` says, the Marquee cargo
   trees under `/tmp` that nothing above can see, and the order a reclaim would take them in. The
   report is read-only. `tools/disk-budget.py reclaim --to GIB --emit` writes that order as a plan
   file and `tools/build-gc.sh --evict PLAN` deletes what it names — and only that: every path is
-  re-derived from the machine (a derived PlxNative build tree, a rung the ladder makes from that
+  re-derived from the machine (a derived Marquee build tree, a rung the ladder makes from that
   kind of tree) and re-probed for liveness (builder in the checkout, cargo or `make check` lock,
   open files, the idle window, a `/tmp` tree's ctime) immediately before it is renamed away. It
   does not stop for a held FFmpeg cache lock the way the other modes do, it never evicts the cargo
@@ -819,7 +819,7 @@ the pinned Sentry Native cross-build), and `sshpass` (Homebrew; deploy/run use y
   television: `stable` (`com.beb.plxnative` — the app users install, the id in every release,
   manifest and channel listing), `debug` (`com.beb.plxnative.debug` — the day-to-day developer
   build beside it, with its own launcher tile, its own sign-in and its own runtime root), and
-  `nightly` (`com.beb.plxnative.nightly` — a third install beside both, tile "PlxNative Nightly",
+  `nightly` (`com.beb.plxnative.nightly` — a third install beside both, tile "Marquee Nightly",
   own sign-in, own runtime root, but ALWAYS a `RELEASE=1` build — `release-guard` refuses one
   without it, with no `ALLOW_DEV_ON_STABLE`-shaped hatch, because nightly ships no dev-trigger
   surface ever).
@@ -1317,7 +1317,7 @@ every thin back-edge with `file:line` (the work list for breaking it up); `--dot
 - `docs/install-and-verify.md` — the invariant half a release note used to repeat every time:
   which asset is which, both install routes and why the Homebrew Channel wins, how to check the
   sha256 per platform, and what the app writes, reads and reaches on your television.
-- `site/` — the landing page (`index.html`/`styles.css`/`site.js`/`CNAME`); `.github/workflows/
+- `site/` — the landing page (`index.html`/`styles.css`/`site.js`); `.github/workflows/
   pages.yml` stages its screenshots, logo and fonts from their existing README/app locations
   rather than copying them into `site/`. The close-up stills `site/media/closeup-*.jpg` and the
   link-preview card `site/media/og-card.jpg` are `make screenshots` outputs (the page shows `closeup-glass` and `closeup-tiles` in its Features look panels; phones crop the wide `closeup-glass` rather than use `closeup-glass-narrow`; `closeup-player` and the narrow glass cut are no longer referenced, though still rendered and staged; the page's four app screenshots are `docs/screenshots/{home,library,search,player}.jpg`, staged by `pages.yml`) (`ui-sim` skill,
@@ -2684,7 +2684,7 @@ path. Never run only this one before a release. `tests/README.md` has the tier t
   theirs (`app/bridge.rs`'s `back_at_the_first_consent_stage_is_the_root_press_and_leaves_the_question_up`
   pins both halves). BACK is no longer a quit anywhere — the remote's EXIT key
   still is, and `closeByAppId` is still how `make kill`, `tests/run.py` and `tools/tv-session.sh`
-  close the app — so the `/tmp/plxnative-noexitconfirm` bypass went with the "Exit PlxNative?"
+  close the app — so the `/tmp/plxnative-noexitconfirm` bypass went with the "Exit Marquee?"
   alert it existed for (both retired 2026-09-03). Text
   entry is the **television's own keyboard**, raised by plain `SDL_StartTextInput` — the backend is
   in LG's Wayland driver, not the webOS extension API, which is why `SDL_webOS.h` looks like it has

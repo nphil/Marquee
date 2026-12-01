@@ -1,6 +1,6 @@
 # Nightly builds
 
-Marquee does not currently advertise a Homebrew Channel nightly repository. The repository at `plxnative.com/nightly/` belongs to upstream PlxNative and does not distribute this fork.
+Marquee does not currently advertise a Homebrew Channel nightly repository.
 
 Check [Marquee releases](https://github.com/nphil/Marquee/releases) for available builds. Install an available `.ipk` with webOS Dev Manager and verify its checksum as described in the [installation guide](install-and-verify.md).
 

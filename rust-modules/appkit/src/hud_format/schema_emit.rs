@@ -1,7 +1,7 @@
 //! **The JSON Schema of HUD package format 1.0, emitted from the descriptor table** ([`super::schema`]).
 //!
 //! `plxnative-sim --hud-schema` (PR5d) prints [`emit_text`]; the committed copy is
-//! `site/hud/schema/1.0.json`, served at `https://plxnative.com/hud/schema/1.0.json` (`docs/hud-plugins.md`,
+//! `site/hud/schema/1.0.json`, served at `https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json` (`docs/hud-plugins.md`,
 //! "LLM authoring"). Nothing is listed here that the table does not list: every key, type, range, closed
 //! vocabulary, pattern, default and description is read from it, and [`Ty`] is matched in full, so a new
 //! table type is a compile error here as it is in the parser.
@@ -71,7 +71,7 @@ use super::schema::{self, Cmd, Field, Node, NodeKind, Pattern, Since, Ty};
 pub const SCHEMA_DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
 /// Where schemas are published: the file for a format is `<base><major>.<minor>.json`.
-pub const SCHEMA_URL_BASE: &str = "https://plxnative.com/hud/schema/";
+pub const SCHEMA_URL_BASE: &str = "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/";
 
 /// The `$id` of the schema of `version`.
 pub fn schema_id(version: Since) -> String {

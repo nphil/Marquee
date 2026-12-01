@@ -413,7 +413,7 @@ impl HeldPacket {
 /// set is a run of segment packets ([`SetFraming::PgsSegments`]), it is the run from the PCS at or
 /// before it. A seek discards all of it.
 ///
-/// Adapted from plx-native 5570be823.
+/// Adapted from upstream commit 5570be823.
 pub(super) struct ImageBacklog {
     tracks: Vec<std::collections::VecDeque<HeldPacket>>,
     framing: Vec<SetFraming>,

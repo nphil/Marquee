@@ -135,7 +135,7 @@ impl Default for HudModel {
 /// which keeps a daylight-saving change before the end right. Any unknown or unrepresentable input
 /// gives `None`; an unknown speed is not assumed to be normal.
 ///
-/// Adapted from plx-native 835114dec.
+/// Adapted from upstream commit 835114dec.
 pub fn projected_end_unix_seconds(
     now_utc_ms: i64,
     position_ns: i64,

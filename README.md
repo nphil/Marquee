@@ -6,7 +6,7 @@ page — the interface is drawn straight on the GPU at 60 fps, and video plays o
 [Releases](https://github.com/nphil/Marquee/releases) · [Installation guide](docs/install-and-verify.md) ·
 [Troubleshooting](docs/troubleshooting.md)
 
-Marquee is based on [PlxNative](https://github.com/GLinnik21/plx-native).
+Marquee began as a fork of [PlxNative](https://github.com/GLinnik21/plx-native) by GLinnik21.
 
 *In daily use on a 2019 LG set. Marquee is an independent project and is not affiliated with Plex, Inc.
 or LG. The same install steps are in the repo: [installation guide](docs/install-and-verify.md).*
@@ -74,26 +74,14 @@ itself. (In this capture the frame under it was decoded by the simulator.)
 
 ## Will it work on my television?
 
-**It needs webOS 4.0 or newer**, with two tested exceptions: a 2016 set on **webOS 3.4.3** signs
-in, browses, searches and plays (direct play, transcodes, subtitles and seeking) through Developer
-Mode, and a 2018 set on **webOS 3.9.3** plays direct play the same way when built from source at
-or after [`60f99c7`](https://github.com/GLinnik21/plx-native/commit/60f99c7) — the catalogue's
-prebuilt v0.8.0 predates that fix (see [Known issues](#known-issues)). Other 3.x releases are
-untested, and anything older than 3.4 is unknown. Past that, it most
-likely will. I develop and test on a 2019 set, and opt-in usage reports show
-video playing on sets from 2018 through the newest, on webOS 11 — both direct play and server
-transcodes, Developer Mode installs included.
-
-Owners' reports, set by set, are in the [compatibility list](docs/compatibility.md).
+**It needs webOS 4.0 or newer.** I develop and test on a 2019 set.
 
 ### Known issues
 
 | Where | What happens |
 |---|---|
 | **Some 2019 sets on LG's k5lp or k3lp chip**, installed through Developer Mode | Video won't play. On these sets LG's Developer Mode sandbox can withhold a device the video path needs — Kodi and Moonlight hit the same wall. The app checks for it and says so instead of crashing; other sets on the same chip play normally. On a rooted TV with Homebrew Channel, the failure screen offers **Repair**, which applies the Homebrew Channel fix to the sandbox (one owner fixed it this way from a root shell; the button itself hasn't been run on an affected set yet). Without root there is no fix. |
-| **2018 sets on firmware that reports platform release 3.9.3** | Sign-in and browsing work. The prebuilt **v0.8.0** holds a strong ELF reference to the cxx11 `StarfishMediaAPIs::Feed` symbol, which 3.x `libplayerAPIs` does not export, so on the prebuilt video never starts and no error is reported: [#249](https://github.com/GLinnik21/plx-native/issues/249). A source build at or after [`60f99c7`](https://github.com/GLinnik21/plx-native/commit/60f99c7) resolves Feed with a dual-ABI `dlsym` and plays direct play on a 2018 C7 (W17H chassis, 3.9.3). |
 | **webOS 3.x** | Seeking jumps in place through LG's public `Seek`, as on webOS 5 and newer (tested on platform release 3.9.3 only). The in-place path webOS 4 uses depends on the internal layout of LG's 4.x media player, which differs on 3.x, so it is not used there. A set that refuses `Seek` falls back to restarting the stream at the new position, as all 3.x sets did before. Menus can drop frames at 1920x1080 on these sets; **Settings → System → Interface resolution** trades sharper text for smoother menus. |
-| **Sets on LG's k6hp chip** | A crash seen in opt-in crash reports and not reproduced here, because I have no such set: [#174](https://github.com/GLinnik21/plx-native/issues/174). |
 
 ### Rooted or not
 
@@ -120,13 +108,11 @@ installed through it are removed. Installing Homebrew Channel through Developer 
 remove that requirement. The guide explains [how to renew the session](docs/install-and-verify.md#important-developer-mode-expires).
 
 [Verify the release checksum](docs/install-and-verify.md#verifying-the-package) before installing.
-The upstream Homebrew catalogue and nightly repository distribute PlxNative, not this fork.
 
 ## Privacy
 
 Crash reports and usage analytics are optional and can be changed in Settings. The included
-[privacy notice](PRIVACY.md) is inherited from upstream PlxNative and is not a statement of
-Marquee's data controller or support contact.
+[privacy notice](PRIVACY.md) is not a statement of Marquee's data controller or support contact.
 
 ASS/SSA subtitles render natively during direct play, including styles, positioning, overlapping
 signs and dialogue, karaoke, and embedded fonts. External ASS files retain their original scripts.
@@ -172,7 +158,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Licence
 
-[GPL-3.0-or-later](LICENSE), © 2026 Gleb Linnik. The PlxNative name and its brand artwork are excluded — see
+[GPL-3.0-or-later](LICENSE). The Marquee name and its brand artwork are excluded — see
 [`TRADEMARKS.md`](TRADEMARKS.md), which also carries the Plex and LG non-affiliation statements.
 Third-party components and their licences are in
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and `licenses/` — notably the app ships its own
@@ -182,13 +168,3 @@ with the binary and not only with this repository.
 This is an unofficial client, not affiliated with, endorsed by, or sponsored by Plex GmbH or LG
 Electronics. "Plex", "Rotten Tomatoes", "IMDb", "TMDB", "LG" and "webOS" are trademarks of their
 respective owners; where they appear in the app, they identify whose service or score is being shown.
-
-## Star history
-
-<a href="https://www.star-history.com/?repos=glinnik21%2Fplx-native&type=date&legend=bottom-right">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=glinnik21/plx-native&type=date&theme=dark&legend=bottom-right">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=glinnik21/plx-native&type=date&legend=bottom-right">
-    <img alt="Star history chart" src="https://api.star-history.com/chart?repos=glinnik21/plx-native&type=date&legend=bottom-right">
-  </picture>
-</a>

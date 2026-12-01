@@ -177,7 +177,7 @@ fn the_published_schema_describes_itself_as_draft_2020_12_at_its_own_address() {
         schema["$schema"],
         "https://json-schema.org/draft/2020-12/schema"
     );
-    assert_eq!(schema["$id"], "https://plxnative.com/hud/schema/1.0.json");
+    assert_eq!(schema["$id"], "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json");
     assert!(text.ends_with("}\n"), "one trailing newline");
 }
 

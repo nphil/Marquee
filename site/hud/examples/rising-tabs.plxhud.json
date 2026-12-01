@@ -1,10 +1,10 @@
 {
-  "$schema": "https://plxnative.com/hud/schema/1.0.json",
+  "$schema": "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json",
   "format": "1.0",
   "id": "com.plxnative.examples.rising-tabs",
   "version": "1.0.0",
   "name": "Rising Tabs",
-  "author": "PlxNative",
+  "author": "Marquee",
   "license": "CC0-1.0",
   "assets": {
     "subs-bubble": "<svg viewBox='0 0 24 24'><path d='M3 4h18v12H10l-5 4v-4H3z'/></svg>",

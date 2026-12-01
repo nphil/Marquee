@@ -1,6 +1,6 @@
 # Marquee: guide for agents
 
-Marquee is a fork of PlxNative (`GLinnik21/plx-native`), a native Plex client for rooted LG
+Marquee is a native Plex client for rooted LG
 webOS TVs, maintained for one household. `AGENTS.md` and `docs/agent-reference.md` remain the
 architecture, build and verification reference; this file covers what the fork adds or does
 differently, the machine it is developed on and the services it talks to. Where the two disagree on
@@ -8,7 +8,7 @@ workflow (pull requests, releases, the TV), this file wins.
 
 ## Repository and workflow
 
-- Remotes: `origin` is `nphil/Marquee` on GitHub; `upstream` is `GLinnik21/plx-native`. Marquee is
+- Remotes: `origin` is `nphil/Marquee` on GitHub; `upstream` is the project Marquee began from. Marquee is
   GitHub-only: there is no forge mirror and its CI does not run on the Proxmox runner (owner
   decision, 2026-11-03).
 - No pull requests. A change goes on a short-lived branch, `gh workflow run ci.yml` and

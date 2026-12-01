@@ -2323,7 +2323,7 @@ mod tests {
         assert_eq!(package.id, "com.plxnative.examples.reference");
         assert_eq!(package.version, "1.0.0");
         assert_eq!(package.name, "Reference");
-        assert_eq!(package.author, "PlxNative");
+        assert_eq!(package.author, "Marquee");
         assert_eq!(package.license, "CC0-1.0");
         assert_eq!(package.app, None);
         assert_eq!(
@@ -2714,8 +2714,8 @@ mod tests {
             &edit(
                 MINIMAL,
                 &[(
-                    r#""author": "PlxNative","#,
-                    r#""author": "PlxNative", "authr": "x","#,
+                    r#""author": "Marquee","#,
+                    r#""author": "Marquee", "authr": "x","#,
                 )],
             ),
             &codes::E0102,

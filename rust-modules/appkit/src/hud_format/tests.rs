@@ -354,7 +354,7 @@ pub(in crate::hud_format) mod valid {
                 ),
             ),
             ("no_scrim", reference(r##""scrim": { "cover": "block", "extra": 120 },"##, "")),
-            ("no_schema_url", reference(r##""$schema": "https://plxnative.com/hud/schema/1.0.json","##, "")),
+            ("no_schema_url", reference(r##""$schema": "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json","##, "")),
             (
                 "an_app_range",
                 reference(
@@ -756,7 +756,7 @@ pub(in crate::hud_format) fn corpus() -> Vec<Row> {
     add(row("scrim_extra_negative", r(r##""extra": 120"##, r##""extra": -1"##), &codes::E0105, "/layout/scrim/extra").only());
     add(row("name_too_long", r(r##""name": "Reference""##, &format!(r##""name": "{}""##, "n".repeat(65))), &codes::E0105, "/name").only());
     add(row("name_with_a_control_character", r(r##""name": "Reference""##, r##""name": "A\u0007B""##), &codes::E0105, "/name").only());
-    add(row("schema_url_not_https", r(r##""$schema": "https://plxnative.com/hud/schema/1.0.json""##, r##""$schema": "http://plxnative.com/x""##), &codes::E0105, "/$schema").only());
+    add(row("schema_url_not_https", r(r##""$schema": "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json""##, r##""$schema": "http://example.com/x""##), &codes::E0105, "/$schema").only());
     add(row("gap_in_px_above_the_canvas", r(r##""gap_before": "XS", "z": 1,"##, r##""gap_before": 1081, "z": 1,"##), &codes::E0105, "/layout/block/2/gap_before").only());
     add(row("gap_in_px_negative", r(r##""gap_before": "XS", "z": 1,"##, r##""gap_before": -1, "z": 1,"##), &codes::E0105, "/layout/block/2/gap_before").only());
     add(row("z_above_the_bound", r(r##""z": 1,"##, r##""z": 17,"##), &codes::E0105, "/layout/block/2/z").only());
@@ -2297,7 +2297,7 @@ mod drift {
             Pattern::ReverseDns => vec!["com.example.hud".into(), "a.b".into(), schema::BUILTIN_CLASSIC_ID.into()],
             Pattern::Semver => vec!["1.2.3".into(), "0.0.0".into()],
             Pattern::FormatVersion => vec!["1.0".into(), "12.34".into()],
-            Pattern::SchemaUrl => vec!["https://plxnative.com/hud/schema/1.0.json".into()],
+            Pattern::SchemaUrl => vec!["https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json".into()],
             Pattern::Id => vec!["a".into(), "a_b-c9".into(), "a".repeat(40)],
         }
     }
@@ -2318,7 +2318,7 @@ mod drift {
             ],
             Pattern::Semver => vec![common, "1.0".into(), "1.0.0-beta".into(), "01.0.0".into()],
             Pattern::FormatVersion => vec![common, "1".into(), "v1.0".into(), "1.0.0".into()],
-            Pattern::SchemaUrl => vec![common, "http://plxnative.com/x".into(), "plxnative.com".into()],
+            Pattern::SchemaUrl => vec![common, "http://example.com/x".into(), "example.com".into()],
             Pattern::Id => vec![common, "A".into(), "1a".into(), "a".repeat(41)],
         }
     }

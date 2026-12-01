@@ -1753,7 +1753,7 @@ test-crate:
 # passed, 60 ignored, 2026-10-19). It is the managed form of what AGENTS.md used to hand out as a recipe,
 # `CARGO_INCREMENTAL=1 CARGO_TARGET_DIR=/tmp/<dir> cargo test --lib -p plxnative-modules --features
 # hostsim`: every agent picked its own `/tmp/<dir>`, nothing tracked them, and on 2026-10-19 there
-# were 28 PlxNative cargo trees there, 45.6 GiB, none of them known to `make disk` or `build-gc`.
+# were 28 Marquee cargo trees there, 45.6 GiB, none of them known to `make disk` or `build-gc`.
 #
 # The target dir is `rust-modules/$(TEST_HOSTSIM_TDIR)`, INSIDE the checkout like `target-fast`: it is
 # gitignored, `tools/build-gc.sh --incremental` drops its `debug/incremental` and `--lanes` /

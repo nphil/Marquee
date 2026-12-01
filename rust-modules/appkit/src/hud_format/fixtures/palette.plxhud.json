@@ -1,10 +1,10 @@
 {
-  "$schema": "https://plxnative.com/hud/schema/1.0.json",
+  "$schema": "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json",
   "format": "1.0",
   "id": "com.plxnative.examples.palette",
   "version": "1.0.0",
   "name": "Palette",
-  "author": "PlxNative",
+  "author": "Marquee",
   "license": "CC0-1.0",
   "palette": { "ember": "#ff6a3d", "sand": "#e9d8b4" },
   "layout": {

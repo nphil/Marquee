@@ -3,7 +3,7 @@
   "id": "com.plxnative.examples.minimal",
   "version": "1.0.0",
   "name": "Minimal",
-  "author": "PlxNative",
+  "author": "Marquee",
   "license": "CC0-1.0",
   "assets": { "mark": "<svg viewBox='0 0 24 24'><linearGradient id='g'/><path d='M3 4h18v12H3z'/></svg>" },
   "layout": {

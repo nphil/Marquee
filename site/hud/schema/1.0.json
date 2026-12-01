@@ -3399,7 +3399,7 @@
       ]
     }
   },
-  "$id": "https://plxnative.com/hud/schema/1.0.json",
+  "$id": "https://raw.githubusercontent.com/nphil/Marquee/main/site/hud/schema/1.0.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "A HUD package: one UTF-8 JSON file, `*.plxhud.json`, assets inline.",
