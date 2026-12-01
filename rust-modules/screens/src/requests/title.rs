@@ -2,6 +2,7 @@
 mod facts;
 mod paint;
 mod shelves;
+mod themes;
 
 use std::borrow::Cow;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -12,7 +13,7 @@ use plx_machine::machine::{Canon, Cx, Delivery, Edge, Effects, EntryId, Fx, Grou
 use plx_machine::present::Provenance;
 use plx_platform::i18n::msg;
 use plx_plex::plex::progress::{self, Snapshot, Tracker};
-use plx_plex::plex::seerr::{tmdb_image, Ask, Kind, SeerrError};
+use plx_plex::plex::seerr::{tmdb_image, Ask, Keyword, Kind, SeerrError};
 use plx_ui::cards::{CardEvent, Kind as Section, RowStyle, SectionSpec, Stack, StackEvent, StackPage};
 use plx_ui::consts::{MARGIN_X, SCR_W, UNDER_LABEL_AIR};
 use plx_ui::prose_scroll::{self, ProseScroll};
@@ -31,12 +32,13 @@ const SEASON: u32 = 1 << 24;
 const CAST: u32 = 2 << 24;
 const VIDEO: u32 = 3 << 24;
 const STILL: u32 = 4 << 24;
+const THEME: u32 = 5 << 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sec { Hero, About, Seasons, Cast, Videos, Episodes }
+pub enum Sec { Hero, Themes, About, Seasons, Cast, Videos, Episodes }
 
 impl Sec {
-    const ALL: [Self; 6] = [Self::Hero, Self::About, Self::Seasons, Self::Cast, Self::Videos, Self::Episodes];
+    const ALL: [Self; 7] = [Self::Hero, Self::Themes, Self::About, Self::Seasons, Self::Cast, Self::Videos, Self::Episodes];
     fn group(self) -> GroupId { GroupId(0x5254_0000 + self as u32) }
     fn style(self) -> &'static RowStyle {
         match self {
@@ -77,6 +79,8 @@ struct Ready {
     seasons: Vec<shelves::Card>,
     cast: Vec<shelves::Card>,
     videos: Vec<shelves::Card>,
+    /// The keywords that fit the Themes row, first to last.
+    themes: Vec<themes::Chip>,
     /// The scores in full words ("IMDb 7.1/10 · Rotten Tomatoes 79%"), once they are known.
     scores: String,
 }
@@ -97,6 +101,7 @@ impl Ready {
             stage: page.detail.info.stage.map_or("", facts::stage_word),
             facts: facts::about_facts(&page),
             cast: shelves::cast(&page), videos: shelves::videos(&page),
+            themes: themes::chips(&page.detail.keywords, measure),
             show_tagline, about_flow,
             scores: String::new(), page, ask, poster, backdrop, seasons,
         }
@@ -107,6 +112,11 @@ impl Ready {
     fn about_overview(&self) -> Option<&str> {
         let text = self.page.detail.title.overview.trim();
         (!text.is_empty()).then_some(text)
+    }
+
+    /// The keyword behind chip `n`: the chips are the leading keywords of the title.
+    fn theme(&self, n: usize) -> Option<&Keyword> {
+        self.page.detail.keywords.get(..self.themes.len())?.get(n)
     }
 }
 
@@ -155,6 +165,7 @@ impl TitleScreen {
         self.ready().is_some_and(|r| r.page.rules.partial && matches!(r.ask, Ask::Seasons(_)))
     }
     fn actions(&self) -> &[facts::Action] { self.ready().map_or(&[], |r| &r.actions) }
+    fn themes(&self) -> &[themes::Chip] { self.ready().map_or(&[], |r| &r.themes) }
     fn cards_of(&self, k: Sec) -> Option<shelves::Cards<'_>> {
         let ready = self.ready()?;
         let art = ready.page.art;
@@ -170,6 +181,7 @@ impl TitleScreen {
     fn focus_sections(&self) -> impl Iterator<Item = Sec> + '_ {
         Sec::ALL.into_iter().filter(|k| match k {
             Sec::Hero => self.ready().is_some(),
+            Sec::Themes => !self.themes().is_empty(),
             Sec::About => self.ready().is_some_and(Ready::about),
             _ => self.cards_of(*k).is_some(),
         })
@@ -358,6 +370,11 @@ impl TitleScreen {
             VIDEO..STILL if ready.page.art.is_some() => {
                 if let Some(video) = ready.page.detail.info.videos.get((elem - VIDEO) as usize) { self.launch(video.key.clone(), fx); }
             }
+            THEME.. => {
+                if let Some(keyword) = ready.theme((elem - THEME) as usize) {
+                    fx.push(Fx::App(AppFx::Content(ContentReq::Push(ContentArg::RequestTheme { id: keyword.id, name: keyword.name.clone() }))));
+                }
+            }
             _ => {}
         }
         Handled::Yes
@@ -426,6 +443,10 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
         let Some(ready) = self.ready() else { return };
         let hero = Section::Custom { height: paint::HERO_H, focusable: true };
         out.push(SectionSpec::new(Sec::Hero, hero, Sec::Hero.group()));
+        if !ready.themes.is_empty() {
+            let row = Section::Custom { height: themes::ROW_H, focusable: true };
+            out.push(SectionSpec::new(Sec::Themes, row, Sec::Themes.group()));
+        }
         if ready.about() {
             let about = Section::Custom { height: paint::about_h(ready), focusable: true };
             out.push(SectionSpec::new(Sec::About, about, Sec::About.group()));
@@ -440,18 +461,24 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
     fn cards<'a>(&'a self, _: &'a Cx<'_, H>, k: Sec) -> Option<Self::Cards<'a>> { self.cards_of(k) }
     fn card_has_menu(&self, _: &Cx<'_, H>, _: Sec, _: &u32) -> bool { false }
     fn plain_len(&self, k: Sec) -> usize {
-        match k { Sec::Hero => self.actions().iter().filter(|a| a.focusable()).count().max(1), Sec::About => 1, _ => 0 }
+        match k {
+            Sec::Hero => self.actions().iter().filter(|a| a.focusable()).count().max(1),
+            Sec::Themes => self.themes().len(),
+            Sec::About => 1,
+            _ => 0,
+        }
     }
     fn plain_elem(&self, k: Sec, n: usize) -> Option<u32> {
         match k {
             Sec::Hero if n == 0 && !self.actions().iter().any(facts::Action::focusable) => Some(HERO_READ),
             Sec::Hero => self.actions().iter().filter_map(|a| a.act.elem()).nth(n),
             Sec::About if n == 0 => Some(ABOUT),
+            Sec::Themes if n < self.themes().len() => Some(THEME + n as u32),
             _ => None,
         }
     }
     fn plain_step(&self, k: Sec, at: usize, dir: Dir) -> Option<usize> {
-        if k != Sec::Hero { return None; }
+        if !matches!(k, Sec::Hero | Sec::Themes) { return None; }
         match dir {
             Dir::Left => at.checked_sub(1),
             Dir::Right if at + 1 < <Self as StackPage<H>>::plain_len(self, k) => Some(at + 1),
@@ -466,13 +493,16 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
             return paint::pills(self.actions(), section.y, cx.measure).filter(|(a, _)| a.focusable()).nth(n)
                 .or_else(|| paint::pills(self.actions(), section.y, cx.measure).next()).map_or(section, |(_, r)| r);
         }
+        if k == Sec::Themes {
+            return themes::rects(self.themes(), section.y).nth(n).unwrap_or(section);
+        }
         self.focus_rect(cx, k, section)
     }
     fn plain_group(&self, _: &Cx<'_, H>, k: Sec, id: GroupId, extent: Rect) -> GroupSpec {
         GroupSpec { id, kind: GroupKind::Row { wrap: false }, seat: Seat::First, reachable: AxisMask::BOTH,
             edge: [EdgeRule::Geometric, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop], extent,
             len: <Self as StackPage<H>>::plain_len(self, k),
-            elem: if k == Sec::Hero && self.actions().iter().any(facts::Action::focusable) { ElemKind::Control } else { ElemKind::Bare } }
+            elem: if k == Sec::Themes || (k == Sec::Hero && self.actions().iter().any(facts::Action::focusable)) { ElemKind::Control } else { ElemKind::Bare } }
     }
     fn shelf_foot(&self, _: &Cx<'_, H>, _: Sec) -> f32 { UNDER_LABEL_AIR }
     fn wide_extent(&self, _: Sec) -> bool { false }
@@ -495,6 +525,8 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
             Sec::Hero => paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, self.progress.as_ref(), f.cx.measure),
             Sec::About if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) =>
                 paint::about(p, r, ready, hot == Some(ABOUT), &self.about_scroll, f.cx.measure),
+            Sec::Themes if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) =>
+                themes::paint(p, r.y, &ready.themes, hot, f.cx.measure),
             _ => {}
         }
     }
@@ -555,8 +587,9 @@ impl LogicalState for TitleScreen {
         use std::fmt::Write;
         let percent = self.snapshot.as_ref().and_then(|snap| snap.percent).map_or(-1, i16::from);
         let pages = self.ready().map_or(1, |r| r.about_flow.pages);
-        let _ = write!(out, "request-title entry={} tmdb={} sections={} ready={} percent={percent} about_page={}/{pages}",
-            self.entry.0, self.tmdb, self.focus_sections().count(), u8::from(self.ready().is_some()), self.about_scroll.page);
+        let _ = write!(out, "request-title entry={} tmdb={} sections={} ready={} percent={percent} about_page={}/{pages} themes={}",
+            self.entry.0, self.tmdb, self.focus_sections().count(), u8::from(self.ready().is_some()), self.about_scroll.page,
+            self.themes().len());
     }
 }
 

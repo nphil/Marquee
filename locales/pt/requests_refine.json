@@ -4,6 +4,7 @@
   "requests.refine_clear": "Limpar tudo",
   "requests.filter_rating": "Avaliação",
   "requests.rating_any": "Qualquer avaliação",
+  "requests.filter_any_theme": "Qualquer tema",
   "requests.rating_min": "{score}+",
   "requests.rating_few_votes": "Ocultar títulos com poucos votos",
   "requests.filter_watched": "Ocultar vistos",

@@ -19,6 +19,10 @@
     "value": "Any rating",
     "description": "Requests area, Refine panel. Choice that sets no minimum score."
   },
+  "requests.filter_any_theme": {
+    "value": "Any theme",
+    "description": "Requests area, Refine panel. Shown on the Themes row while no theme is chosen."
+  },
   "requests.rating_min": {
     "value": "{score}+",
     "description": "Requests area, Refine panel. A minimum score, such as 7+ or 6.5+. Keep the plus sign.",

@@ -337,8 +337,8 @@ impl Stores {
                 }
                 ContentArg::Person { .. } | ContentArg::Filmography { .. } => add(self.person.held_keys(page)),
                 ContentArg::Collection(_) => add(self.collection.held_keys(page)),
-                // A Seerr title, or one no server holds: no card of its own to owe a read-back.
-                ContentArg::Catalog { .. } | ContentArg::RequestTitle { .. } => {}
+                // A Seerr title or theme, or a title no server holds: no card of its own to owe a read-back.
+                ContentArg::Catalog { .. } | ContentArg::RequestTitle { .. } | ContentArg::RequestTheme { .. } => {}
             }
         }
         Held { cards, details }

@@ -1,5 +1,5 @@
 //! The moods rail: a mood is a genre and a theme chosen together, one press from a page of films.
-use super::layout::{MOOD_GAP, MOOD_H, MOOD_W, HEAD_TO_ROW};
+use super::layout::{MOODS_ROW, MOOD_GAP, MOOD_H, MOOD_W};
 use plx_machine::machine::GroupId;
 use plx_platform::i18n::msg;
 use plx_ui::consts::{MARGIN_X, SCR_W};
@@ -70,7 +70,7 @@ pub(super) fn scroll_for(n: usize, current: f32) -> f32 {
 
 /// Pill `n`'s rectangle, for a rail scrolled by `scroll` whose section starts at `top`.
 pub(super) fn rect(n: usize, scroll: f32, top: f32) -> Rect {
-    Rect::new(MARGIN_X + n as f32 * PITCH - scroll, top + HEAD_TO_ROW, MOOD_W, MOOD_H)
+    Rect::new(MARGIN_X + n as f32 * PITCH - scroll, top + MOODS_ROW, MOOD_W, MOOD_H)
 }
 
 #[cfg(test)]

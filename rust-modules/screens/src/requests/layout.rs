@@ -1,7 +1,7 @@
 //! The Requests page's geometry; the engine's placement and the paint read the same expressions.
 use plx_machine::machine::Measure;
 use plx_ui::cards::RowStyle;
-use plx_ui::consts::{CARD_H, CARD_W, MARGIN_X, SCR_H, SCR_W};
+use plx_ui::consts::{CARD_H, CARD_W, MARGIN_X, MARGIN_Y, SCR_H, SCR_W};
 use plx_ui::icons::Icon;
 use plx_ui::theme::{size, space};
 use plx_ui::widgets::{Button, StatusOverlay, TOP_BAR_BOTTOM};
@@ -12,6 +12,9 @@ use std::ffi::CStr;
 pub(super) const HEIGHT: f32 = StatusOverlay::CTRL_H + space::SM;
 /// The search pill in the page's header: a button-height capsule at the left margin.
 pub(super) const FIELD: Rect = Rect { x: MARGIN_X, y: 160.0, w: 560.0, h: HEIGHT };
+/// How far the header rises on a page pushed over a title: with no strip above it, the pills stand
+/// at the top margin, where the strip's own band begins.
+pub(super) const PUSHED_LIFT: f32 = FIELD.y - MARGIN_Y;
 /// The head: the search pill's band.
 pub(super) const HEAD_H: f32 = 252.0;
 /// The Films page's status line, under the search row.
@@ -32,7 +35,11 @@ pub(super) const MOOD_W: f32 = 360.0;
 pub(super) const MOOD_GAP: f32 = space::MD;
 pub(super) const MOOD_H: f32 = StatusOverlay::CTRL_H;
 pub(super) const MOOD_SUB_H: f32 = 36.0;
-pub(super) const MOODS_H: f32 = HEAD_TO_ROW + MOOD_H + MOOD_SUB_H + space::MD;
+/// The air over the rail's heading, which keeps it with its pills and apart from the search row.
+pub(super) const MOODS_AIR: f32 = space::MD + space::XS;
+/// Where the rail's pills stand under its section's top: the heading's air, then the heading.
+pub(super) const MOODS_ROW: f32 = MOODS_AIR + HEAD_TO_ROW;
+pub(super) const MOODS_H: f32 = MOODS_ROW + MOOD_H + MOOD_SUB_H + space::MD;
 
 /// The Films page: two rows of seven posters.
 pub(super) const COLS: usize = 7;
@@ -121,7 +128,7 @@ mod tests {
 
     #[test]
     fn two_rows_of_posters_and_a_caption_fit_the_screen() {
-        let pitch = GRID_H + plx_ui::card_row::LABEL_BAND_COLLAPSED + plx_ui::consts::UNDER_LABEL_AIR;
-        assert!(GRID_TOP + pitch + GRID_H + plx_ui::card_row::UNDER_LABEL_H <= SCR_H);
+        let pitch = GRID_H + plx_ui::cards::LABEL_BAND_COLLAPSED + plx_ui::consts::UNDER_LABEL_AIR;
+        assert!(GRID_TOP + pitch + GRID_H + plx_ui::cards::UNDER_LABEL_H <= SCR_H);
     }
 }

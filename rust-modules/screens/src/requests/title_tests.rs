@@ -1,12 +1,15 @@
 //! Commands, focus and words of the Requests title page. No command reaches a server.
 use super::super::cards_harness::{title, ReqHost};
+use super::super::{Mode, RequestsScreen, FIELD, STRIP};
 use super::*;
 use plx_machine::machine::{FocusKey, FocusRead, InputEvent, InputOwner, InstanceId, MachineId, Measure, Source, Stamped};
+use plx_plex::plex::discover_titles::WatchedSet;
 use plx_plex::plex::seerr::{Detail, Have, InPlex, MediaState, Rules, Season, Still, Video, VideoKind};
 use plx_plex::plex::ServerId;
 use plx_platform::i18n::{language_on_this_thread_for_test, Preference, SHIPPED};
 use plx_ui::fixture::FixtureMeasure;
 use plx_ui::theme::{self, size};
+use std::sync::Arc;
 
 const ENTRY: EntryId = EntryId(1);
 const WHOLE: Rules = Rules { partial: false, specials: false };
@@ -33,25 +36,30 @@ fn movie(have: Have, requested: bool) -> TitlePage { page(Kind::Movie, have, req
 
 fn show(seasons: Vec<Season>, rules: Rules) -> TitlePage { page(Kind::Tv, Have::Nothing, false, seasons, rules) }
 
-fn step(screen: &mut TitleScreen, ev: ScreenEvent<ReqHost>) -> Vec<Stamped<ReqHost>> {
+fn cx(elem: Option<u32>) -> Cx<'static, ReqHost> {
+    Cx {
+        views: (), tick: NOW, measure: &FixtureMeasure, press: Default::default(), owner: InputOwner::Entry(ENTRY),
+        focus: FocusRead { current: elem.map(|elem| FocusKey { entry: ENTRY, elem }), ..Default::default() },
+    }
+}
+
+fn step<M: Machine<ReqHost, Ev = ScreenEvent<ReqHost>>>(screen: &mut M, ev: ScreenEvent<ReqHost>) -> Vec<Stamped<ReqHost>> {
     step_with_focus(screen, ev, None).1
 }
 
-fn step_with_focus(screen: &mut TitleScreen, ev: ScreenEvent<ReqHost>, elem: Option<u32>) -> (Handled, Vec<Stamped<ReqHost>>) {
+fn step_with_focus<M: Machine<ReqHost, Ev = ScreenEvent<ReqHost>>>(
+    screen: &mut M, ev: ScreenEvent<ReqHost>, elem: Option<u32>,
+) -> (Handled, Vec<Stamped<ReqHost>>) {
     let mut out = Vec::new();
     let mut present = plx_machine::present::Present::new();
-    let cx = Cx::<ReqHost> {
-        views: (), tick: NOW, measure: &FixtureMeasure, press: Default::default(), owner: InputOwner::Entry(ENTRY),
-        focus: FocusRead { current: elem.map(|elem| FocusKey { entry: ENTRY, elem }), ..Default::default() },
-    };
     let mut fx = Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present);
-    let handled = Machine::<ReqHost>::step(screen, &ev, &cx, &mut fx);
+    let handled = Machine::<ReqHost>::step(screen, &ev, &cx(elem), &mut fx);
     (handled, out)
 }
 
 fn commands(out: &[Stamped<ReqHost>]) -> Vec<&RequestsCmd> {
     out.iter().filter_map(|e| match &e.fx {
-        Fx::App(AppFx::Requests(RequestsCmd::Progress { .. })) => None,
+        Fx::App(AppFx::Requests(RequestsCmd::Progress { .. } | RequestsCmd::Scores { .. })) => None,
         Fx::App(AppFx::Requests(c)) => Some(c),
         _ => None,
     }).collect()
@@ -74,6 +82,36 @@ fn answer(screen: &mut TitleScreen, title: TitlePage) -> Vec<Stamped<ReqHost>> {
 fn press(screen: &mut TitleScreen, elem: u32) -> Vec<Stamped<ReqHost>> { step(screen, ScreenEvent::Activate(elem)) }
 fn label(screen: &TitleScreen) -> &str { screen.actions()[0].word() }
 fn has(screen: &TitleScreen, elem: u32) -> bool { screen.actions().iter().any(|a| a.act.elem() == Some(elem)) }
+
+fn key_press(key: Key) -> ScreenEvent<ReqHost> {
+    ScreenEvent::Input(InputEvent {
+        at: NOW, source: Source::Sdl,
+        kind: InputKind::Key { key, sym: 0, wcode: 0, edge: Edge::Down, at_edge: false },
+    })
+}
+
+/// `page` with its keywords, numbered from 100.
+fn with_keywords(mut page: TitlePage, names: &[&str]) -> TitlePage {
+    page.detail.keywords = names.iter().zip(100..).map(|(name, id)| Keyword { id, name: (*name).into() }).collect();
+    page
+}
+
+fn pushes(out: &[Stamped<ReqHost>]) -> Vec<&ContentArg> {
+    out.iter().filter_map(|e| match &e.fx {
+        Fx::App(AppFx::Content(ContentReq::Push(arg))) => Some(arg),
+        _ => None,
+    }).collect()
+}
+
+fn leaves(out: &[Stamped<ReqHost>]) -> usize {
+    out.iter().filter(|e| matches!(e.fx, Fx::App(AppFx::Content(ContentReq::Back)))).count()
+}
+
+fn section_keys(screen: &TitleScreen) -> Vec<Sec> {
+    let mut sections = Vec::new();
+    StackPage::<ReqHost>::sections(screen, &cx(None), &mut sections);
+    sections.iter().map(|s| s.key).collect()
+}
 
 #[test]
 fn a_movie_that_can_be_asked_for_sends_one_request_and_only_one() {
@@ -268,13 +306,7 @@ fn about_pages_to_the_end_and_yields_to_focus_at_both_edges() {
     assert!(flow.pages > 2);
     assert_eq!(screen.focus_sections().collect::<Vec<_>>(), [Sec::Hero, Sec::About, Sec::Seasons]);
 
-    let arrow = |screen: &mut TitleScreen, key, elem| {
-        let ev = ScreenEvent::Input(InputEvent {
-            at: NOW, source: Source::Sdl,
-            kind: InputKind::Key { key, sym: 0, wcode: 0, edge: Edge::Down, at_edge: false },
-        });
-        step_with_focus(screen, ev, Some(elem)).0
-    };
+    let arrow = |screen: &mut TitleScreen, key, elem| step_with_focus(screen, key_press(key), Some(elem)).0;
     assert!(matches!(arrow(&mut screen, Key::Down, REQUEST), Handled::No));
     for n in 2..=flow.pages {
         assert!(matches!(arrow(&mut screen, Key::Down, ABOUT), Handled::Yes));
@@ -290,14 +322,106 @@ fn about_pages_to_the_end_and_yields_to_focus_at_both_edges() {
 }
 
 #[test]
+fn a_theme_chip_opens_the_films_of_its_keyword() {
+    let mut screen = opened(with_keywords(movie(Have::Nothing, false), &["Heist", "Time travel", "Neo-noir"]));
+    for (n, (id, name)) in [(100, "Heist"), (101, "Time travel"), (102, "Neo-noir")].into_iter().enumerate() {
+        let out = press(&mut screen, THEME + n as u32);
+        assert_eq!(pushes(&out), [&ContentArg::RequestTheme { id, name: name.into() }]);
+    }
+    assert!(pushes(&press(&mut screen, THEME + 3)).is_empty(), "past the last chip nothing opens");
+}
+
+#[test]
+fn a_title_without_keywords_has_no_themes_row() {
+    let mut screen = opened(movie(Have::Nothing, false));
+    assert_eq!(section_keys(&screen), [Sec::Hero]);
+    assert_eq!(screen.focus_sections().collect::<Vec<_>>(), [Sec::Hero]);
+    assert!(pushes(&press(&mut screen, THEME)).is_empty());
+}
+
+#[test]
+fn the_themes_row_is_one_down_from_the_hero_and_steps_sideways() {
+    let screen = opened(with_keywords(show(vec![season(1, Have::Nothing)], PARTIAL), &["Heist", "Mafia"]));
+    assert_eq!(section_keys(&screen), [Sec::Hero, Sec::Themes, Sec::Seasons]);
+    let mut links = Vec::new();
+    Screen::<ReqHost>::links(&screen, &mut links);
+    let link = |from: Sec, dir, to: Sec| Link { from: from.group(), dir, to: to.group() };
+    assert_eq!(links, [
+        link(Sec::Hero, Dir::Down, Sec::Themes), link(Sec::Themes, Dir::Up, Sec::Hero),
+        link(Sec::Themes, Dir::Down, Sec::Seasons), link(Sec::Seasons, Dir::Up, Sec::Themes),
+    ]);
+    let side = |at, dir| StackPage::<ReqHost>::plain_step(&screen, Sec::Themes, at, dir);
+    assert_eq!([side(0, Dir::Left), side(0, Dir::Right), side(1, Dir::Right), side(1, Dir::Left)], [None, Some(1), None, Some(0)]);
+    assert_eq!(StackPage::<ReqHost>::plain_elem(&screen, Sec::Themes, 1), Some(THEME + 1));
+}
+
+#[test]
+fn the_themes_row_keeps_to_one_line_and_opens_only_what_it_shows() {
+    let names: Vec<String> = (0..12).map(|n| format!("A fairly long theme name {n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut screen = opened(with_keywords(movie(Have::Nothing, false), &names));
+    let shown = screen.themes().len();
+    assert!((1..12).contains(&shown), "{shown} chips");
+    assert!(themes::rects(screen.themes(), 0.0).all(|r| r.x >= MARGIN_X && r.x + r.w <= SCR_W - MARGIN_X));
+    assert!(pushes(&press(&mut screen, THEME + shown as u32)).is_empty());
+}
+
+#[test]
+fn a_theme_page_opens_on_its_films_and_back_from_the_first_page_leaves() {
+    let heist = Keyword { id: 9715, name: "Heist".into() };
+    let mut screen = RequestsScreen::themed(ENTRY, InstanceId(1), heist.clone());
+    assert_eq!(screen.mode(), Mode::Films);
+    assert_eq!(screen.browse.keywords, [heist.id]);
+    assert_eq!(screen.selected_themes, [heist]);
+    assert!(screen.words.to_str().is_ok_and(|words| words.contains("Heist")));
+    assert_ne!(screen.refine_label.to_str().unwrap(), msg::requests_refine());
+
+    // The list waits for the watch history, then reads page 1 of that theme.
+    screen.receive(RequestsReply::Watched(Some(Arc::new(WatchedSet::new()))));
+    let reads: Vec<_> = commands(&step(&mut screen, ScreenEvent::Tick(NOW))).into_iter().filter_map(|c| match c {
+        RequestsCmd::Browse { filter, page, .. } => Some((filter.keywords.clone(), *page)),
+        _ => None,
+    }).collect();
+    assert_eq!(reads, [(vec![9715], 1)]);
+
+    // Back turns to the first page, and from there leaves for the title below.
+    screen.films.page = 2;
+    let (taken, out) = step_with_focus(&mut screen, key_press(Key::Back), None);
+    assert!(matches!(taken, Handled::Yes) && screen.films.page == 1 && leaves(&out) == 0);
+    let (taken, out) = step_with_focus(&mut screen, key_press(Key::Back), None);
+    assert!(matches!(taken, Handled::Yes));
+    assert_eq!(leaves(&out), 1);
+    assert!(!out.iter().any(|e| matches!(e.fx, Fx::App(AppFx::Search(_)))), "the tab page's Back is not this page's");
+}
+
+#[test]
+fn a_theme_page_has_no_tab_strip_to_go_up_to() {
+    let mut pushed = RequestsScreen::themed(ENTRY, InstanceId(1), Keyword { id: 9715, name: "Heist".into() });
+    let mut tab = RequestsScreen::new(ENTRY, InstanceId(1));
+    let strip_links = |screen: &RequestsScreen| {
+        let mut links = Vec::new();
+        Screen::<ReqHost>::links(screen, &mut links);
+        links.iter().filter(|l| l.from == STRIP || l.to == STRIP).count()
+    };
+    assert_eq!((strip_links(&tab) > 0, strip_links(&pushed)), (true, 0));
+    let up = |screen: &mut RequestsScreen| step_with_focus(screen, key_press(Key::Up), Some(FIELD)).0;
+    assert!(matches!(up(&mut tab), Handled::Yes), "a tab page sends Up from the field to its strip");
+    assert!(matches!(up(&mut pushed), Handled::No), "a theme page has none: Up is left to the focus engine");
+}
+
+#[test]
 fn translated_title_controls_and_feedback_fit() {
     let _guard = plx_base::testlock::serial();
     let mut in_plex = movie(Have::All, false);
     in_plex.plex = Some((ServerId::from_raw(0), "1".into()));
     let mut requestable = movie(Have::Nothing, false);
     requestable.detail.info.videos.push(trailer());
+    let many: Vec<String> = (0..12).map(|n| format!("Theme number {n}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let long = "A theme with a name far longer than the row it sits in ".repeat(8);
     let pages = [movie(Have::Pending, false), movie(Have::All, false), movie(Have::Blocklisted, false), in_plex,
-        requestable, show(vec![season(1, Have::Nothing)], PARTIAL), show(Vec::new(), PARTIAL)];
+        requestable, show(vec![season(1, Have::Nothing)], PARTIAL), show(Vec::new(), PARTIAL),
+        with_keywords(movie(Have::Nothing, false), &many), with_keywords(movie(Have::Nothing, false), &[long.as_str()])];
     for language in SHIPPED {
         let _lang = language_on_this_thread_for_test(language);
         for page in &pages {
@@ -305,10 +429,17 @@ fn translated_title_controls_and_feedback_fit() {
             for (a, r) in paint::pills(&actions, 0.0, &FixtureMeasure) {
                 assert!(r.x + r.w <= SCR_W - MARGIN_X, "{}: {} outside the safe area", language.tag(), a.word());
             }
+            let chips = themes::chips(&page.detail.keywords, &FixtureMeasure);
+            assert_eq!(chips.is_empty(), page.detail.keywords.is_empty());
+            for r in themes::rects(&chips, 0.0) {
+                assert!(r.x >= MARGIN_X && r.x + r.w <= SCR_W - MARGIN_X, "{}: a theme chip outside the safe area", language.tag());
+            }
         }
         for word in [msg::requests_trailer_failed(), msg::requests_sending(), msg::requests_sent()] {
             let w = FixtureMeasure.width_str(word, size::CAPTION, false);
             assert!(w <= theme::hero::TEXT_W, "{}: {word} too wide ({w})", language.tag());
         }
+        let heading = FixtureMeasure.width_str(msg::requests_filter_themes(), size::HEADLINE, true);
+        assert!(heading <= SCR_W - 2.0 * MARGIN_X, "{}: the Themes heading is too wide ({heading})", language.tag());
     }
 }

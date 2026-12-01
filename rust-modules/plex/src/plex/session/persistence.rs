@@ -664,8 +664,9 @@ pub(super) fn projected_document(
 /// projected document is measured with the platform's own counting rule (`state::logical_size`;
 /// the loaded envelope, ledger and any pending refresh are in hand, and future preference keys
 /// preserved above count), and if it would not fit, per-profile memory is shed from the payload —
-/// `track_memory`, then `subtitle_offsets`, then `library_sorts`, each oldest-first from the record
-/// holding the most entries (`prefs::shed_memory`) — only as far as the document needs.
+/// the `Opened` title signals first, then `track_memory`, `subtitle_offsets` and `library_sorts`,
+/// each oldest-first from the record holding the most entries (`prefs::shed_memory`) — only as far
+/// as the document needs.
 ///
 /// Returns the lists that lost entries and how many. Nothing is ever refused here: if everything
 /// sheddable is gone and the document still does not fit, the write goes out as it would have and

@@ -4,6 +4,7 @@
   "requests.refine_clear": "Alle zurücksetzen",
   "requests.filter_rating": "Bewertung",
   "requests.rating_any": "Beliebige Bewertung",
+  "requests.filter_any_theme": "Beliebiges Thema",
   "requests.rating_min": "{score}+",
   "requests.rating_few_votes": "Titel mit wenigen Stimmen ausblenden",
   "requests.filter_watched": "Gesehene ausblenden",

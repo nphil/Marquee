@@ -6,7 +6,7 @@ use plx_ui::table::Row as Line;
 use plx_platform::i18n::msg;
 use plx_plex::plex::discover_titles::WatchedSet;
 use plx_plex::plex::seerr::{Kind, Scores};
-use plx_plex::plex::session::{Signal, TitleFeedback};
+use plx_plex::plex::session::{FeedbackChange, Signal, TitleFeedback};
 use std::sync::Arc;
 
 /// What the watch history says, which only movies can use.
@@ -196,9 +196,13 @@ impl RequestsScreen {
         if self.mode() == Mode::Search { FIELD } else { REFINE }
     }
 
-    /// Send the viewer's whole record to the profile.
-    fn persist<H: ContentLike>(&self, fx: &mut Effects<'_, H>) {
-        self.ask(RequestsCmd::Feedback(self.taste.feedback.clone()), fx);
+    /// Apply one change to the page's copy of the record and send it to the profile, which applies it
+    /// to the record it holds: this copy can be behind (another page marked a title, or the profile's
+    /// record has not arrived yet) and the change is still right.
+    fn send_change<H: ContentLike>(&mut self, change: FeedbackChange, fx: &mut Effects<'_, H>) {
+        if self.taste.feedback.apply(&change, plx_plex::plex::seerr_cache::now()) {
+            self.ask(RequestsCmd::Feedback(change), fx);
+        }
     }
 
     /// List what the viewer has not hidden, again, in every row and on the Films page.
@@ -238,16 +242,13 @@ impl RequestsScreen {
 
     /// Hide watched titles, or list them with a mark.
     pub(super) fn set_hide_watched<H: ContentLike>(&mut self, hide: bool, fx: &mut Effects<'_, H>) {
-        self.taste.feedback.show_watched = !hide;
-        self.persist(fx);
+        self.send_change(FeedbackChange::ShowWatched(!hide), fx);
         self.relist_all(fx);
     }
 
     /// Open a title's page, which the viewer's taste remembers.
     pub(super) fn open_title<H: ContentLike>(&mut self, kind: Kind, tmdb: u32, fx: &mut Effects<'_, H>) {
-        if self.taste.feedback.record(tmdb, kind, Signal::Opened, plx_plex::plex::seerr_cache::now()) {
-            self.persist(fx);
-        }
+        self.send_change(FeedbackChange::Record { kind, tmdb, signal: Signal::Opened }, fx);
         fx.push(Fx::App(AppFx::Content(ContentReq::Push(ContentArg::RequestTitle { kind, tmdb }))));
     }
 
@@ -300,9 +301,7 @@ impl RequestsScreen {
 
     /// Record a mark on a title, offer to take it back, and list again without what it hides.
     fn mark_title<H: ContentLike>(&mut self, kind: Kind, tmdb: u32, signal: Signal, fx: &mut Effects<'_, H>) {
-        if self.taste.feedback.record(tmdb, kind, signal, plx_plex::plex::seerr_cache::now()) {
-            self.persist(fx);
-        }
+        self.send_change(FeedbackChange::Record { kind, tmdb, signal }, fx);
         if signal == Signal::Watched && kind == Kind::Movie {
             self.ask(RequestsCmd::Mark { kind, tmdb, watched: true, reply: self.tx.clone() }, fx);
         }
@@ -313,9 +312,7 @@ impl RequestsScreen {
 
     /// Take a mark back.
     fn unmark_title<H: ContentLike>(&mut self, kind: Kind, tmdb: u32, signal: Signal, fx: &mut Effects<'_, H>) {
-        if self.taste.feedback.undo(tmdb, kind, signal) {
-            self.persist(fx);
-        }
+        self.send_change(FeedbackChange::Forget { kind, tmdb, signal }, fx);
         if signal == Signal::Watched && kind == Kind::Movie {
             self.ask(RequestsCmd::Mark { kind, tmdb, watched: false, reply: self.tx.clone() }, fx);
         }

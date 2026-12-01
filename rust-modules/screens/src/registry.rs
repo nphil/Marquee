@@ -143,8 +143,9 @@ pub enum RequestsCmd {
     /// Mark a movie watched (or unwatched) on the plex.tv account. The viewer's own record is the
     /// page's: this only reaches the account, and says in the reply whether the account took it.
     Mark { kind: plx_plex::plex::seerr::Kind, tmdb: u32, watched: bool, reply: std::sync::mpsc::Sender<RequestsReply> },
-    /// The page's title feedback changed: save the whole record in the seated profile.
-    Feedback(plx_plex::plex::session::TitleFeedback),
+    /// One change to the page's title feedback: apply it to the seated profile's stored record. The
+    /// driver reads that record when it writes, so changes from two pages both stand.
+    Feedback(plx_plex::plex::session::FeedbackChange),
 }
 
 /// A title's page as the Requests page shows it: Seerr's facts and, when Plex has it on a server
@@ -2034,6 +2035,8 @@ pub mod page_id {
     pub const REQUESTS: ScreenId = ScreenId(31);
     /// 32: a Seerr title's page, pushed over the Requests page.
     pub const REQUEST_TITLE: ScreenId = ScreenId(32);
+    /// 33: a theme's Films page, pushed over a Seerr title.
+    pub const REQUEST_THEME: ScreenId = ScreenId(33);
 }
 
 /// **A screen argument: everything the container needs to mount one screen, and nothing else.**
@@ -2302,6 +2305,8 @@ impl plx_ui::screen::ScreenArg for AppArg {
             AppArg::Content(ContentArg::Catalog { .. }) => 27,
             // 32, forward of the Requests page's 31.
             AppArg::Content(ContentArg::RequestTitle { .. }) => page_id::REQUEST_TITLE.0,
+            // 33, forward of the title page's 32.
+            AppArg::Content(ContentArg::RequestTheme { .. }) => page_id::REQUEST_THEME.0,
             // 30, forward of the Recommended page's 29.
             AppArg::VersionsPanel(_) => 30,
         })
@@ -2488,6 +2493,10 @@ where
             AppArg::Content(ContentArg::Catalog { hex }) => Box::new(crate::catalog::CatalogScreen::new(entry, *hex)),
             AppArg::Content(ContentArg::RequestTitle { kind, tmdb }) => {
                 Box::new(crate::requests::title::TitleScreen::new(entry, *kind, *tmdb))
+            }
+            AppArg::Content(ContentArg::RequestTheme { id: theme, name }) => {
+                let keyword = plx_plex::plex::seerr::Keyword { id: *theme, name: name.clone() };
+                Box::new(crate::requests::RequestsScreen::themed(entry, id, keyword))
             }
             // the first-run Favourites screen is OWNED (§14: "retirement 5b Onboard"); the route
             // word stays the loop's while the loop still names the page

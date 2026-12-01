@@ -3421,7 +3421,7 @@ fn page_probe(d: &Dispatcher<AppHost>, rig: &Bridge) -> String {
                 crate::focusprobe::push_rk(&mut out, &item.rk);
             } else { out.push_str(" sid=- rk=-"); }
         }
-        AppArg::Requests | AppArg::Content(ContentArg::RequestTitle { .. }) => {
+        AppArg::Requests | AppArg::Content(ContentArg::RequestTitle { .. } | ContentArg::RequestTheme { .. }) => {
             out.push(' ');
             instance.screen.state().probe(&mut out);
             let _ = write!(out, " card={}", u8::from(card));

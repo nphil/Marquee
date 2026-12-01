@@ -11,13 +11,19 @@ use plx_ui::widgets::{StatusKind, StatusOverlay};
 use std::borrow::Cow;
 
 impl RequestsScreen {
+    /// How far the header rises on a page pushed over a title, which has no strip above it.
+    pub(super) fn lift(&self) -> f32 {
+        if self.pushed { layout::PUSHED_LIFT } else { 0.0 }
+    }
+
     /// How tall the header block is, which depends on what stands under it.
     pub(super) fn head_height(&self) -> f32 {
-        match self.mode() {
+        let height = match self.mode() {
             Mode::Landing => layout::HEAD_H,
             Mode::Films => layout::FILMS_HEAD_H,
             Mode::Search => layout::SEARCH_HEAD_H,
-        }
+        };
+        height - self.lift()
     }
 
     /// The header's controls, left to right.
@@ -65,7 +71,7 @@ impl RequestsScreen {
 
     /// Header control `elem`'s rectangle, for a page whose top stands at `top` on the screen.
     pub(super) fn head_rect(&self, measure: &dyn Measure, elem: u32, top: f32) -> Option<Rect> {
-        let at = |r: Rect| Rect::new(r.x, r.y + top, r.w, r.h);
+        let at = |r: Rect| Rect::new(r.x, r.y + top - self.lift(), r.w, r.h);
         match elem {
             FIELD => Some(at(layout::FIELD)),
             REFINE => self.head_layout(measure).refine.map(at),
@@ -149,7 +155,8 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
                 out.push(SectionSpec::new(Sec::Note, Shape::Custom { height: layout::NOTE_H, focusable }, NOTE_GROUP));
             }
             Mode::Films => {
-                let spec = GridSpec::new(layout::GRID_TOP, layout::GRID_EDGE).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X);
+                let lift = self.lift();
+                let spec = GridSpec::new(layout::GRID_TOP - lift, layout::GRID_EDGE - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X);
                 out.push(SectionSpec::new(Sec::Grid(self.grid_gen), Shape::Grid { spec }, Lane::Films.group()).of_kind(ElemKind::Card));
             }
             Mode::Search => out.extend(self.shown().map(|row| self.row_section(row.lane))),
@@ -214,7 +221,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
     fn focus_rect(&self, cx: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
         match k {
             Sec::Head => self.head_rect(cx.measure, FIELD, section.y).unwrap_or_default(),
-            Sec::Moods => Rect::new(MARGIN_X, section.y + layout::HEAD_TO_ROW, SCR_W - 2.0 * MARGIN_X, layout::MOOD_H),
+            Sec::Moods => Rect::new(MARGIN_X, section.y + layout::MOODS_ROW, SCR_W - 2.0 * MARGIN_X, layout::MOOD_H),
             Sec::Note => self.retry_rect(cx.measure, section.y),
             Sec::Layer | Sec::Grid(_) | Sec::Row(..) => section,
         }
@@ -283,9 +290,8 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
 
     fn reveal_margin(&self, _k: Sec) -> f32 {
         match self.mode() {
-            Mode::Landing => layout::HEAD_H + layout::MOODS_H,
-            Mode::Films => layout::FILMS_HEAD_H,
-            Mode::Search => layout::SEARCH_HEAD_H,
+            Mode::Landing => self.head_height() + layout::MOODS_H,
+            Mode::Films | Mode::Search => self.head_height(),
         }
     }
 
@@ -338,10 +344,13 @@ impl<H: ContentLike> Screen<H> for RequestsScreen {
         RenderStrategy::Page
     }
     /// The strip, the header, then what stands under it, each linked to its neighbours. The layer
-    /// has none: it is entered by the move that opens it and left by closing it.
+    /// has none: it is entered by the move that opens it and left by closing it. A page pushed over a
+    /// title has no strip to link to.
     fn links(&self, out: &mut Vec<Link>) {
-        out.push(Link { from: STRIP, dir: Dir::Down, to: FIELD_GROUP });
-        out.push(Link { from: FIELD_GROUP, dir: Dir::Up, to: STRIP });
+        if !self.pushed {
+            out.push(Link { from: STRIP, dir: Dir::Down, to: FIELD_GROUP });
+            out.push(Link { from: FIELD_GROUP, dir: Dir::Up, to: STRIP });
+        }
         let mut link = |above, below| {
             out.push(Link { from: above, dir: Dir::Down, to: below });
             out.push(Link { from: below, dir: Dir::Up, to: above });
@@ -383,7 +392,7 @@ impl<H: ContentLike> Screen<H> for RequestsScreen {
 
 impl LogicalState for RequestsScreen {
     fn write(&self, c: &mut Canon) {
-        c.u32(self.entry.0).u32(self.instance.0);
+        c.u32(self.entry.0).u32(self.instance.0).bool(self.pushed);
         c.u32(self.phase as u32).u32(self.mode() as u32).bool(self.editing).u32(self.blink_us).bool(self.searching);
         c.str(self.query.text()).u64(self.query.caret() as u64).str(&self.searched);
         self.stack.write_scroll(c);

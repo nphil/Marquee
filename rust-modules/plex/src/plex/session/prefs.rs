@@ -59,7 +59,7 @@ pub use profile_prefs::{
     ProfilePrefsRecord, ProfileSetting, ProfileWrite, persist_profile_rewatch_hide, put_own_rewatch_hidden, rewatch_hidden, RewatchHide, REWATCH_HIDDEN_MAX,
     own_title_feedback, persist_profile_title_feedback, put_own_title_feedback,
 };
-pub use title_feedback::{Signal, TitleFeedback, TitleSignal, TITLE_SIGNALS_MAX};
+pub use title_feedback::{FeedbackChange, Signal, TitleFeedback, TitleSignal, TITLE_SIGNALS_MAX};
 pub use track_memory::{
     AudioMemo, SubtitleMemo, SubtitleTrackMemo, TrackMemoryEntry, TrackMemoryPref, CAP as TRACK_MEMORY_CAP,
 };
@@ -1123,6 +1123,10 @@ pub(super) fn evict_by_rule<R: EvictionRecord>(
 /// over its own record type, [`EvictionRecord`]), so "by the same rule" is the same code, not a copy
 /// of it.
 ///
+/// The first thing shed is weak interest, the `Opened` title signals of `profile_prefs` (oldest
+/// first from the largest profile): they are the cheapest thing a profile keeps, so they go before
+/// any remembered audio or subtitle choice.
+///
 /// `still_over(freed)` is asked before every step with the logical bytes this call has taken out of
 /// `preferences` so far, and the call stops as soon as it says no. Returns the lists that lost
 /// entries and how many each lost. A list that empties leaves the payload (all three skip
@@ -1141,6 +1145,7 @@ pub(super) fn shed_memory(
             shed.push((name, evicted));
         }
     };
+    note("title_feedback", shed_opened(object, freed_total.get(), &mut still_over));
     note("track_memory", shed_list::<ProfileList<TrackMemoryEntry>>(object, "track_memory", freed_total.get(), &mut still_over));
     note(
         "subtitle_offsets",
@@ -1148,6 +1153,43 @@ pub(super) fn shed_memory(
     );
     note("library_sorts", shed_list::<super::LibraryViews>(object, "library_sorts", freed_total.get(), &mut still_over));
     shed
+}
+
+/// The oldest `Opened` signal of the profile holding the most signals, as (that profile's signal
+/// count, its position). Read as plain JSON, so whatever else the record holds is written back as
+/// it was.
+fn oldest_opened(record: &serde_json::Value) -> Option<(usize, usize)> {
+    let signals = record.pointer("/prefs/title_feedback/signals")?.as_array()?;
+    let at = signals.iter().position(|s| s["signal"] == "opened")?;
+    Some((signals.len(), at))
+}
+
+/// Drop `Opened` title signals, oldest first from the largest record (a tie goes to the earlier
+/// one), while `still_over` says the document is too big; the same bookkeeping as [`shed_list`].
+fn shed_opened(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    freed_before: usize,
+    still_over: &mut impl FnMut(usize) -> bool,
+) -> (usize, usize) {
+    let Some(records) = object.get_mut("profile_prefs").and_then(|v| v.as_array_mut()) else { return (0, 0) };
+    let (mut evicted, mut freed) = (0, 0);
+    while still_over(freed_before + freed) {
+        let victim = records
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| oldest_opened(r).map(|(count, at)| (count, std::cmp::Reverse(i), at)))
+            .max();
+        let Some((_, std::cmp::Reverse(record), at)) = victim else { break };
+        let Some(feedback) = records[record].pointer_mut("/prefs/title_feedback").and_then(|v| v.as_object_mut()) else { break };
+        let Some(signals) = feedback.get_mut("signals").and_then(|v| v.as_array_mut()) else { break };
+        let gone = signals.remove(at);
+        freed += logical(&gone) + 1;
+        if signals.is_empty() {
+            feedback.remove("signals");
+        }
+        evicted += 1;
+    }
+    (evicted, freed)
 }
 
 /// One list of the payload, brought back through its typed form `R`, shed by [`evict_by_rule`] and

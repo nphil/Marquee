@@ -14,7 +14,9 @@
 use super::*;
 use plx_plex::plex::discover_titles::WatchedSet;
 use plx_plex::plex::seerr::{Browse, CurlTransport, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use plx_plex::plex::session::Seat;
 use plx_plex::plex::ServerId;
 use plx_plex::plex::seerr_cache::{self, Hub, Key, Login, Part, Piece, Sink, Work};
 use plx_plex::plex::session::SeerrChange;
@@ -161,11 +163,7 @@ impl SeerrJob {
             Self::Keywords { query, page, gen } => RequestsReply::Keywords { gen, page, result: seerr.keywords(&query, page) },
             Self::Scores { kind, tmdb } => {
                 let seerr_scores = seerr.scores(kind, tmdb).unwrap_or_default();
-                let scores = if scores_complete(&seerr_scores) {
-                    seerr_scores
-                } else {
-                    discover_scores(kind, tmdb).map_or(seerr_scores, |discover| merge_scores(seerr_scores, discover))
-                };
+                let scores = scores_filled(seerr_scores, || discover_scores(kind, tmdb));
                 RequestsReply::Scores { kind, tmdb, scores }
             }
         }
@@ -200,12 +198,14 @@ fn say(reply: &Sender<RequestsReply>, answer: RequestsReply) {
     plx_machine::idle::invalidate();
 }
 
-/// The seated account's plex.tv client, or `None` when nobody is signed in to plex.tv.
-fn account_client() -> Option<plx_plex::plex::account::AccountClient> {
-    let user = plx_plex::plex::session::current()?;
-    let credential = plx_plex::plex::session::plex_tv_credential(&user)?;
+/// The plex.tv client of the profile seated now, with the seat it speaks for. Both come from one
+/// snapshot, so a profile switch cannot pair one profile's token with another's seat. `None` when
+/// nobody is signed in to plex.tv.
+fn account_client() -> Option<(Seat, plx_plex::plex::account::AccountClient)> {
+    let profile = plx_plex::plex::session::current_snapshot();
+    let credential = plx_plex::plex::session::plex_tv_credential(profile.user.as_ref()?)?;
     let client_id = plx_plex::plex::session::peek().client_id.clone();
-    Some(plx_plex::plex::account::AccountClient::new(&client_id, Some(&credential)))
+    Some((profile.seat(), plx_plex::plex::account::AccountClient::new(&client_id, Some(&credential))))
 }
 
 /// The seated profile's title feedback; the default when nobody is seated.
@@ -216,18 +216,26 @@ fn seated_feedback() -> plx_plex::plex::session::TitleFeedback {
 /// How long the watched set is held before plex.tv is read again.
 const WATCHED_TTL_SECS: u64 = 15 * 60;
 
-type WatchedHeld = Option<(u64, Arc<WatchedSet>)>;
+/// The watched set with the seat whose history it is and when it was read. Another seat (a profile
+/// switch, a sign-out, a sign-in as someone else) never receives it.
+type WatchedHeld = Option<(Seat, u64, Arc<WatchedSet>)>;
 
 /// The watched set, one per process.
 static WATCHED: Mutex<WatchedHeld> = Mutex::new(None);
 
-fn watched_held(slot: &Mutex<WatchedHeld>, now: u64) -> Option<Arc<WatchedSet>> {
+fn watched_held(slot: &Mutex<WatchedHeld>, seat: &Seat, now: u64) -> Option<Arc<WatchedSet>> {
     let held = slot.lock().unwrap_or_else(|e| e.into_inner());
-    held.as_ref().filter(|(at, _)| now.saturating_sub(*at) < WATCHED_TTL_SECS).map(|(_, set)| set.clone())
+    held.as_ref()
+        .filter(|(owner, at, _)| owner == seat && now.saturating_sub(*at) < WATCHED_TTL_SECS)
+        .map(|(_, _, set)| set.clone())
 }
 
-fn watched_keep(slot: &Mutex<WatchedHeld>, now: u64, set: Arc<WatchedSet>) {
-    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, set));
+/// Hold `set` for `seat`. An unseated process holds nothing: with no seat there is no way to tell
+/// whose history it is.
+fn watched_keep(slot: &Mutex<WatchedHeld>, seat: Seat, now: u64, set: Arc<WatchedSet>) {
+    if seat != Seat::Unseated {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((seat, now, set));
+    }
 }
 
 fn watched_clear(slot: &Mutex<WatchedHeld>) {
@@ -244,33 +252,43 @@ fn merge_scores(seerr: Scores, discover: Scores) -> Scores {
     }
 }
 
-/// Whether Seerr's answer already holds the two scores the page leads with.
+/// Whether Seerr's answer already holds the two scores the page leads with. Seerr's show endpoint
+/// has no IMDb score, and a movie may carry only one of the two, so either one missing is a gap.
 fn scores_complete(scores: &Scores) -> bool {
-    scores.imdb.is_some() || scores.rt_critic.is_some()
+    scores.imdb.is_some() && scores.rt_critic.is_some()
+}
+
+/// Seerr's scores, with Discover asked (one lookup per Scores command, as before) only when Seerr
+/// leaves a gap; Seerr's own values win.
+fn scores_filled(seerr: Scores, discover: impl FnOnce() -> Option<Scores>) -> Scores {
+    if scores_complete(&seerr) {
+        return seerr;
+    }
+    discover().map_or(seerr, |found| merge_scores(seerr, found))
 }
 
 fn discover_scores(kind: Kind, tmdb: u32) -> Option<Scores> {
-    let account = account_client()?;
+    let (_, account) = account_client()?;
     let mut transport = account.discover_transport();
     account.lookup(kind, tmdb, &mut transport).ok().flatten().map(|matched| matched.scores)
 }
 
 /// The movies the account has watched: held for a while, read on its own worker on a miss.
 fn watched_worker(reply: Sender<RequestsReply>) {
-    if let Some(set) = watched_held(&WATCHED, seerr_cache::now()) {
+    if let Some(set) = watched_held(&WATCHED, &plx_plex::plex::session::current_seat(), seerr_cache::now()) {
         say(&reply, RequestsReply::Watched(Some(set)));
         return;
     }
     let back = reply.clone();
     let spawned = plx_base::task::spawn_small("watched", move || {
-        let read = account_client().and_then(|account| {
+        let read = account_client().and_then(|(seat, account)| {
             let mut transport = account.discover_transport();
-            account.watched_movies(&mut transport).ok()
+            account.watched_movies(&mut transport).ok().map(|set| (seat, Arc::new(set)))
         });
-        let set = read.map(Arc::new);
-        if let Some(set) = &set {
-            watched_keep(&WATCHED, seerr_cache::now(), set.clone());
-        }
+        let set = read.map(|(seat, set)| {
+            watched_keep(&WATCHED, seat, seerr_cache::now(), set.clone());
+            set
+        });
         say(&reply, RequestsReply::Watched(set));
     });
     if !spawned {
@@ -278,27 +296,88 @@ fn watched_worker(reply: Sender<RequestsReply>) {
     }
 }
 
+/// One Mark command waiting for its write.
+struct MarkJob {
+    kind: Kind,
+    tmdb: u32,
+    watched: bool,
+    reply: Sender<RequestsReply>,
+}
+
+impl MarkJob {
+    fn answer(&self, written: bool) {
+        say(&self.reply, RequestsReply::Marked { kind: self.kind, tmdb: self.tmdb, watched: self.watched, written });
+    }
+}
+
+/// Mark writes wait in the order they were asked and one worker writes them one at a time: a quick
+/// Undo used to start its own lookup and write beside the mark it takes back, and the account could
+/// end watched while the local mark was gone.
+struct MarkQueue {
+    jobs: VecDeque<MarkJob>,
+    /// A worker is writing the queue.
+    draining: bool,
+}
+
+static MARKS: Mutex<MarkQueue> = Mutex::new(MarkQueue { jobs: VecDeque::new(), draining: false });
+
+/// Queue `job`; `true` when the caller must start the worker that writes the queue.
+fn mark_enqueue(queue: &Mutex<MarkQueue>, job: MarkJob) -> bool {
+    let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+    queue.jobs.push_back(job);
+    !std::mem::replace(&mut queue.draining, true)
+}
+
+/// Write the queue front to back with `write`, answering each job, until it is empty. Whether the
+/// queue is empty and the worker's end are settled under one lock, so a job queued meanwhile
+/// either is seen here or starts a worker of its own.
+fn mark_drain(queue: &Mutex<MarkQueue>, mut write: impl FnMut(&MarkJob) -> bool) {
+    loop {
+        let next = {
+            let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+            let next = queue.jobs.pop_front();
+            queue.draining = next.is_some();
+            next
+        };
+        let Some(job) = next else { return };
+        job.answer(write(&job));
+    }
+}
+
+/// Answer every waiting job as refused (no worker could be started) and leave the queue idle.
+fn mark_refuse_all(queue: &Mutex<MarkQueue>) {
+    let jobs = {
+        let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.draining = false;
+        std::mem::take(&mut queue.jobs)
+    };
+    for job in jobs {
+        job.answer(false);
+    }
+}
+
+/// The lookup and write of one Mark job on the account; the held watched set goes when a write lands.
+fn mark_write(job: &MarkJob) -> bool {
+    let written = account_client().is_some_and(|(_, account)| {
+        let mut transport = account.discover_transport();
+        let Ok(Some(found)) = account.lookup(job.kind, job.tmdb, &mut transport) else { return false };
+        account.scrobble(&found.hex, job.watched, &mut transport).is_ok()
+    });
+    if written {
+        watched_clear(&WATCHED);
+    }
+    written
+}
+
 /// Mark a movie watched or unwatched on the account. Shows are not marked here.
 fn mark_worker(kind: Kind, tmdb: u32, watched: bool, reply: Sender<RequestsReply>) {
-    let refused = RequestsReply::Marked { kind, tmdb, watched, written: false };
+    let job = MarkJob { kind, tmdb, watched, reply };
     if matches!(kind, Kind::Tv) {
-        say(&reply, refused);
+        job.answer(false);
         return;
     }
-    let back = reply.clone();
-    let spawned = plx_base::task::spawn_small("mark", move || {
-        let written = account_client().is_some_and(|account| {
-            let mut transport = account.discover_transport();
-            let Ok(Some(found)) = account.lookup(kind, tmdb, &mut transport) else { return false };
-            account.scrobble(&found.hex, watched, &mut transport).is_ok()
-        });
-        if written {
-            watched_clear(&WATCHED);
-        }
-        say(&reply, RequestsReply::Marked { kind, tmdb, watched, written });
-    });
-    if !spawned {
-        say(&back, refused);
+    if mark_enqueue(&MARKS, job) && !plx_base::task::spawn_small("mark", || mark_drain(&MARKS, mark_write)) {
+        mark_refuse_all(&MARKS);
     }
 }
 
@@ -588,12 +667,7 @@ impl Bridge {
             RequestsCmd::Scores { kind, tmdb, reply } => run(SeerrJob::Scores { kind, tmdb }, reply),
             RequestsCmd::Watched { reply } => watched_worker(reply),
             RequestsCmd::Mark { kind, tmdb, watched, reply } => mark_worker(kind, tmdb, watched, reply),
-            RequestsCmd::Feedback(feedback) => {
-                let Some(write) = plx_plex::plex::session::ProfileWrite::capture() else { return };
-                let _ = plx_base::storage_worker::submit_retained(move || {
-                    plx_plex::plex::session::persist_profile_title_feedback(&write, &feedback);
-                });
-            }
+            RequestsCmd::Feedback(change) => feedback_write(change),
         }
     }
 
@@ -655,26 +729,115 @@ impl Bridge {
     }
 }
 
+/// Save one change to the seated profile's title feedback. The change is applied to the record the
+/// profile holds when the write runs, not to the page's copy, so a page that is behind loses nothing.
+fn feedback_write(change: plx_plex::plex::session::FeedbackChange) {
+    let Some(write) = plx_plex::plex::session::ProfileWrite::capture() else { return };
+    let now = seerr_cache::now();
+    let _ = plx_base::storage_worker::submit_retained(move || {
+        plx_plex::plex::session::persist_profile_title_feedback(&write, &change, now);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
+
+    fn seat(user: &str) -> Seat {
+        Seat::Seated { user: user.into(), stamp: "account".into() }
+    }
+
+    #[test]
+    fn feedback_changes_from_two_stale_pages_both_land() {
+        use plx_plex::plex::session::{self, FeedbackChange, Signal};
+        let _serial = plx_base::testlock::serial();
+        let temp = session::TempSession::new("feedback-two-stale-pages");
+        let stamp = temp.seated("kid", "account-token");
+        let seat = Seat::Seated { user: "kid".into(), stamp };
+        // Each page made its change from a copy that holds neither of the two.
+        feedback_write(FeedbackChange::Record { kind: Kind::Movie, tmdb: 1, signal: Signal::NotInterested });
+        feedback_write(FeedbackChange::Record { kind: Kind::Tv, tmdb: 2, signal: Signal::Watched });
+        feedback_write(FeedbackChange::ShowWatched(true));
+        plx_base::storage_worker::drain_for_test();
+
+        let held = session::own_title_feedback(&session::load(), &seat);
+        assert!(held.has(1, Kind::Movie, Signal::NotInterested));
+        assert!(held.has(2, Kind::Tv, Signal::Watched));
+        assert!(held.show_watched);
+    }
 
     #[test]
     fn watched_cache_hits_expires_and_clears() {
         let slot = Mutex::new(None);
-        assert!(watched_held(&slot, 100).is_none());
-        watched_keep(&slot, 100, Arc::new(WatchedSet::new()));
-        assert!(watched_held(&slot, 100 + WATCHED_TTL_SECS - 1).is_some());
-        assert!(watched_held(&slot, 100 + WATCHED_TTL_SECS).is_none());
+        assert!(watched_held(&slot, &seat("a"), 100).is_none());
+        watched_keep(&slot, seat("a"), 100, Arc::new(WatchedSet::new()));
+        assert!(watched_held(&slot, &seat("a"), 100 + WATCHED_TTL_SECS - 1).is_some());
+        assert!(watched_held(&slot, &seat("a"), 100 + WATCHED_TTL_SECS).is_none());
         watched_clear(&slot);
-        assert!(watched_held(&slot, 100).is_none());
+        assert!(watched_held(&slot, &seat("a"), 100).is_none());
+    }
+
+    #[test]
+    fn another_seat_never_receives_the_watched_set() {
+        let slot = Mutex::new(None);
+        watched_keep(&slot, seat("a"), 100, Arc::new(WatchedSet::new()));
+        assert!(watched_held(&slot, &seat("b"), 100).is_none(), "another profile");
+        let other_account = Seat::Seated { user: "a".into(), stamp: "other".into() };
+        assert!(watched_held(&slot, &other_account, 100).is_none(), "the same profile of another sign-in");
+        assert!(watched_held(&slot, &Seat::Unseated, 100).is_none(), "nobody seated");
+        assert!(watched_held(&slot, &seat("a"), 100).is_some(), "the owner still has it");
+        let empty = Mutex::new(None);
+        watched_keep(&empty, Seat::Unseated, 100, Arc::new(WatchedSet::new()));
+        assert!(watched_held(&empty, &Seat::Unseated, 100).is_none(), "an unseated read is not held");
     }
 
     #[test]
     fn seerr_scores_win_and_discover_fills_gaps() {
-        let seerr = Scores { imdb: Some(78), ..Scores::default() };
-        let discover = Scores { imdb: Some(50), rt_critic: Some(90), ..Scores::default() };
-        let merged = merge_scores(seerr, discover);
-        assert_eq!((merged.imdb, merged.rt_critic), (Some(78), Some(90)));
+        // A show: Seerr has the critics score and no IMDb; Discover has both and only fills IMDb.
+        let seerr = Scores { rt_critic: Some(88), ..Scores::default() };
+        let discover = Scores { imdb: Some(78), rt_critic: Some(50), ..Scores::default() };
+        let merged = scores_filled(seerr, || Some(discover));
+        assert_eq!((merged.imdb, merged.rt_critic), (Some(78), Some(88)));
+        // A movie with only IMDb gets the critics score from Discover.
+        let merged = scores_filled(Scores { imdb: Some(70), ..Scores::default() }, || Some(discover));
+        assert_eq!((merged.imdb, merged.rt_critic), (Some(70), Some(50)));
+    }
+
+    #[test]
+    fn discover_is_asked_only_when_seerr_leaves_a_gap() {
+        let complete = Scores { imdb: Some(70), rt_critic: Some(88), ..Scores::default() };
+        assert_eq!(scores_filled(complete, || panic!("Seerr had both scores")), complete);
+        let none = Scores::default();
+        assert_eq!(scores_filled(none, || None), none, "no Discover match leaves Seerr's answer");
+    }
+
+    #[test]
+    fn marks_are_written_in_the_order_asked_by_one_worker() {
+        let queue = Mutex::new(MarkQueue { jobs: VecDeque::new(), draining: false });
+        let (tx, rx) = channel();
+        let job = |tmdb, watched| MarkJob { kind: Kind::Movie, tmdb, watched, reply: tx.clone() };
+        assert!(mark_enqueue(&queue, job(1, true)), "the first mark starts the worker");
+        assert!(!mark_enqueue(&queue, job(1, false)), "an Undo waits behind it");
+        let mut written = Vec::new();
+        mark_drain(&queue, |done| {
+            written.push((done.tmdb, done.watched));
+            if written.len() == 1 {
+                // asked while the first write is out: queued behind the Undo, no second worker
+                assert!(!mark_enqueue(&queue, job(2, true)));
+            }
+            true
+        });
+        assert_eq!(written, [(1, true), (1, false), (2, true)]);
+        let answers: Vec<_> = rx.try_iter().collect();
+        assert!(matches!(
+            answers.as_slice(),
+            [
+                RequestsReply::Marked { tmdb: 1, watched: true, written: true, .. },
+                RequestsReply::Marked { tmdb: 1, watched: false, written: true, .. },
+                RequestsReply::Marked { tmdb: 2, watched: true, written: true, .. },
+            ]
+        ));
+        assert!(mark_enqueue(&queue, job(3, true)), "an empty queue needs a worker again");
     }
 }

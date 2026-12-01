@@ -4,6 +4,7 @@
   "requests.refine_clear": "Összes törlése",
   "requests.filter_rating": "Értékelés",
   "requests.rating_any": "Bármely értékelés",
+  "requests.filter_any_theme": "Bármely téma",
   "requests.rating_min": "{score}+",
   "requests.rating_few_votes": "Kevés szavazatú címek elrejtése",
   "requests.filter_watched": "Megnézettek elrejtése",

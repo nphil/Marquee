@@ -15,6 +15,7 @@ fn content(arg: &plx_screens::registry::ContentArg) -> Value {
         ContentArg::Collection(id) => json!({"collection":[id.sid.raw(),id.rk,id.sec,id.tag,id.name]}),
         ContentArg::Catalog { hex } => json!({"catalog":plx_data::watchlist::encode_hex(hex)}),
         ContentArg::RequestTitle { kind, tmdb } => json!({"request_title":[*kind as u32,tmdb]}),
+        ContentArg::RequestTheme { id, name } => json!({"request_theme":[id,name]}),
     }
 }
 fn argument(arg: &plx_screens::registry::AppArg) -> Result<Value, &'static str> {

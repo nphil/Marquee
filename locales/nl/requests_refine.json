@@ -4,6 +4,7 @@
   "requests.refine_clear": "Alles wissen",
   "requests.filter_rating": "Beoordeling",
   "requests.rating_any": "Elke beoordeling",
+  "requests.filter_any_theme": "Elk thema",
   "requests.rating_min": "{score}+",
   "requests.rating_few_votes": "Titels met weinig stemmen verbergen",
   "requests.filter_watched": "Bekeken verbergen",

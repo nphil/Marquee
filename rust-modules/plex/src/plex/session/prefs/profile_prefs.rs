@@ -42,7 +42,7 @@ use crate::plex::session::{
     SubtitlePosition, SubtitleSize, SubtitleTone, UnderPosters,
 };
 use crate::plex::AudioEnhancements;
-use super::title_feedback::TitleFeedback;
+use super::title_feedback::{FeedbackChange, TitleFeedback};
 use serde::{Deserialize, Serialize};
 
 /// One profile's own setting values; `None` is "this profile has no value of its own".
@@ -300,6 +300,13 @@ pub fn put_own_title_feedback(records: &mut Vec<ProfilePrefsRecord>, user: &str,
     true
 }
 
+/// [`put_own_title_feedback`] for one change, applied to the record the profile holds in `records`
+/// (not to a copy the caller read earlier), so two writers' changes both stand.
+pub fn put_own_title_feedback_change(records: &mut Vec<ProfilePrefsRecord>, user: &str, stamp: &str, change: &FeedbackChange, now: u64) -> bool {
+    let mut held = own_prefs(records, user, stamp).and_then(|p| p.title_feedback.clone()).unwrap_or_default();
+    held.apply(change, now) && put_own_title_feedback(records, user, stamp, &held)
+}
+
 /// What a profile reads for [`HudSelectionPref`]: its own pick, else the legacy install-wide key; empty is the
 /// built-in. [`effective`]'s counterpart for a `String` value, which no [`Setting`] can carry.
 pub fn effective_hud(legacy: &Preferences, own: Option<&ProfilePrefs>) -> String {
@@ -448,9 +455,10 @@ pub fn persist_profile_rewatch_hide(w: &ProfileWrite, hide: &RewatchHide) -> boo
     persist_profile_with(w, |records| put_own_rewatch_hidden(records, &w.user, &w.stamp, hide))
 }
 
-/// [`persist_profile_rewatch_hide`] for the whole title-feedback record, under the same guards.
-pub fn persist_profile_title_feedback(w: &ProfileWrite, feedback: &TitleFeedback) -> bool {
-    persist_profile_with(w, |records| put_own_title_feedback(records, &w.user, &w.stamp, feedback))
+/// [`persist_profile_rewatch_hide`] for one title-feedback change, under the same guards. The change
+/// is applied inside the read-modify-write, to the record stored at that moment.
+pub fn persist_profile_title_feedback(w: &ProfileWrite, change: &FeedbackChange, now: u64) -> bool {
+    persist_profile_with(w, |records| put_own_title_feedback_change(records, &w.user, &w.stamp, change, now))
 }
 
 /// The read-modify-write both doors share: `put` edits the record list and says whether it changed.

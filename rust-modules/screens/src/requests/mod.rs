@@ -19,6 +19,14 @@ pub mod title;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod films_tests;
+#[cfg(test)]
+mod fit_tests;
+#[cfg(test)]
+mod refine_tests;
+#[cfg(test)]
+mod taste_tests;
+#[cfg(test)]
 pub(crate) mod cards_harness; // Tier 2 card conformance (cards_conformance_tests.rs)
 
 use std::cell::Cell;
@@ -222,6 +230,9 @@ pub enum Sec {
 pub struct RequestsScreen {
     entry: EntryId,
     instance: InstanceId,
+    /// Opened over a title by one of its theme chips, not as the Requests tab: the screen has no
+    /// strip, and Back from the first page of its Films page leaves for the title.
+    pushed: bool,
     /// Every reply of the driver comes down this one channel.
     tx: Sender<RequestsReply>,
     inbox: Receiver<RequestsReply>,
@@ -292,6 +303,7 @@ impl RequestsScreen {
         let mut page = Self {
             entry,
             instance,
+            pushed: false,
             tx,
             inbox,
             phase: Phase::Opening,
@@ -341,6 +353,21 @@ impl RequestsScreen {
             status_text: CString::default(),
             status_key: (false, 0, 0, 0, false),
         };
+        page.relabel();
+        page.sync_status();
+        page
+    }
+
+    /// The Films page of `theme`, opened over the title whose theme chip named it.
+    pub fn themed(entry: EntryId, instance: InstanceId, theme: Keyword) -> Self {
+        let mut page = Self::new(entry, instance);
+        page.pushed = true;
+        // No strip stands over this page, so its header, raised to the top margin, owns the hits there.
+        page.stack = Stack::new(entry).reveal_on_move(true);
+        page.browse = Browse { keywords: vec![theme.id], ..Browse::default() };
+        page.selected_themes = vec![theme];
+        page.films.open = true;
+        page.films.seat = Some((0, 0));
         page.relabel();
         page.sync_status();
         page
@@ -487,7 +514,8 @@ impl RequestsScreen {
                 self.art = art;
                 self.phase = Phase::Ready;
                 self.failure = None;
-                // The page owns the record from here on and sends the whole of it with every change.
+                // The first record shown is the profile's; after that the page keeps its own copy for display
+                // and sends each change on its own, which the profile applies to the record it holds.
                 if !self.adopted {
                     self.adopted = true;
                     self.taste.feedback = feedback;

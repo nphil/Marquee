@@ -150,123 +150,114 @@
   "review_scenes": [
     {
       "name": "discover-landing",
-      "state": "Discover with the search and filter bar above the first carousels.",
+      "state": "Requests at rest: the search pill and Refine above the Moods rail, with the browse rows beneath it.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
       "virtual": {"preroll": 330, "press": ["up", "right", "right", "right", "ok"]},
-      "expect_focus": {"route": "requests", "rows": "5"},
-      "expect_http": [{"path": "/api/v1/request"}, {"path": "/api/v1/discover/trending"},
-                      {"path": "/api/v1/discover/movies"}, {"path": "/api/v1/discover/tv"},
-                      {"path": "/api/v1/discover/movies/upcoming"}, {"path": "/api/v1/genres/movie"}],
-      "outputs": [{"file": "ux-discover.jpg", "size": "1920x1080"}]
+      "expect_focus": {"route": "requests", "films": "false", "layer": "None", "elem": "1"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-landing.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-chooser",
-      "state": "The genre chooser open beneath the Discover bar, navigable with the TV remote.",
+      "name": "discover-mood",
+      "state": "The Noir mood focused in the rail: its pill grown, with the genre and theme it opens beneath it.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
-      "virtual": {"preroll": 370, "press": ["up", "right", "right", "right", "ok", "down", "ok"]},
-      "expect_focus": {"route": "requests", "chooser": "Genre"},
-      "expect_http": [{"path": "/api/v1/genres/movie"}],
-      "outputs": [{"file": "ux-discover-chooser.jpg", "size": "1920x1080"}]
+      "virtual": {"preroll": 420, "press": ["up", "right", "right", "right", "ok", "down", "right", "right"]},
+      "expect_focus": {"route": "requests", "films": "false", "elem": "268435458"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-mood.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-quick-filters",
-      "state": "Comedy and the 1920s selected with the genre and year presets.",
+      "name": "discover-refine",
+      "state": "The Refine sheet's main list over the dimmed page.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
-      "timeout_s": 120,
-      "virtual": {"preroll": 620, "press": [
-        "up", "right", "right", "right", "ok",
-        "down", "ok", "down", "ok",
-        "right", "ok", "down", "down", "down", "right", "right", "ok"
-      ]},
-      "expect_focus": {"route": "requests", "phase": "Ready", "page": "0", "matches": "4"},
-      "expect_http": [
-        {"path": "/api/v1/discover/movies", "query": {"page": "1", "sortBy": "popularity.desc", "genre": "35", "primaryReleaseDateGte": null}},
-        {"path": "/api/v1/discover/movies", "query": {"page": "1", "sortBy": "popularity.desc", "genre": "35", "primaryReleaseDateGte": "1920-01-01", "primaryReleaseDateLte": "1929-12-31", "keywords": null}}
-      ],
-      "outputs": [{"file": "ux-discover-quick-filters.jpg", "size": "1920x1080"}]
+      "virtual": {"preroll": 400, "press": ["up", "right", "right", "right", "ok", "right", "ok"]},
+      "expect_focus": {"route": "requests", "layer": "Sheet:main", "elem": "536870912"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-refine.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-keyword-search",
-      "state": "The Themes chooser showing a server keyword result for a typed query.",
+      "name": "discover-refine-themes",
+      "state": "The Themes page of the Refine sheet: Find a theme, then the families of themes.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
-      "timeout_s": 120,
-      "virtual": {"preroll": 500, "text": "360:hei", "press": [
-        "up", "right", "right", "right", "ok",
-        "down", "right", "right", "ok", "ok", "ok"
-      ]},
-      "expect_focus": {"route": "requests", "chooser": "Themes", "editing": "false", "keyword_results": "1"},
-      "expect_http": [{"path": "/api/v1/search/keyword", "query": {"query": "hei", "page": "1"}}],
-      "outputs": [{"file": "ux-discover-keyword-search.jpg", "size": "1920x1080"}]
+      "virtual": {"preroll": 480, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "ok"]},
+      "expect_focus": {"route": "requests", "layer": "Sheet:themes", "elem": "536870912"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-refine-themes.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-filtered",
-      "state": "Comedy, the 1920s, Dark comedy and a searched Heist keyword selected together.",
+      "name": "discover-films",
+      "state": "The Capers mood chosen: the Films grid with its first poster focused, the count and the page read-out above it.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
-      "timeout_s": 150,
-      "virtual": {"preroll": 1020, "text": "785:hei", "press": [
-        "up", "right", "right", "right", "ok",
-        "down", "ok", "down", "ok",
-        "right", "ok", "down", "down", "down", "right", "right", "ok",
-        "right", "ok", "right", "right", "right", "ok",
-        "left", "left", "left", "ok", "ok",
-        "right", "ok", "back", "back"
-      ]},
-      "expect_focus": {"route": "requests", "phase": "Ready", "page": "0", "matches": "3"},
-      "expect_http": [
-        {"path": "/api/v1/search/keyword", "query": {"query": "hei", "page": "1"}},
-        {"path": "/api/v1/discover/movies", "query": {"page": "1", "sortBy": "popularity.desc", "genre": "35", "primaryReleaseDateGte": "1920-01-01", "primaryReleaseDateLte": "1929-12-31", "keywords": "10051,10123", "voteCountGte": null}}
-      ],
-      "outputs": [{"file": "ux-discover-filtered.jpg", "size": "1920x1080"}]
+      "virtual": {"preroll": 450, "press": ["up", "right", "right", "right", "ok", "down", "ok"]},
+      "expect_focus": {"route": "requests", "films": "true", "page": "1", "total": "5", "layer": "None"},
+      "expect_http": [{"path": "/api/v1/request"},
+                      {"path": "/api/v1/discover/movies", "query": {"genre": "35", "keywords": "10051"}}],
+      "outputs": [{"file": "ux-discover-films.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-all-matches-page",
-      "state": "The second All matches page, retaining the Comedy and 1920s filters and the total of four.",
+      "name": "discover-films-page2",
+      "state": "Films rated 6.0 and up, 23 in all: the second of two pages, with a poster of its second row focused.",
       "requests_link": true,
-      "seerr_browse_page_size": 3,
       "triggers": {"focus": "", "heropin": "0"},
-      "timeout_s": 120,
-      "virtual": {"preroll": 720, "press": [
-        "up", "right", "right", "right", "ok",
-        "down", "ok", "down", "ok",
-        "right", "ok", "down", "down", "down", "right", "right", "ok",
-        "down", "ok", "right", "ok"
-      ]},
-      "expect_focus": {"route": "requests", "page": "2", "matches": "4"},
-      "expect_http": [
-        {"path": "/api/v1/discover/movies", "query": {"page": "2", "sortBy": "popularity.desc", "genre": "35", "primaryReleaseDateGte": "1920-01-01", "primaryReleaseDateLte": "1929-12-31", "voteCountGte": null}}
-      ],
-      "outputs": [{"file": "ux-discover-all-matches-page.jpg", "size": "1920x1080"}]
+      "timeout_s": 240,
+      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "down", "down", "down"]},
+      "expect_focus": {"route": "requests", "films": "true", "page": "2", "total": "23"},
+      "expect_http": [{"path": "/api/v1/request"},
+                      {"path": "/api/v1/discover/movies", "query": {"page": "2"}}],
+      "outputs": [{"file": "ux-discover-films-page2.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-all-matches-back",
-      "state": "Back from All matches restores focus to the same count button on Discover.",
+      "name": "discover-sort",
+      "state": "The Sort menu open over the Films grid, under its pill.",
       "requests_link": true,
-      "seerr_browse_page_size": 3,
       "triggers": {"focus": "", "heropin": "0"},
-      "timeout_s": 120,
-      "virtual": {"preroll": 745, "press": [
-        "up", "right", "right", "right", "ok",
-        "down", "ok", "down", "ok",
-        "right", "ok", "down", "down", "down", "right", "right", "ok",
-        "down", "ok", "right", "ok", "back"
-      ]},
-      "expect_focus": {"route": "requests", "grid": "false", "page": "0", "matches": "4", "elem": "8"},
-      "expect_http": [
-        {"path": "/api/v1/discover/movies", "query": {"page": "2", "sortBy": "popularity.desc", "genre": "35", "primaryReleaseDateGte": "1920-01-01", "primaryReleaseDateLte": "1929-12-31"}}
-      ],
-      "outputs": [{"file": "ux-discover-all-matches-back.jpg", "size": "1920x1080"}]
+      "virtual": {"preroll": 520, "press": ["up", "right", "right", "right", "ok", "down", "ok", "up", "right", "right", "ok"]},
+      "expect_focus": {"route": "requests", "films": "true", "layer": "Sort", "total": "5"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-sort.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-hold",
+      "state": "A poster held with OK: its menu with Open, Mark watched and Not interested.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0"},
+      "virtual": {"preroll": 520, "keys": "120:up,145:right,170:right,195:right,220:ok,245:down,270:ok,330:hold"},
+      "expect_focus": {"route": "requests", "films": "true", "layer": "Hold"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-hold.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-undo",
+      "state": "After Not interested on the first poster: the film gone from the grid and the Undo pill in the header.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0"},
+      "virtual": {"preroll": 620, "keys": "120:up,145:right,170:right,195:right,220:ok,245:down,270:ok,330:hold,400:down,425:down,450:ok"},
+      "expect_focus": {"route": "requests", "films": "true", "layer": "None", "total": "4", "card": "1"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-undo.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-search",
+      "state": "\"the\" typed into the search pill: the matching titles in a row of results.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0"},
+      "virtual": {"preroll": 450, "text": "258:the", "press": ["up", "right", "right", "right", "ok", "ok", "ok"]},
+      "expect_focus": {"route": "requests", "searching": "false", "films": "false", "rows": "1"},
+      "expect_http": [{"path": "/api/v1/request"},
+                      {"path": "/api/v1/search", "query": {"query": "the"}}],
+      "outputs": [{"file": "ux-discover-search.jpg", "size": "1920x1080"}]
     },
     {
       "name": "discover-movie",
       "state": "Tears of Steel opened from My Requests: its real backdrop and metadata, with an active Radarr download.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
-      "virtual": {"preroll": 445, "press": ["up", "right", "right", "right", "ok", "down", "down", "down", "ok"]},
+      "virtual": {"preroll": 430, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok"]},
       "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "percent": "62"},
       "expect_http": [{"path": "/api/v1/movie/700004"},
                       {"path": "/api/v3/queue/details", "query": {"movieId": "1004"}},
@@ -274,12 +265,46 @@
       "outputs": [{"file": "ux-discover-movie.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-movie-plot",
-      "state": "The complete Tears of Steel plot in About, one Down from the movie hero.",
+      "name": "discover-themes",
+      "state": "Down from the Tears of Steel hero, then Right: the Themes row with its second chip, road trip, focused.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
-      "virtual": {"preroll": 505, "press": ["up", "right", "right", "right", "ok", "down", "down", "down", "ok", "down"]},
-      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "elem": "4"},
+      "virtual": {"preroll": 480, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok", "down", "right"]},
+      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "themes": "2", "group": "1381236737", "elem": "83886081"},
+      "expect_http": [{"path": "/api/v1/movie/700004"}],
+      "outputs": [{"file": "ux-discover-themes.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-themed",
+      "state": "The time travel chip opened after a Right and a Left: the Films page of that theme, pushed over the title, with its header at the top margin and no strip above it.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "timeout_s": 150,
+      "virtual": {"preroll": 560, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok", "down", "right", "left", "ok"]},
+      "expect_focus": {"route": "requests", "films": "true", "page": "1", "total": "3", "layer": "None"},
+      "expect_http": [{"path": "/api/v1/movie/700004"},
+                      {"path": "/api/v1/discover/movies", "query": {"keywords": "4379"}}],
+      "outputs": [{"file": "ux-discover-themed.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-themed-back",
+      "state": "Back from the first page of a themed Films page: the Tears of Steel title again.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "timeout_s": 150,
+      "virtual": {"preroll": 540, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok", "down", "ok", "back"]},
+      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "themes": "2"},
+      "expect_http": [{"path": "/api/v1/movie/700004"},
+                      {"path": "/api/v1/discover/movies", "query": {"keywords": "4379"}}],
+      "outputs": [{"file": "ux-discover-themed-back.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-movie-plot",
+      "state": "The complete Tears of Steel plot in About, two Downs from the movie hero: past the Themes row.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "virtual": {"preroll": 500, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok", "down", "down"]},
+      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1"},
       "expect": ["about_page=1/"],
       "expect_http": [{"path": "/api/v1/movie/700004"},
                       {"path": "/photo/:/transcode", "query": {"url": "https://image.tmdb.org/t/p/w1280/demo/tears-of-steel/backdrop.jpg"}}],
@@ -290,8 +315,8 @@
       "state": "The next page of the Tears of Steel plot, reached by pressing Down again within About.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
-      "virtual": {"preroll": 530, "press": ["up", "right", "right", "right", "ok", "down", "down", "down", "ok", "down", "down"]},
-      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "elem": "4"},
+      "virtual": {"preroll": 525, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok", "down", "down", "down"]},
+      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1"},
       "expect": ["about_page=2/"],
       "expect_http": [{"path": "/api/v1/movie/700004"}],
       "outputs": [{"file": "ux-discover-movie-plot-next.jpg", "size": "1920x1080"}]
@@ -301,7 +326,7 @@
       "state": "Caminandes opened from My Requests: series imagery, seasons and active episode downloads from Sonarr.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
-      "virtual": {"preroll": 475, "press": ["up", "right", "right", "right", "ok", "down", "down", "down", "right", "ok"]},
+      "virtual": {"preroll": 450, "press": ["up", "right", "right", "right", "ok", "down", "down", "right", "ok"]},
       "expect_focus": {"route": "request_title", "tmdb": "800000", "ready": "1", "percent": "30"},
       "expect_http": [{"path": "/api/v1/tv/800000"},
                       {"path": "/api/v3/queue/details", "query": {"seriesId": "1000"}},
@@ -313,7 +338,7 @@
       "state": "Back from Caminandes to the same poster in My Requests, with its download badge.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
-      "virtual": {"preroll": 505, "press": ["up", "right", "right", "right", "ok", "down", "down", "down", "right", "ok", "back"]},
+      "virtual": {"preroll": 480, "press": ["up", "right", "right", "right", "ok", "down", "down", "right", "ok", "back"]},
       "expect_focus": {"route": "requests"},
       "expect_back_focus": true,
       "expect_http": [{"path": "/api/v1/tv/800000"}],

@@ -268,6 +268,9 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
         }
         match ev {
             ScreenEvent::Mount => {
+                // No tick has reached the page yet, so its clock is 0 while the app's runs on: the wait for
+                // the history is stamped from the step's own tick, or it would count as over on the first frame.
+                self.now_ms = cx.tick.ms;
                 self.progress.show();
                 self.open(fx);
                 self.want_genres(fx);
@@ -354,7 +357,7 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                         };
                     }
                     let focused = cx.focus.current.map(|k| k.elem);
-                    if *key == Key::Up && focused == Some(FIELD) {
+                    if *key == Key::Up && focused == Some(FIELD) && !self.pushed {
                         self.reseat(FocusTarget::Elem(self.key(plx_ui::widgets::TAB_KEY_REQUESTS)), fx);
                         return Handled::Yes;
                     }

@@ -15,12 +15,14 @@
 //!   come with the movies.
 //! * `PUT {discover}/actions/scrobble|unscrobble` marks a title watched or not on the account. It is
 //!   a write: it passes [`write_gate`], so a dev build refuses it unless the owner armed it.
-use super::account::{discover, discover_read_allowed, endpoint_shape, note_response_contact, plex_tv, AccountClient};
+use super::account::{discover, discover_read_allowed, endpoint_shape, note_response_contact, plex_tv, stand_in_armed, AccountClient};
 use super::seerr::{tenths, Kind, Scores};
 use super::watchlist::write_gate;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+/// Its address is fixed (the mock serves no GraphQL), so a stand-in run must not dial it with the
+/// mock's token: see [`AccountClient::discover_transport`].
 const COMMUNITY: &str = "https://community.plex.tv/api";
 
 /// Pages of history read at most (100 entries each).
@@ -248,9 +250,13 @@ impl AccountClient {
     /// The live transport for this client: libcurl HTTPS with the account headers and token. A
     /// `PUT` passes [`write_gate`], so a `devtriggers` build refuses it with
     /// [`DiscoverError::Refused`] unless the discover stand-in or the owner's live switch is armed.
+    /// The community GraphQL host is refused while a stand-in is armed.
     pub fn discover_transport(&self) -> impl FnMut(&DiscoverRequest) -> Result<DiscoverResponse, DiscoverError> + '_ {
         move |req: &DiscoverRequest| -> Result<DiscoverResponse, DiscoverError> {
             if req.method == "GET" && req.url.starts_with(&discover()) && !discover_read_allowed(&req.url) {
+                return Err(DiscoverError::Refused);
+            }
+            if req.url == COMMUNITY && stand_in_armed() {
                 return Err(DiscoverError::Refused);
             }
             let live_write = write_gate(req.method, &req.url, "discover").map_err(|_| DiscoverError::Refused)?;
@@ -521,5 +527,19 @@ mod tests {
         assert_eq!(done, Err(DiscoverError::Refused));
         assert_eq!(seen.len(), 1);
         assert_eq!(super::super::watchlist::write_gate("GET", DISCOVER, "test"), Ok(false), "the gate never refuses a read");
+    }
+
+    #[test]
+    fn the_community_host_is_not_dialled_while_a_stand_in_is_armed() {
+        if !plx_base::devtrig::ENABLED {
+            return;
+        }
+        plx_base::devtrig::with_private_triggers(|| {
+            std::fs::write(plx_base::devtrig::path("discover"), "http://127.0.0.1:41999").unwrap();
+            let account = client();
+            let mut live = account.discover_transport();
+            let history = DiscoverRequest { method: "POST", url: COMMUNITY.into(), json: Some("{}".into()) };
+            assert_eq!(live(&history), Err(DiscoverError::Refused));
+        });
     }
 }

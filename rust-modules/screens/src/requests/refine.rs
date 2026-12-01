@@ -442,7 +442,7 @@ impl RequestsScreen {
                 let rows = [
                     (valued(msg::requests_filter_genre(), self.genre_name().map(str::to_owned), Some(msg::requests_filter_any_genre()), true), Pane::Genre),
                     (valued(msg::requests_filter_years(), year_label((b.from, b.to)), Some(msg::requests_filter_any_year()), false), Pane::Years),
-                    (valued(msg::requests_filter_themes(), self.themes_value(), None, true), Pane::Themes),
+                    (valued(msg::requests_filter_themes(), self.themes_value(), Some(msg::requests_filter_any_theme()), true), Pane::Themes),
                     (valued(msg::requests_filter_rating(), self.rating_label(), Some(msg::requests_rating_any()), false), Pane::Rating),
                     (valued(msg::requests_filter_language(), b.language.and_then(language_name).map(str::to_owned), Some(msg::requests_filter_any_language()), true), Pane::Language),
                     (valued(msg::requests_filter_length(), self.runtime_label().map(str::to_owned), Some(msg::requests_filter_any_runtime()), false), Pane::Length),

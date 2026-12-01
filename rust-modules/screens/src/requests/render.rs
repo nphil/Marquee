@@ -118,6 +118,7 @@ fn focus_elem<H: ContentLike>(screen: &RequestsScreen, f: &DrawFrame<'_, '_, H>)
 /// The search pill and the controls beside it, with the words of the filter on the Films page.
 fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter, mode: Mode) {
     let top = -screen.stack.scroll();
+    let at = top - screen.lift();
     if !plx_ui::on_axis(top, screen.head_height(), SCR_H, 0.0) {
         return;
     }
@@ -127,28 +128,28 @@ fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
     let head = screen.head_layout(measure);
     if let Some(rect) = head.refine {
         let pill = Pill { label: &screen.refine_label, icon: None, trailing: None, selected: screen.is_filtered(), focused: focus == Some(REFINE) };
-        control(p, measure, shift(rect, top), &pill);
+        control(p, measure, shift(rect, at), &pill);
         stop(screen, f, p, REFINE);
     }
     if mode == Mode::Films && head.words.w > 0.0 && !screen.words.as_bytes().is_empty() {
-        let rect = shift(head.words, top);
+        let rect = shift(head.words, at);
         let mut slot = None;
         let text = fit_in(measure, &screen.words, rect.w, theme::size::BODY, false, &mut slot);
         Label::new(text.as_ptr(), theme::size::BODY, theme::TEXT_SECONDARY).draw(p, rect);
     }
     if let (Some(rect), Some(label)) = (head.undo, screen.undo_label.as_deref()) {
-        control(p, measure, shift(rect, top), &Pill { label, icon: None, trailing: None, selected: false, focused: focus == Some(UNDO) });
+        control(p, measure, shift(rect, at), &Pill { label, icon: None, trailing: None, selected: false, focused: focus == Some(UNDO) });
         stop(screen, f, p, UNDO);
     }
     if let Some(rect) = head.sort {
         let pill = Pill { label: &screen.sort_label, icon: None, trailing: Some(Icon::ChevronDown), selected: false, focused: focus == Some(SORT) };
-        control(p, measure, shift(rect, top), &pill);
+        control(p, measure, shift(rect, at), &pill);
         stop(screen, f, p, SORT);
     }
 }
 
 fn field<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
-    let rect = Rect::new(layout::FIELD.x, layout::FIELD.y - screen.stack.scroll(), layout::FIELD.w, layout::FIELD.h);
+    let rect = Rect::new(layout::FIELD.x, layout::FIELD.y - screen.lift() - screen.stack.scroll(), layout::FIELD.w, layout::FIELD.h);
     let editing = screen.editing && !screen.theme_editing();
     let hot = editing || f.cx.focus.current == Some(screen.key(FIELD));
     if let Some(run) = &screen.render.run {
@@ -173,13 +174,13 @@ pub(super) fn caret(p: Painter, rect: Rect, dx: f32) {
 
 /// The moods: a rail of pills under a heading, each with the genre and theme it opens.
 fn moods<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
-    let top = layout::HEAD_H - screen.stack.scroll();
+    let top = layout::HEAD_H - screen.lift() - screen.stack.scroll();
     if !plx_ui::on_axis(top, layout::MOODS_H, SCR_H, 0.0) {
         return;
     }
     let measure = f.cx.measure;
     let focus = focus_elem(screen, f);
-    plx_ui::cards::draw_heading_c(p, msg::requests_moods_c(), c"", c"", MARGIN_X, top, 1.0, measure);
+    plx_ui::cards::draw_heading_c(p, msg::requests_moods_c(), c"", c"", MARGIN_X, top + layout::MOODS_AIR, 1.0, measure);
     for n in 0..moods::LEN {
         let rect = moods::rect(n, screen.mood_scroll.pos, top);
         if rect.x >= SCR_W || rect.x + rect.w <= 0.0 {
@@ -221,7 +222,7 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
         note(screen, f, p);
         return;
     };
-    let line = Rect::new(MARGIN_X, layout::HEAD_H - scroll, SCR_W - 2.0 * MARGIN_X, layout::STATUS_H);
+    let line = Rect::new(MARGIN_X, layout::HEAD_H - screen.lift() - scroll, SCR_W - 2.0 * MARGIN_X, layout::STATUS_H);
     if plx_ui::on_axis(line.y, line.h, SCR_H, 0.0) {
         let measure = f.cx.measure;
         let size = theme::size::BODY;
@@ -246,7 +247,7 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
 /// What a Films page without posters says: it is reading, nothing matches, or it could not.
 fn note<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
     let Some(note) = screen.films.note() else { return };
-    let top = layout::FILMS_HEAD_H - screen.stack.scroll();
+    let top = layout::FILMS_HEAD_H - screen.lift() - screen.stack.scroll();
     let rect = screen.note_band(top);
     let env = Env::inert();
     match note {
@@ -268,7 +269,7 @@ fn note<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
 
 /// What the landing says where its rows would be: it is reaching Seerr, it could not, or nothing is there.
 fn landing_status(screen: &RequestsScreen, p: Painter) {
-    let rect = layout::status_band(layout::HEAD_H + layout::MOODS_H - screen.stack.scroll(), screen.editing);
+    let rect = layout::status_band(layout::HEAD_H + layout::MOODS_H - screen.lift() - screen.stack.scroll(), screen.editing);
     let env = Env::inert();
     match (screen.phase, &screen.failure) {
         (Phase::Failed, Some(reason)) => {
@@ -285,7 +286,7 @@ fn landing_status(screen: &RequestsScreen, p: Painter) {
 
 /// What a search says while it has no rows: it is out, or it found nothing.
 fn search_status(screen: &RequestsScreen, p: Painter) {
-    let rect = layout::status_band(layout::SEARCH_HEAD_H - screen.stack.scroll(), screen.editing);
+    let rect = layout::status_band(layout::SEARCH_HEAD_H - screen.lift() - screen.stack.scroll(), screen.editing);
     let env = Env::inert();
     if screen.searching {
         StatusOverlay::new(rect, msg::requests_searching_c(), StatusKind::Working).draw(&env, p);

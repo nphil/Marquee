@@ -4,6 +4,7 @@
   "requests.refine_clear": "Ачысціць усё",
   "requests.filter_rating": "Рэйтынг",
   "requests.rating_any": "Любы рэйтынг",
+  "requests.filter_any_theme": "Любая тэма",
   "requests.rating_min": "{score}+",
   "requests.rating_few_votes": "Схаваць з малой колькасцю галасоў",
   "requests.filter_watched": "Схаваць прагледжанае",

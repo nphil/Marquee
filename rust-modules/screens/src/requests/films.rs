@@ -264,9 +264,9 @@ impl RequestsScreen {
                 return true;
             }
             if !self.films.done {
-                // The read-ahead ran out before another page filled: read on.
+                // The read-ahead ran out before another page filled, or failed: read on.
                 self.films.scanned = 0;
-                self.fill_films(fx);
+                self.retry_films(fx);
                 return true;
             }
             return false;
@@ -279,13 +279,18 @@ impl RequestsScreen {
         true
     }
 
-    /// Back from the page: to its first page, then out to the landing with the filter cleared.
+    /// Back from the page: to its first page, then out. A tab page clears the filter and returns to
+    /// the landing; a page pushed over a title asks to leave for that title.
     pub(super) fn back_in_films<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) -> bool {
         if !self.films.open {
             return false;
         }
         if self.films.page > 1 {
             self.turn(1, (0, 0), fx);
+            return true;
+        }
+        if self.pushed {
+            fx.push(Fx::App(AppFx::Content(ContentReq::Back)));
             return true;
         }
         let opener = self.films.opener;
