@@ -402,6 +402,9 @@ const CHECK_W: f32 = 32.0; // leading check column
 const GAP: f32 = 16.0; // check→label gap
 /// The leading column every row's label stands past: the check column and its gap to the label.
 const LABEL_INSET: f32 = CHECK_W + GAP;
+/// Where a row's label starts, measured from the panel's left edge: past the leading column, so a
+/// caller that draws on a row's text (a caret after typed words) lines up with it.
+pub const LABEL_X: f32 = CONTENT_X + LABEL_INSET;
 /// Focused-row pill corner radius. `pub` for the [`ROW_H`] caller shape.
 pub const PILL_RAD: f32 = 18.0;
 /// Pill inset from the row's top/bottom. `pub` for the [`ROW_H`] caller shape.

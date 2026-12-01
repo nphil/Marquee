@@ -11,10 +11,6 @@
     "value": "Clear all",
     "description": "Requests area, Refine panel. Button that removes every filter at once."
   },
-  "requests.refine_hint": {
-    "value": "Change with Left and Right. OK shows every choice.",
-    "description": "Requests area, Refine panel. One-line hint under the list of filters."
-  },
   "requests.filter_rating": {
     "value": "Rating",
     "description": "Requests area, Refine panel. Name of the control that sets a minimum audience score. One short word."
@@ -35,16 +31,8 @@
     "description": "Requests area, Refine panel. Switch that leaves out movies that only a handful of people have rated."
   },
   "requests.filter_watched": {
-    "value": "Watched",
-    "description": "Requests area, Refine panel. Name of the control that hides or shows titles already watched. One short word."
-  },
-  "requests.watched_hidden": {
-    "value": "Hidden",
-    "description": "Requests area, Refine panel. Value of the Watched control: watched titles are left out of the lists."
-  },
-  "requests.watched_shown": {
-    "value": "Shown",
-    "description": "Requests area, Refine panel. Value of the Watched control: watched titles stay in the lists, marked with a small check."
+    "value": "Hide watched",
+    "description": "Requests area, Refine panel. Name of the switch that hides titles already watched. Two short words."
   },
   "requests.moods": {
     "value": "Moods",
@@ -169,18 +157,6 @@
     "value": "Parody",
     "description": "Requests area, Refine panel. Name of a movie theme: a comedy that imitates another genre. Short."
   },
-  "requests.theme_mockumentary": {
-    "value": "Mockumentary",
-    "description": "Requests area, Refine panel. Name of a movie theme: a comedy made to look like a documentary. Short."
-  },
-  "requests.theme_slapstick": {
-    "value": "Slapstick",
-    "description": "Requests area, Refine panel. Name of a movie theme: physical comedy. Short."
-  },
-  "requests.theme_culture_clash": {
-    "value": "Culture clash",
-    "description": "Requests area, Refine panel. Name of a movie theme: people from different backgrounds meeting. Short."
-  },
   "requests.theme_time_loop": {
     "value": "Time loop",
     "description": "Requests area, Refine panel. Name of a movie theme: a day that repeats. Short."
@@ -189,25 +165,9 @@
     "value": "Robots",
     "description": "Requests area, Refine panel. Name of a movie theme: robots and machines. Short."
   },
-  "requests.theme_parallel_world": {
-    "value": "Parallel world",
-    "description": "Requests area, Refine panel. Name of a movie theme: another version of the world. Short."
-  },
-  "requests.theme_simulation": {
-    "value": "Simulation",
-    "description": "Requests area, Refine panel. Name of a movie theme: a world that turns out to be a simulation. Short."
-  },
-  "requests.theme_twist_ending": {
-    "value": "Twist ending",
-    "description": "Requests area, Refine panel. Name of a movie theme: a surprising final turn. Short."
-  },
   "requests.theme_disaster": {
     "value": "Disaster",
     "description": "Requests area, Refine panel. Name of a movie theme: a catastrophe such as a flood or an earthquake. Short."
-  },
-  "requests.theme_car_chase": {
-    "value": "Car chase",
-    "description": "Requests area, Refine panel. Name of a movie theme: pursuit by car. Short."
   },
   "requests.theme_hostage": {
     "value": "Hostage",
@@ -229,45 +189,13 @@
     "value": "Folk horror",
     "description": "Requests area, Refine panel. Name of a movie theme: horror rooted in rural traditions and rituals. Short."
   },
-  "requests.theme_creature": {
-    "value": "Creature",
-    "description": "Requests area, Refine panel. Name of a movie theme: a monster or creature feature. Short."
-  },
   "requests.theme_biography": {
     "value": "Biography",
     "description": "Requests area, Refine panel. Name of a movie theme: the life story of a real person. Short."
   },
-  "requests.theme_sports": {
-    "value": "Sports",
-    "description": "Requests area, Refine panel. Name of a movie theme: sports and athletes. Short."
-  },
-  "requests.theme_historical": {
-    "value": "Historical",
-    "description": "Requests area, Refine panel. Name of a movie theme: stories set in a real past. Short."
-  },
-  "requests.theme_war": {
-    "value": "War",
-    "description": "Requests area, Refine panel. Name of a movie theme: war and soldiers. Short."
-  },
-  "requests.theme_music": {
-    "value": "Music",
-    "description": "Requests area, Refine panel. Name of a movie theme: musicians and music-making. Short."
-  },
-  "requests.theme_journalism": {
-    "value": "Journalism",
-    "description": "Requests area, Refine panel. Name of a movie theme: reporters and newsrooms. Short."
-  },
-  "requests.theme_family_drama": {
-    "value": "Family drama",
-    "description": "Requests area, Refine panel. Name of a movie theme: family relationships. Short."
-  },
   "requests.theme_halloween": {
     "value": "Halloween",
     "description": "Requests area, Refine panel. Name of a movie theme: stories set around Halloween. Short."
-  },
-  "requests.theme_summer": {
-    "value": "Summer",
-    "description": "Requests area, Refine panel. Name of a movie theme: stories set in summer. Short."
   },
   "requests.theme_world_war_ii": {
     "value": "World War II",
@@ -277,18 +205,6 @@
     "value": "Cold War",
     "description": "Requests area, Refine panel. Name of a movie theme: stories set during the Cold War. Short."
   },
-  "requests.theme_medieval": {
-    "value": "Medieval",
-    "description": "Requests area, Refine panel. Name of a movie theme: stories set in the Middle Ages. Short."
-  },
-  "requests.theme_victorian": {
-    "value": "Victorian era",
-    "description": "Requests area, Refine panel. Name of a movie theme: stories set in 19th-century Britain. Short."
-  },
-  "requests.theme_eighties": {
-    "value": "The 1980s",
-    "description": "Requests area, Refine panel. Name of a movie theme: stories set in the 1980s. Short."
-  },
   "requests.theme_space": {
     "value": "Space",
     "description": "Requests area, Refine panel. Name of a movie theme: outer space. Short."
@@ -296,10 +212,6 @@
   "requests.theme_small_town": {
     "value": "Small town",
     "description": "Requests area, Refine panel. Name of a movie theme: a small town setting. Short."
-  },
-  "requests.theme_big_city": {
-    "value": "Big city",
-    "description": "Requests area, Refine panel. Name of a movie theme: a big city setting. Short."
   },
   "requests.theme_island": {
     "value": "Island",
@@ -309,21 +221,9 @@
     "value": "High school",
     "description": "Requests area, Refine panel. Name of a movie theme: a high school setting. Short."
   },
-  "requests.theme_ocean": {
-    "value": "Ocean",
-    "description": "Requests area, Refine panel. Name of a movie theme: the sea. Short."
-  },
   "requests.theme_wild_west": {
     "value": "Wild West",
     "description": "Requests area, Refine panel. Name of a movie theme: the American frontier. Short."
-  },
-  "requests.theme_snowbound": {
-    "value": "Snowbound",
-    "description": "Requests area, Refine panel. Name of a movie theme: snow and winter isolation. Short."
-  },
-  "requests.theme_jungle": {
-    "value": "Jungle",
-    "description": "Requests area, Refine panel. Name of a movie theme: a jungle setting. Short."
   },
   "requests.narrow": {
     "value": "Add a theme or a rating to narrow the list",
@@ -380,5 +280,47 @@
   "requests.interested_again": {
     "value": "Interested again",
     "description": "Requests area, poster menu and title page. Takes back Not interested."
+  },
+  "requests.films_count": {
+    "value": "{count} films",
+    "description": "Requests area, Films page status line. How many titles match. {count} is a number already formatted for the viewer.",
+    "args": {
+      "count": "str"
+    }
+  },
+  "requests.undo_hidden": {
+    "value": "Undo hide",
+    "description": "Requests area, pill that appears for a few seconds after a title is hidden with Not interested. Takes the hide back."
+  },
+  "requests.undo_watched": {
+    "value": "Undo watched",
+    "description": "Requests area, pill that appears for a few seconds after a title is marked watched. Takes the mark back."
+  },
+  "requests.watched_unavailable": {
+    "value": "History unavailable",
+    "description": "Requests area, Refine panel. Detail line under Hide watched when the watch history could not be read, so only titles marked here are hidden."
+  },
+  "requests.theme_rom_com": {
+    "value": "Rom-com",
+    "description": "Requests area, Themes. A film theme: romantic comedy. One or two words."
+  },
+  "requests.rating_few_votes_note": {
+    "value": "A score from only a few votes can mislead.",
+    "description": "Requests area, Refine panel, Rating. Quiet note under the Hide titles with few votes switch."
+  },
+  "requests.refine_count": {
+    "value": "Refine · {count}",
+    "description": "Requests area, header pill that opens the Refine panel while some filters are on. {count} is how many kinds of filter are on.",
+    "args": {
+      "count": "str"
+    }
+  },
+  "requests.sort_newest": {
+    "value": "Newest",
+    "description": "Requests area, sort choice. Most recently released first."
+  },
+  "requests.filter_length": {
+    "value": "Length",
+    "description": "Requests area, Refine panel. Name of the control that limits films by running time. One short word."
   }
 }

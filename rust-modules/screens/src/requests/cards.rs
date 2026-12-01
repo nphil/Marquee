@@ -1,4 +1,4 @@
-//! One row's posters, for `plx_ui::cards::Shelf`.
+//! One row's posters, for `plx_ui::cards::Shelf` and the Films page's `Grid`.
 use super::*;
 use plx_machine::machine::Measure;
 use plx_ui::cards::{CardSource, Tile, TileLabel};
@@ -29,6 +29,8 @@ pub struct RowCards<'a> {
     /// The server whose photo proxy fetches the posters; none while no server is reachable.
     pub(super) art: Option<plx_plex::plex::ServerId>,
     pub(super) progress: &'a progress::Poll,
+    /// The scores the page has read, for the caption under a focused poster.
+    pub(super) scores: &'a taste::ScoreBook,
 }
 
 impl RowCards<'_> {
@@ -73,12 +75,9 @@ impl<H: ContentLike> CardSource<H> for RowCards<'_> {
     }
     fn label(&self, i: usize) -> TileLabel {
         match self.row.cards.get(i) {
-            Some(card) => TileLabel::titled(&card.name, &card.year),
+            Some(card) => TileLabel::titled(&card.name, &taste::caption(&card.year, self.scores.get(card.kind, card.tmdb))),
             None => TileLabel::default(),
         }
-    }
-    fn holdable(&self, _i: usize) -> bool {
-        false
     }
     fn more(&self) -> bool {
         self.row.more
@@ -87,7 +86,11 @@ impl<H: ContentLike> CardSource<H> for RowCards<'_> {
         self.row.epoch
     }
     fn overlay(&self, p: Painter, i: usize, tile: &Tile, measure: &dyn Measure) {
-        if let Some(word) = self.row.cards.get(i).and_then(|c| self.chip_word(c)) {
+        let Some(card) = self.row.cards.get(i) else { return };
+        if card.watched {
+            plx_ui::widgets::watched_mark(p, tile.rect, tile.radius);
+        }
+        if let Some(word) = self.chip_word(card) {
             let inset = plx_ui::theme::space::SM;
             let room = (tile.rect.w - 2.0 * inset - BADGE_CHROME).max(0.0);
             let fit = measure.fit_line(word, room, plx_ui::theme::size::CAPTION, true);
@@ -103,6 +106,20 @@ mod tests {
     use super::*;
     use plx_ui::fixture::FixtureMeasure;
 
+    fn card(kind: Kind, tmdb: u32, badge: Option<Badge>) -> Card {
+        Card {
+            elem: 10,
+            kind,
+            tmdb,
+            name: String::new(),
+            year: String::new(),
+            thumb: String::new(),
+            badge,
+            watched: false,
+            rejected: false,
+        }
+    }
+
     #[test]
     fn the_mine_chip_uses_live_bytes_but_never_overrides_a_ready_title() {
         use plx_plex::plex::progress::{Live, Stage, Sum};
@@ -114,17 +131,15 @@ mod tests {
             sum: Sum { stage: Stage::Downloading, percent: Some(42), eta_s: None },
         }]));
         let row = Row::new(Lane::Mine);
-        let cards = RowCards { row: &row, art: None, progress: &progress };
-        let mut card = Card {
-            elem: 10, kind, tmdb: 7, name: String::new(), year: String::new(), thumb: String::new(),
-            badge: Some(Badge::Approved),
-        };
-        assert!(cards.chip_word(&card).unwrap().contains("42"));
-        card.tmdb = 8;
-        assert_eq!(cards.chip_word(&card), Some(badge_word(Badge::Approved)));
-        card.tmdb = 7;
-        card.badge = Some(Badge::Available);
-        assert_eq!(cards.chip_word(&card), Some(badge_word(Badge::Available)));
+        let scores = taste::ScoreBook::default();
+        let cards = RowCards { row: &row, art: None, progress: &progress, scores: &scores };
+        let mut c = card(kind, 7, Some(Badge::Approved));
+        assert!(cards.chip_word(&c).unwrap().contains("42"));
+        c.tmdb = 8;
+        assert_eq!(cards.chip_word(&c), Some(badge_word(Badge::Approved)));
+        c.tmdb = 7;
+        c.badge = Some(Badge::Available);
+        assert_eq!(cards.chip_word(&c), Some(badge_word(Badge::Available)));
     }
 
     #[test]
