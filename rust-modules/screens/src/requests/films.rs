@@ -304,6 +304,7 @@ impl RequestsScreen {
     pub(super) fn set_sort<H: ContentLike>(&mut self, sort: Sort, fx: &mut Effects<'_, H>) {
         if sort != self.films.sort {
             self.films.sort = sort;
+            self.relabel();
             self.restart_films(None, fx);
         }
     }

@@ -111,6 +111,8 @@ pub(super) enum LayerKind {
 
 pub(super) struct Layer {
     pub(super) kind: LayerKind,
+    /// The page of the sheet it opened on: Back closes the sheet there instead of stepping to a parent.
+    pub(super) base: Pane,
     pub(super) table: TableView,
     /// What each row of the table does, by the table's row number.
     pub(super) acts: Vec<Value>,
@@ -133,7 +135,7 @@ impl Layer {
         let mut table = TableView::new();
         table.compact = true;
         table.list_focused = true;
-        Self { kind, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, draft: (None, None), working: false, stamp: 0 }
+        Self { kind, base: Pane::Main, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, draft: (None, None), working: false, stamp: 0 }
     }
 
     pub(super) fn is_sheet(&self) -> bool {
@@ -206,6 +208,7 @@ impl RequestsScreen {
     pub(super) fn open_sheet<H: ContentLike>(&mut self, pane: Pane, opener: u32, fx: &mut Effects<'_, H>) {
         let mut layer = Layer::new(LayerKind::Sheet(pane), opener, Rect::default());
         layer.draft = (self.browse.from, self.browse.to);
+        layer.base = pane;
         self.layer = Some(layer);
         self.show_pane(pane, None, fx);
     }
@@ -301,11 +304,11 @@ impl RequestsScreen {
     }
 
     /// Back out of the layer one page: a drilled-in page of the sheet returns to the one it came
-    /// from, anything else closes.
+    /// from, the page the sheet opened on and any menu close it.
     pub(super) fn layer_back<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         let Some(layer) = &self.layer else { return };
         match layer.kind {
-            LayerKind::Sheet(pane) => match pane.parent() {
+            LayerKind::Sheet(pane) => match pane.parent().filter(|_| pane != layer.base) {
                 Some(parent) => self.show_pane(parent, Some(Value::Open(pane)), fx),
                 None => self.close_layer(fx),
             },
@@ -355,13 +358,13 @@ impl RequestsScreen {
         }
     }
 
-    /// Let the table's springs run.
-    pub(super) fn layer_tick<H: ContentLike>(&mut self, dt: f32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+    /// Let the table's springs run. The page redraws on its own while they move: their state is
+    /// part of what it reports.
+    pub(super) fn layer_tick<H: ContentLike>(&mut self, dt: f32, cx: &Cx<'_, H>) {
         let up = self.keyboard_up();
         let Some(layer) = &mut self.layer else { return };
         let frame = layer.frame(layer.panel(cx.measure, up));
         layer.table.update(dt, frame.h);
-        fx.invalidate(Provenance::Input);
     }
 
     /// The Sort menu's rows.

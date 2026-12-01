@@ -52,6 +52,7 @@ pub(super) const SHEET_BOTTOM: f32 = SCR_H - 64.0;
 pub(super) const SHEET_BAND: f32 = 72.0;
 
 /// What the header's pills and words occupy, relative to the page's top (the caller adds the scroll).
+#[derive(Clone, Copy)]
 pub(super) struct Head {
     pub(super) refine: Option<Rect>,
     pub(super) undo: Option<Rect>,

@@ -105,6 +105,10 @@ pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: 
         y -= ABOUT_LEAD;
         line(p, note, size::CAPTION, theme::TEXT_PRIMARY, Rect::new(MARGIN_X, y, hero::TEXT_W, ABOUT_LEAD), measure);
     }
+    if !ready.scores.is_empty() {
+        y -= ABOUT_LEAD;
+        line(p, &ready.scores, size::CAPTION, theme::TEXT_SECONDARY, Rect::new(MARGIN_X, y, hero::TEXT_W, ABOUT_LEAD), measure);
+    }
     if !title.year.is_empty() || !ready.length.is_empty() || !ready.stage.is_empty() {
         y -= hero::FACTS_H + space::SM;
         widgets::hero_facts(p, Rect::new(MARGIN_X, y, hero::TEXT_W, hero::FACTS_H), &title.year,

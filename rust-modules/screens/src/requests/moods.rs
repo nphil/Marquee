@@ -4,13 +4,14 @@ use plx_machine::machine::GroupId;
 use plx_platform::i18n::msg;
 use plx_ui::consts::{MARGIN_X, SCR_W};
 use plx_ui::Rect;
+use std::ffi::CStr;
 
 pub(super) const GROUP: GroupId = GroupId(0x5251_0001);
 /// The rail's element numbers: a mood is `MOOD_BASE` plus its place. Far above the cards'.
 pub(super) const MOOD_BASE: u32 = 0x1000_0000;
 
 pub(super) struct Mood {
-    pub(super) title: fn() -> &'static str,
+    pub(super) title: fn() -> &'static CStr,
     /// Seerr's genre id, or none when the mood is the theme alone.
     pub(super) genre: Option<u32>,
     pub(super) theme: u32,
@@ -18,19 +19,19 @@ pub(super) struct Mood {
 }
 
 pub(super) static MOODS: [Mood; 13] = [
-    Mood { title: msg::requests_moodcard_caper, genre: Some(35), theme: 10051, theme_name: msg::requests_mood_heist },
-    Mood { title: msg::requests_moodcard_heist, genre: Some(53), theme: 10051, theme_name: msg::requests_mood_heist },
-    Mood { title: msg::requests_moodcard_noir, genre: None, theme: 207268, theme_name: msg::requests_mood_neo_noir },
-    Mood { title: msg::requests_moodcard_whodunit, genre: Some(9648), theme: 12570, theme_name: msg::requests_mood_whodunit },
-    Mood { title: msg::requests_moodcard_time, genre: Some(878), theme: 4379, theme_name: msg::requests_mood_time_travel },
-    Mood { title: msg::requests_moodcard_dark, genre: None, theme: 10123, theme_name: msg::requests_mood_dark_comedy },
-    Mood { title: msg::requests_moodcard_road, genre: None, theme: 7312, theme_name: msg::requests_mood_road_trip },
-    Mood { title: msg::requests_moodcard_true, genre: Some(18), theme: 9672, theme_name: msg::requests_mood_true_story },
-    Mood { title: msg::requests_moodcard_coming, genre: None, theme: 10683, theme_name: msg::requests_mood_coming_of_age },
-    Mood { title: msg::requests_moodcard_survival, genre: None, theme: 10349, theme_name: msg::requests_mood_survival },
-    Mood { title: msg::requests_moodcard_haunted, genre: Some(27), theme: 3358, theme_name: msg::requests_mood_haunted_house },
-    Mood { title: msg::requests_moodcard_spy, genre: None, theme: 470, theme_name: msg::requests_mood_spy },
-    Mood { title: msg::requests_moodcard_xmas, genre: None, theme: 207317, theme_name: msg::requests_mood_christmas },
+    Mood { title: msg::requests_moodcard_caper_c, genre: Some(35), theme: 10051, theme_name: msg::requests_mood_heist },
+    Mood { title: msg::requests_moodcard_heist_c, genre: Some(53), theme: 10051, theme_name: msg::requests_mood_heist },
+    Mood { title: msg::requests_moodcard_noir_c, genre: None, theme: 207268, theme_name: msg::requests_mood_neo_noir },
+    Mood { title: msg::requests_moodcard_whodunit_c, genre: Some(9648), theme: 12570, theme_name: msg::requests_mood_whodunit },
+    Mood { title: msg::requests_moodcard_time_c, genre: Some(878), theme: 4379, theme_name: msg::requests_mood_time_travel },
+    Mood { title: msg::requests_moodcard_dark_c, genre: None, theme: 10123, theme_name: msg::requests_mood_dark_comedy },
+    Mood { title: msg::requests_moodcard_road_c, genre: None, theme: 7312, theme_name: msg::requests_mood_road_trip },
+    Mood { title: msg::requests_moodcard_true_c, genre: Some(18), theme: 9672, theme_name: msg::requests_mood_true_story },
+    Mood { title: msg::requests_moodcard_coming_c, genre: None, theme: 10683, theme_name: msg::requests_mood_coming_of_age },
+    Mood { title: msg::requests_moodcard_survival_c, genre: None, theme: 10349, theme_name: msg::requests_mood_survival },
+    Mood { title: msg::requests_moodcard_haunted_c, genre: Some(27), theme: 3358, theme_name: msg::requests_mood_haunted_house },
+    Mood { title: msg::requests_moodcard_spy_c, genre: None, theme: 470, theme_name: msg::requests_mood_spy },
+    Mood { title: msg::requests_moodcard_xmas_c, genre: None, theme: 207317, theme_name: msg::requests_mood_christmas },
 ];
 
 /// The pills on the rail: every mood, then the card that opens the whole list of themes.

@@ -77,6 +77,8 @@ struct Ready {
     seasons: Vec<shelves::Card>,
     cast: Vec<shelves::Card>,
     videos: Vec<shelves::Card>,
+    /// The scores in full words ("IMDb 7.1/10 · Rotten Tomatoes 79%"), once they are known.
+    scores: String,
 }
 
 impl Ready {
@@ -96,7 +98,7 @@ impl Ready {
             facts: facts::about_facts(&page),
             cast: shelves::cast(&page), videos: shelves::videos(&page),
             show_tagline, about_flow,
-            page, ask, poster, backdrop, seasons,
+            scores: String::new(), page, ask, poster, backdrop, seasons,
         }
     }
 
@@ -129,6 +131,7 @@ pub struct TitleScreen {
     progress: Option<progress_text::Lines>,
     season_progress: Vec<(u32, shelves::SeasonProgress)>,
     visible: bool,
+    scores: String,
 }
 
 impl TitleScreen {
@@ -141,7 +144,7 @@ impl TitleScreen {
             trailer_pending: false, trailer_failed: false,
             tracker: Tracker::new(progress::Key { kind, tmdb }, entry.0), progress_at: 0,
             snapshot: None, progress: None, season_progress: Vec::new(),
-            visible: true,
+            visible: true, scores: String::new(),
         }
     }
 
@@ -216,9 +219,13 @@ impl TitleScreen {
                             _ => self.picked.clear(),
                         }
                         self.picked.sort_unstable();
-                        if first { self.read_stills(&page, fx); }
+                        if first {
+                            self.read_stills(&page, fx);
+                            self.ask(RequestsCmd::Scores { kind: self.kind, tmdb: self.tmdb, reply: self.tx.clone() }, fx);
+                        }
                         let disabled = matches!(self.sent, Sent::Sending | Sent::Done);
-                        let ready = Ready::new(page, ask, &self.picked, disabled, cx.measure);
+                        let mut ready = Ready::new(page, ask, &self.picked, disabled, cx.measure);
+                        ready.scores.clone_from(&self.scores);
                         if ready.about_flow.pages == 1 {
                             self.about_scroll = ProseScroll::new();
                         } else {
@@ -244,6 +251,14 @@ impl TitleScreen {
             }
             RequestsReply::Stills { tmdb, result: Ok(stills) } if tmdb == self.tmdb => {
                 self.stills = shelves::stills(stills);
+                self.revision += 1;
+                true
+            }
+            RequestsReply::Scores { kind, tmdb, scores } if kind == self.kind && tmdb == self.tmdb => {
+                self.scores = super::taste::scores_line(&scores);
+                if let Load::Ready(ready) = &mut self.load {
+                    ready.scores.clone_from(&self.scores);
+                }
                 self.revision += 1;
                 true
             }
