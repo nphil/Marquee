@@ -1,0 +1,10 @@
+{
+  "mdblist.sort_imdb": {
+    "value": "IMDb rating",
+    "description": "Discover > Refine > Sort. Row label for ordering the films by IMDb's score, best first. Shown only while MDBList is on. IMDb is a product name; keep it."
+  },
+  "mdblist.sort_tomatoes": {
+    "value": "Rotten Tomatoes",
+    "description": "Discover > Refine > Sort. Row label for ordering the films by Rotten Tomatoes' critics' score, best first. Shown only while MDBList is on. Rotten Tomatoes is a product name; keep it."
+  }
+}

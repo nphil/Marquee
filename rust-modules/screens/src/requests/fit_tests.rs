@@ -6,6 +6,7 @@ use super::refine::{Bound, Pane};
 use super::*;
 use plx_base::fontcov::advances::ShippedMeasure;
 use plx_platform::i18n::{language_on_this_thread_for_test, msg, SHIPPED};
+use plx_plex::plex::mdblist::Floors;
 use plx_plex::plex::seerr::Genre;
 use plx_ui::theme::{size, space};
 use plx_ui::widgets::Button;
@@ -43,6 +44,7 @@ fn filtered() -> Harness {
         runtime_max: Some(120),
         min_score: Some(70),
         few_votes: true,
+        floors: Floors { imdb: Some(75), tomatoes: Some(80), metacritic: Some(60) },
     };
     h.screen.selected_themes = themes;
     h.screen.relabel();

@@ -690,6 +690,25 @@ fn cache_candidates(runtime_name: &str, suffix: &str) -> Vec<PathBuf> {
     v
 }
 
+/// Where the scores MDBList gave are kept (`plex::mdblist_cache`), best first, on
+/// [`requests_cache_candidates`]'s pattern: owner-only, keyed by [`app_id`], the runtime root last on a
+/// device.
+pub fn mdblist_cache_candidates() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if ENV_STEERABLE {
+        v.push(in_runtime_dir("mdblist-cache.json"));
+    }
+    let id = app_id();
+    v.extend([
+        PathBuf::from(format!("/media/developer/{id}-mdblist.json")),
+        PathBuf::from(format!("/media/internal/.{id}-mdblist.json")),
+    ]);
+    if !ENV_STEERABLE {
+        v.push(in_runtime_dir("mdblist-cache.json"));
+    }
+    v
+}
+
 /// Where the installed player-HUD packages may live (`data::hudpacks`), best first, on
 /// [`image_cache_candidates`]'s pattern and keyed by [`app_id`] so two flavours never share a store
 /// (a debug build's unreviewed sideload must never reach the stable install):

@@ -26,6 +26,7 @@
 //! header or the sign-in body; no error value holds them and nothing here logs a URL.
 
 use super::bazarr::{enc, int, text};
+use super::mdblist::Floors;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -353,10 +354,32 @@ pub enum Sort {
     TopRated,
     Newest,
     MostVoted,
+    /// IMDb's score, best first. Seerr cannot order by it: MDBList's scores order the whole listing.
+    Imdb,
+    /// Rotten Tomatoes' critics' score, best first; as [`Sort::Imdb`].
+    Tomatoes,
 }
 
 impl Sort {
+    /// The orders Seerr itself offers.
     pub const ALL: [Sort; 4] = [Sort::Popular, Sort::TopRated, Sort::Newest, Sort::MostVoted];
+    /// The orders only MDBList's scores make.
+    pub const RATINGS: [Sort; 2] = [Sort::Imdb, Sort::Tomatoes];
+
+    pub fn by_rating(self) -> bool {
+        matches!(self, Sort::Imdb | Sort::Tomatoes)
+    }
+
+    /// The order Seerr reads the listing in for this sort. A rating sort reads the most-voted films
+    /// first: if TMDB's page limit cuts the listing short, what is left out is what the fewest
+    /// people have rated.
+    pub fn read_order(self) -> Sort {
+        if self.by_rating() {
+            Sort::MostVoted
+        } else {
+            self
+        }
+    }
 }
 
 /// Filters that Seerr passes to TMDB before paging. Keywords match all selected themes.
@@ -375,6 +398,10 @@ pub struct Browse {
     pub min_score: Option<u8>,
     /// `false` hides titles with fewer than [`FEW_VOTES`] votes, which is the default and no filter.
     pub few_votes: bool,
+    /// The lowest MDBList scores to list. Not part of Seerr's query ([`Browse::path`]): they cut the
+    /// listing Seerr returns, which is why they sit with the filters (same, empty, cleared and
+    /// counted like the rest).
+    pub floors: Floors,
 }
 
 impl Browse {
@@ -389,7 +416,7 @@ impl Browse {
             Sort::Popular => "popularity.desc",
             Sort::TopRated => "vote_average.desc",
             Sort::Newest => "primary_release_date.desc",
-            Sort::MostVoted => "vote_count.desc",
+            Sort::MostVoted | Sort::Imdb | Sort::Tomatoes => "vote_count.desc",
         };
         let mut path = format!("/api/v1/discover/movies?page={page}&sortBy={order}");
         if let Some(genre) = self.genre {

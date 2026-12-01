@@ -58,6 +58,15 @@ pub mod seerr;
 /// What the Requests page shows before Seerr answers: the last answers, held in memory and on
 /// disk, refreshed in the background.
 pub mod seerr_cache;
+/// MDBList's HTTP API (Settings > Integrations > MDBList): the IMDb, Rotten Tomatoes and Metacritic
+/// scores of a title, and the lists a viewer follows. A third-party service reached with the key the
+/// viewer typed.
+pub mod mdblist;
+/// The scores MDBList gave, kept on disk with an expiry, so that a few calls a day are enough.
+pub mod mdblist_cache;
+/// A whole Discover listing read from Seerr once, scored by MDBList, then filtered and ordered by
+/// those scores.
+pub mod mdblist_scan;
 /// The PMS server-sent-event notification feed: the SSE parser, the lenient `playing` models and
 /// the one-connection client. `docs/pms-api.md` §9; the data layer decides when to connect.
 pub mod notify;
