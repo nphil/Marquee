@@ -7,8 +7,6 @@ use plx_plex::plex::seerr::{BrowsePage, SeerrError};
 
 /// Extra Seerr pages read ahead of the one shown, per page turn, while titles are being hidden.
 const SCAN_MAX: u32 = 5;
-/// The most titles one list streams before it is called whole.
-const STREAM_MAX: usize = 2000;
 /// Beyond this many pages the page suggests narrowing the list.
 pub(super) const NARROW_PAGES: usize = 20;
 
@@ -210,7 +208,7 @@ impl RequestsScreen {
             }
             self.films.row.held.push(self.card_of(elem, title, None));
         }
-        self.films.done = !found.titles.more() || self.films.row.held.len() >= STREAM_MAX;
+        self.films.done = !found.titles.more();
         self.films.relist(&self.taste);
         true
     }
