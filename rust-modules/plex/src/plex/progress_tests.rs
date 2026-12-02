@@ -15,7 +15,7 @@ fn link() -> ArrLink {
 }
 
 fn dl(stage: Stage, size: u64, left: u64, eta_s: Option<u32>, seasons: &[u32]) -> Download {
-    Download { stage, size, left: Some(left), eta_s, seasons: seasons.to_vec(), client: "NZBGet".into(), id: Some("id".into()), torrent: false }
+    Download { stage, size, left: Some(left), eta_s, seasons: seasons.to_vec(), client: "NZBGet".into(), id: Some("id".into()), torrent: false, speed: None, post: None, health: None, indexer: String::new(), notes: Vec::new() }
 }
 
 const FILM: Key = Key { kind: Kind::Movie, tmdb: 603 };
@@ -106,7 +106,7 @@ fn seerrs_title_answer_gives_the_requests_the_tvdb_id_and_the_downloads() {
     let show = SeerrView::of(&serde_json::from_str(fixture!("tv_approved.json")).unwrap());
     assert_eq!(show.media, Have::Processing);
     assert_eq!(show.tvdb, Some(424855));
-    assert_eq!(show.requests, vec![Req { status: Asked::Approved, seasons: vec![1] }]);
+    assert_eq!(show.requests, vec![Req { status: Asked::Approved, seasons: vec![1], asked_on: None, changed_on: None }]);
     assert!(show.downloads.is_empty());
 
     let film = SeerrView::of(&serde_json::from_str(fixture!("movie_available.json")).unwrap());
@@ -228,11 +228,11 @@ fn the_list_matches_exact_tmdb_ids_and_only_gives_numbers_for_an_unclipped_queue
 // ---- the page's state ----------------------------------------------------------------------------
 
 fn movie_view(media: Have) -> SeerrView {
-    SeerrView { media, requests: vec![Req { status: Asked::Approved, seasons: vec![] }], ..SeerrView::default() }
+    SeerrView { media, requests: vec![Req { status: Asked::Approved, seasons: vec![], asked_on: None, changed_on: None }], ..SeerrView::default() }
 }
 
 fn show_view() -> SeerrView {
-    SeerrView { media: Have::Processing, requests: vec![Req { status: Asked::Approved, seasons: vec![1, 2, 3] }], tvdb: Some(424855), ..SeerrView::default() }
+    SeerrView { media: Have::Processing, requests: vec![Req { status: Asked::Approved, seasons: vec![1, 2, 3], asked_on: None, changed_on: None }], tvdb: Some(424855), ..SeerrView::default() }
 }
 
 /// Ask, answer: the step asked for and its answer, at `now`.
@@ -405,7 +405,7 @@ fn an_approved_film_the_app_does_not_hold_says_seerr_has_not_passed_it_on() {
 #[test]
 fn a_completed_request_says_nothing_when_seerr_no_longer_holds_the_film() {
     let mut view = movie_view(Have::Nothing);
-    view.requests = vec![Req { status: Asked::Completed, seasons: vec![] }];
+    view.requests = vec![Req { status: Asked::Completed, seasons: vec![], asked_on: None, changed_on: None }];
     let mut t = Tracker::new(FILM, 1);
     answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(view)));
     assert_eq!(t.snapshot().stage, None);
@@ -450,7 +450,7 @@ fn a_show_gets_a_row_per_season_and_a_shared_pack_has_a_stage_but_no_number() {
 #[test]
 fn a_season_is_imported_when_the_app_has_every_episode_and_partial_when_it_has_some() {
     let mut view = show_view();
-    view.requests = vec![Req { status: Asked::Approved, seasons: vec![1, 2] }];
+    view.requests = vec![Req { status: Asked::Approved, seasons: vec![1, 2], asked_on: None, changed_on: None }];
     let mut t = Tracker::new(SHOW, 1);
     answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(view)));
     let counts = vec![SeasonCount { number: 1, have: 8, total: 8 }, SeasonCount { number: 2, have: 3, total: 8 }];
@@ -693,4 +693,48 @@ fn nothing_is_asked_of_nzbget_while_the_page_is_hidden() {
     let mut t = downloading_film();
     t.hide();
     assert_eq!(t.advance(60_000), None);
+}
+
+#[test]
+fn a_queue_record_keeps_the_apps_own_messages_capped_and_without_repeats() {
+    let rec = json!({"status": "completed", "trackedDownloadState": "importBlocked", "trackedDownloadStatus": "warning",
+                     "errorMessage": "Import failed", "indexer": "NZBgeek", "size": 100, "sizeleft": 0,
+                     "statusMessages": [{"title": "Film.mkv", "messages": ["No files found are eligible for import", "No files found are eligible for import", "b", "c"]},
+                                        {"title": "Other.mkv", "messages": []}]});
+    let d = Download::of(&rec);
+    assert_eq!(d.notes, ["Import failed", "No files found are eligible for import", "b"]);
+    assert_eq!((d.stage, d.indexer.as_str()), (Stage::Attention, "NZBgeek"));
+    assert!(Download::of(&json!({"status": "downloading", "size": 1})).notes.is_empty());
+}
+
+#[test]
+fn the_snapshot_carries_the_bytes_speed_health_and_post_processing_of_the_live_download() {
+    let mut t = downloading_film();
+    let mut g = group_of("ABC", 10_000, 2_500, 1);
+    g["Health"] = json!(990);
+    nzb_at(&mut t, 0, vec![g], Some(100));
+    let d = t.snapshot().detail;
+    assert_eq!((d.bytes, d.speed, d.health, d.post), (Some((7_500, 10_000)), Some(100), Some(990), None));
+    let mut g = group_of("ABC", 10_000, 0, 0);
+    g["Status"] = json!("REPAIRING");
+    g["PostStageProgress"] = json!(300);
+    nzb_at(&mut t, 2_500, vec![g], Some(0));
+    let s = t.snapshot();
+    assert_eq!((s.stage, s.detail.speed), (Some(Stage::Finishing), None));
+    assert_eq!(s.detail.post, Some(Post { stage: nzbget::PostStage::Repairing, percent: Some(30) }));
+}
+
+#[test]
+fn the_snapshot_names_the_days_the_request_was_made_and_approved() {
+    let view = SeerrView::of(&json!({"mediaInfo": {"status": 3, "requests": [
+        {"status": 2, "createdAt": "2026-11-20T08:00:00.000Z", "updatedAt": "2026-11-21T09:30:00.000Z"}]}}));
+    let mut t = Tracker::new(FILM, 1);
+    answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(view)));
+    let d = t.snapshot().detail;
+    assert_eq!((d.asked_on.as_deref(), d.approved_on.as_deref()), (Some("2026-11-20"), Some("2026-11-21")));
+    let pending = SeerrView::of(&json!({"mediaInfo": {"status": 2, "requests": [
+        {"status": 1, "createdAt": "2026-11-20T08:00:00.000Z", "updatedAt": "2026-11-21T09:30:00.000Z"}, {"status": 9}]}}));
+    let mut t = Tracker::new(FILM, 1);
+    answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(pending)));
+    assert_eq!(t.snapshot().detail.approved_on, None, "a request nobody has approved has no approval day");
 }

@@ -35,7 +35,7 @@
 
 use super::arr::{Arr, ArrError, Transport as ArrTransport};
 use super::bazarr::{int, text};
-use super::nzbget::{NzbError, NzbGet, Phase, Transport as NzbTransport, View as NzbView};
+use super::nzbget::{NzbError, NzbGet, Phase, Post, Transport as NzbTransport, View as NzbView};
 use super::seerr::{Have, Kind};
 use super::session::{ArrKind, ArrLink, NzbGetLink};
 use serde_json::Value;
@@ -134,6 +134,16 @@ pub struct Download {
     id: Option<String>,
     /// The record says a torrent client has it, so NZBGet does not.
     torrent: bool,
+    /// Bytes a second, from NZBGet, while this is the one download running.
+    pub speed: Option<u64>,
+    /// NZBGet's work on the finished bytes (checking, repairing, unpacking).
+    pub post: Option<Post>,
+    /// How much of the download is intact, in thousandths, from NZBGet.
+    pub health: Option<u16>,
+    /// The indexer the release came from, as the app names it.
+    pub indexer: String,
+    /// What the app says is wrong with this download, in its own words.
+    pub notes: Vec<String>,
 }
 
 impl Download {
@@ -176,6 +186,34 @@ fn span(text: &str) -> Option<u32> {
     u32::try_from(((u64::from(days) * 24 + u64::from(hours)) * 60 + u64::from(minutes)) * 60 + u64::from(seconds)).ok()
 }
 
+/// The most messages and the longest one the page keeps from a queue record.
+const NOTES: usize = 3;
+const NOTE_CHARS: usize = 160;
+
+/// What a queue record says is wrong, as the app words it: its `errorMessage` and the `messages` of its
+/// `statusMessages` (a message-less one gives its `title`).
+fn notes(rec: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |line: &str| {
+        let line = line.trim();
+        if !line.is_empty() {
+            let line: String = line.chars().take(NOTE_CHARS).collect();
+            if out.len() < NOTES && !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    };
+    add(&text(rec, "errorMessage"));
+    for entry in rec.get("statusMessages").and_then(Value::as_array).into_iter().flatten() {
+        let messages: Vec<&str> = entry.get("messages").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        if messages.is_empty() {
+            add(&text(entry, "title"));
+        }
+        messages.into_iter().for_each(&mut add);
+    }
+    out
+}
+
 impl Download {
     /// One queue record of Radarr or Sonarr, or of Seerr's copy of one (`sizeLeft`, `timeLeft`).
     fn of(rec: &Value) -> Download {
@@ -208,7 +246,10 @@ impl Download {
             .collect();
         let id = rec.get("downloadId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
         let torrent = text(rec, "protocol") == "torrent";
-        Download { stage, size, left, eta_s, seasons, client: text(rec, "downloadClient"), id, torrent }
+        Download {
+            stage, size, left, eta_s, seasons, client: text(rec, "downloadClient"), id, torrent,
+            speed: None, post: None, health: None, indexer: text(rec, "indexer"), notes: notes(rec),
+        }
     }
 }
 
@@ -235,7 +276,7 @@ impl Download {
             (stage, _) => stage,
         };
         let eta_s = read.eta_s.filter(|_| stage == Stage::Downloading);
-        Some(Download { stage, size: read.size, left: Some(read.left), eta_s, ..self.clone() })
+        Some(Download { stage, size: read.size, left: Some(read.left), eta_s, speed: read.speed, post: read.post, health: read.health, ..self.clone() })
     }
 }
 
@@ -286,6 +327,11 @@ fn group<'a>(records: impl IntoIterator<Item = &'a Value>) -> Vec<Download> {
             if held.eta_s != one.eta_s {
                 held.eta_s = None;
             }
+            for note in one.notes {
+                if held.notes.len() < NOTES && !held.notes.contains(&note) {
+                    held.notes.push(note);
+                }
+            }
         } else {
             keys.push(key);
             out.push(one);
@@ -300,6 +346,8 @@ pub struct Sum {
     pub stage: Stage,
     pub percent: Option<u8>,
     pub eta_s: Option<u32>,
+    /// Bytes received and bytes in all, when every download said both.
+    pub bytes: Option<(u64, u64)>,
 }
 
 fn sum<'a>(downloads: impl IntoIterator<Item = &'a Download>) -> Option<Sum> {
@@ -322,7 +370,8 @@ fn sum<'a>(downloads: impl IntoIterator<Item = &'a Download>) -> Option<Sum> {
         // Individual estimates do not say how several jobs overlap or wait for one another.
         eta_s = None;
     }
-    Some(Sum { stage, percent: sized.then(|| percent(size, left)).flatten(), eta_s })
+    let bytes = sized.then(|| u64::try_from(size - left).ok().zip(u64::try_from(size).ok())).flatten();
+    Some(Sum { stage, percent: sized.then(|| percent(size, left)).flatten(), eta_s, bytes })
 }
 
 /// One title's record in Radarr or Sonarr.
@@ -397,6 +446,16 @@ pub enum Asked {
 pub struct Req {
     pub status: Asked,
     pub seasons: Vec<u32>,
+    /// The day Seerr says it was asked for and last changed (`YYYY-MM-DD`).
+    pub asked_on: Option<String>,
+    pub changed_on: Option<String>,
+}
+
+/// The `YYYY-MM-DD` that opens one of Seerr's ISO timestamps.
+fn day(v: &Value, key: &str) -> Option<String> {
+    let head = v.get(key)?.as_str()?.get(..10)?;
+    let ok = head.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+    ok.then(|| head.to_string())
 }
 
 /// What Seerr says of the title.
@@ -433,7 +492,7 @@ impl SeerrView {
                 };
                 let seasons = r.get("seasons").and_then(Value::as_array).into_iter().flatten()
                     .filter_map(|s| number(s, "seasonNumber")).collect();
-                Some(Req { status, seasons })
+                Some(Req { status, seasons, asked_on: day(r, "createdAt"), changed_on: day(r, "updatedAt") })
             })
             .collect();
         let seasons = info
@@ -900,6 +959,46 @@ pub struct Snapshot {
     /// Approved, an app is linked, and the app does not hold the title yet.
     pub not_sent: bool,
     pub trouble: Option<Trouble>,
+    /// What the details sheet adds to the headline numbers.
+    pub detail: Detail,
+}
+
+/// The finer facts of a title's download, for the details sheet: only what a source reported.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detail {
+    /// Bytes received and bytes in all.
+    pub bytes: Option<(u64, u64)>,
+    /// Bytes a second, from NZBGet.
+    pub speed: Option<u64>,
+    pub indexer: Option<String>,
+    /// How much of the download is intact, in thousandths.
+    pub health: Option<u16>,
+    pub post: Option<Post>,
+    /// What the app says is wrong, in its own words.
+    pub notes: Vec<String>,
+    pub asked_on: Option<String>,
+    pub approved_on: Option<String>,
+}
+
+fn detail(downloads: &[Download], total: Option<&Sum>, seerr: Option<&SeerrView>, stale: bool) -> Detail {
+    let mut out = Detail { bytes: total.and_then(|t| t.bytes), ..Detail::default() };
+    // One download is what a speed, a health and a post-processing step belong to.
+    if let [one] = downloads {
+        out.speed = one.speed.filter(|_| !stale);
+        out.health = one.health;
+        out.post = one.post;
+    }
+    out.indexer = downloads.first().map(|d| d.indexer.clone()).filter(|i| !i.is_empty() && downloads.iter().all(|d| d.indexer == *i));
+    for note in downloads.iter().flat_map(|d| &d.notes) {
+        if out.notes.len() < NOTES && !out.notes.contains(note) {
+            out.notes.push(note.clone());
+        }
+    }
+    if let Some(req) = seerr.and_then(|s| s.requests.iter().find(|r| open(r)).or(s.requests.last())) {
+        out.asked_on = req.asked_on.clone();
+        out.approved_on = req.changed_on.clone().filter(|_| req.status != Asked::Pending);
+    }
+    out
 }
 
 fn open(req: &Req) -> bool {
@@ -941,6 +1040,7 @@ fn build(t: &Tracker) -> Snapshot {
         stale: false,
         not_sent: false,
         trouble: None,
+        detail: Detail::default(),
     };
     let kind = arr_of(t.key.kind);
     let [seerr_slot, lookup_slot, queue_slot, _] = t.slots;
@@ -986,6 +1086,7 @@ fn build(t: &Tracker) -> Snapshot {
         }
     }
 
+    snap.detail = detail(downloads, total.as_ref(), t.seerr.as_ref(), snap.stale);
     let Some(seerr) = &t.seerr else {
         // The app alone: what its queue and files say, nothing about the request.
         snap.stage = total.map(|sum| sum.stage).or_else(|| known_held.filter(|h| h.have > 0 && h.have >= h.total).map(|_| Stage::Imported));

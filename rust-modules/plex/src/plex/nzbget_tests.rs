@@ -186,3 +186,22 @@ fn the_test_reads_the_queue_and_the_version() {
     };
     assert_eq!(NzbGet::new(&link(), &denied).test(), Err(NzbError::Refused));
 }
+
+#[test]
+fn post_processing_health_and_speed_are_read_from_the_group() {
+    let mut done = group(1, Some("ABC"), 1_000, 0, 0, 0);
+    done["Status"] = json!("UNPACKING");
+    done["PostStageProgress"] = json!(420);
+    done["Health"] = json!(998);
+    let read = view(&fake(json!([done]), status(0, false)), &["ABC"]).reading("ABC").expect("held");
+    assert_eq!((read.post, read.health, read.speed), (Some(Post { stage: PostStage::Unpacking, percent: Some(42) }), Some(998), None));
+    let mut waiting = group(2, Some("W"), 1_000, 0, 0, 0);
+    waiting["Status"] = json!("PP_QUEUED");
+    waiting["PostStageProgress"] = json!(500);
+    let read = view(&fake(json!([waiting]), status(0, false)), &["W"]).reading("W").expect("held");
+    assert_eq!(read.post, Some(Post { stage: PostStage::Waiting, percent: None }), "a step that has not begun has no progress");
+    let mut running = group(3, Some("RUN"), 1_000, 400, 0, 1);
+    running["Status"] = json!("DOWNLOADING");
+    let read = view(&fake(json!([running]), status(250, false)), &["RUN"]).reading("RUN").expect("held");
+    assert_eq!((read.speed, read.post), (Some(250), None), "the rate is the download's own only while it is the one running");
+}

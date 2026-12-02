@@ -118,6 +118,44 @@ pub enum Phase {
     Downloading,
 }
 
+/// What NZBGet is doing to a download once the bytes are in (`Status` of a `listgroups` entry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostStage {
+    Waiting,
+    /// Reading the parity files.
+    Loading,
+    Verifying,
+    Repairing,
+    Unpacking,
+    /// Renaming and moving the files into place.
+    Moving,
+    Script,
+    Finished,
+}
+
+impl PostStage {
+    fn of(status: &str) -> Option<PostStage> {
+        Some(match status {
+            "PP_QUEUED" => PostStage::Waiting,
+            "LOADING_PARS" => PostStage::Loading,
+            "VERIFYING_SOURCES" | "VERIFYING_REPAIRED" => PostStage::Verifying,
+            "REPAIRING" => PostStage::Repairing,
+            "UNPACKING" => PostStage::Unpacking,
+            "RENAMING" | "MOVING" => PostStage::Moving,
+            "EXECUTING_SCRIPT" => PostStage::Script,
+            "PP_FINISHED" => PostStage::Finished,
+            _ => return None,
+        })
+    }
+}
+
+/// The post-processing of a download and how far the current step is, when NZBGet says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Post {
+    pub stage: PostStage,
+    pub percent: Option<u8>,
+}
+
 /// One download of the queue that Radarr or Sonarr know, by the id they keep.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
@@ -129,6 +167,9 @@ pub struct Group {
     pub phase: Phase,
     /// Something of it is being fetched right now.
     active: bool,
+    post: Option<Post>,
+    /// How much of the article set is intact, in thousandths (1000 is all of it).
+    health: Option<u16>,
 }
 
 /// The server's queue, cut down to the ids that were asked for, and its rate.
@@ -150,6 +191,10 @@ pub struct Reading {
     /// Seconds left: `left / rate`, only while this download is the one running and the rate is above
     /// zero. `None` is "nothing estimated", never "done".
     pub eta_s: Option<u32>,
+    /// Bytes a second, while this is the one download running and NZBGet reports a rate.
+    pub speed: Option<u64>,
+    pub post: Option<Post>,
+    pub health: Option<u16>,
 }
 
 impl View {
@@ -157,13 +202,13 @@ impl View {
     pub fn reading(&self, id: &str) -> Option<Reading> {
         let group = self.groups.iter().find(|g| g.id == id).filter(|g| g.size > 0)?;
         let rate = self.rate.filter(|&r| r > 0);
-        let eta_s = match rate {
+        let (eta_s, speed) = match rate {
             Some(rate) if group.phase == Phase::Downloading && group.active && self.active == 1 && group.left > 0 => {
-                Some(group.left.div_ceil(rate).clamp(1, u32::MAX as u64) as u32)
+                (Some(group.left.div_ceil(rate).clamp(1, u32::MAX as u64) as u32), Some(rate))
             }
-            _ => None,
+            _ => (None, None),
         };
-        Some(Reading { size: group.size, left: group.left, phase: group.phase, eta_s })
+        Some(Reading { size: group.size, left: group.left, phase: group.phase, eta_s, speed, post: group.post, health: group.health })
     }
 }
 
@@ -201,6 +246,12 @@ struct RawGroup {
     active_downloads: i64,
     #[serde(rename = "Parameters", default)]
     parameters: Vec<RawParam>,
+    #[serde(rename = "Status", default)]
+    status: String,
+    #[serde(rename = "PostStageProgress")]
+    post_progress: Option<u32>,
+    #[serde(rename = "Health")]
+    health: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -237,12 +288,17 @@ impl RawGroup {
         let remaining = wide(self.left_lo, self.left_hi)?;
         let paused = wide(self.paused_lo, self.paused_hi).unwrap_or(0);
         let active = self.active_downloads > 0;
+        let post = PostStage::of(&self.status).map(|stage| Post {
+            stage,
+            percent: self.post_progress.filter(|_| stage != PostStage::Waiting).map(|n| (n / 10).min(100) as u8),
+        });
+        let health = self.health.map(|h| h.min(1000) as u16);
         Some(if server_paused || (remaining == paused && remaining != 0) {
-            Group { id, size, left: remaining, phase: Phase::Paused, active }
+            Group { id, size, left: remaining, phase: Phase::Paused, active, post, health }
         } else {
             let left = remaining.saturating_sub(paused);
             let phase = if !active && remaining != 0 { Phase::Queued } else { Phase::Downloading };
-            Group { id, size, left, phase, active }
+            Group { id, size, left, phase, active, post, health }
         })
     }
 }
