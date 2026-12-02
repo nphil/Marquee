@@ -708,6 +708,8 @@ pub struct Scores {
     /// Rotten Tomatoes critics, percent.
     pub rt_critic: Option<u8>,
     pub rt_audience: Option<u8>,
+    /// Metacritic, percent: only MDBList carries it.
+    pub metacritic: Option<u8>,
     /// TMDB, tenths.
     pub tmdb: Option<u16>,
 }
@@ -730,6 +732,7 @@ impl Scores {
             rt_critic: rt.and_then(|r| Self::percent(r, "criticsScore")),
             rt_audience: rt.and_then(|r| Self::percent(r, "audienceScore")),
             tmdb: None,
+            metacritic: None,
         }
     }
 
@@ -1235,7 +1238,7 @@ mod tests {
     #[test]
     fn scores_read_from_either_rating_shape_and_a_missing_part_is_none() {
         let combined = serde_json::from_str(r#"{"rt":{"title":"X","criticsScore":98,"audienceScore":86},"imdb":{"title":"X","criticsScore":7.8}}"#).unwrap();
-        assert_eq!(Scores::of_combined(&combined), Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(86), tmdb: None });
+        assert_eq!(Scores::of_combined(&combined), Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(86), ..Scores::default() });
         let imdb_only = serde_json::from_str(r#"{"imdb":{"criticsScore":6.25}}"#).unwrap();
         assert_eq!(Scores::of_combined(&imdb_only), Scores { imdb: Some(63), ..Scores::default() });
         assert!(Scores::of_combined(&serde_json::from_str("{}").unwrap()).is_empty());
@@ -1251,7 +1254,7 @@ mod tests {
             ("/api/v1/movie/9/ratingscombined", 500, "{}"),
         ]);
         let seerr = Seerr::new(BASE, SESSION, "plex-token", &fake);
-        assert_eq!(seerr.scores(Kind::Movie, 603), Ok(Scores { imdb: Some(87), rt_critic: Some(83), rt_audience: Some(85), tmdb: None }));
+        assert_eq!(seerr.scores(Kind::Movie, 603), Ok(Scores { imdb: Some(87), rt_critic: Some(83), rt_audience: Some(85), ..Scores::default() }));
         assert_eq!(seerr.scores(Kind::Tv, 7), Ok(Scores { rt_critic: Some(100), rt_audience: Some(90), ..Scores::default() }));
         assert_eq!(seerr.scores(Kind::Movie, 1), Ok(Scores::default()), "unrouted answers 404");
         assert_eq!(seerr.scores(Kind::Movie, 9), Err(SeerrError::Refused));

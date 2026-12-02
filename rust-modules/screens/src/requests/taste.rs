@@ -101,17 +101,18 @@ fn tenths(score: u16) -> String {
 const RT_FRESH_FROM: u8 = 60;
 
 /// The scores a title has, in the order the detail page lists them: IMDb, the critics' tomato, the
-/// audience, TMDB. Each carries its source's mark (the Library board's, or the shared set's own for
-/// the sources the board has none for); a source the title lacks is left out. A further source is one
-/// more entry here.
+/// audience, TMDB, Metacritic. Each carries its source's mark (the Library board's, or the shared
+/// set's own for the sources the board has none for); a source the title lacks is left out. A further
+/// source is one more entry here.
 pub(super) fn chips(scores: &Scores) -> Vec<ScoreChip> {
     use plx_data::metadata::RatingArt as Art;
     use plx_ui::icons::Icon;
     use plx_ui::theme::{RATING_MUTED, RATING_STAR};
     static IMDB: &[MarkLayer] = &[(Icon::ScoreStar, RATING_STAR)];
     static TMDB: &[MarkLayer] = &[(Icon::ScoreReel, RATING_MUTED)];
+    static METACRITIC: &[MarkLayer] = &[(Icon::ScoreCritic, RATING_MUTED)];
     let rt = |art| crate::registry::captions::rating_mark(art);
-    let mut out = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(5);
     let mut add = |mark, value: String| out.push(ScoreChip { mark, value });
     if let Some(imdb) = scores.imdb {
         add(IMDB, tenths(imdb));
@@ -124,6 +125,9 @@ pub(super) fn chips(scores: &Scores) -> Vec<ScoreChip> {
     }
     if let Some(tmdb) = scores.tmdb {
         add(TMDB, format!("{tmdb}%"));
+    }
+    if let Some(metacritic) = scores.metacritic {
+        add(METACRITIC, format!("{metacritic}%"));
     }
     out
 }
@@ -354,7 +358,8 @@ impl RequestsScreen {
         let Some(undo) = self.undo.take() else { return };
         self.unmark_title(undo.kind, undo.tmdb, undo.signal, fx);
         self.relabel();
-        let shown = [Lane::Films, Lane::Results, Lane::Mine, Lane::Trending, Lane::Movies, Lane::Shows, Lane::Upcoming]
+        let lanes = [Lane::Films, Lane::Results].into_iter().chain(self.rows.iter().map(|r| r.lane));
+        let shown = lanes
             .into_iter()
             .find_map(|lane| self.cards_in(lane).iter().find(|c| (c.kind, c.tmdb) == (undo.kind, undo.tmdb)))
             .map(|c| c.elem);
@@ -406,11 +411,11 @@ mod tests {
     #[test]
     fn scores_come_in_the_detail_order_each_with_its_own_mark() {
         use plx_ui::icons::Icon;
-        let all = chips(&Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(41), tmdb: Some(76) });
+        let all = chips(&Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(41), tmdb: Some(76), metacritic: Some(73) });
         let values: Vec<_> = all.iter().map(|c| c.value.as_str()).collect();
-        assert_eq!(values, ["7.8", "98%", "41%", "76%"]);
+        assert_eq!(values, ["7.8", "98%", "41%", "76%", "73%"]);
         let icons: Vec<_> = all.iter().map(|c| c.mark[0].0).collect();
-        assert_eq!(icons, [Icon::ScoreStar, Icon::Tomato, Icon::Crowd, Icon::ScoreReel]);
+        assert_eq!(icons, [Icon::ScoreStar, Icon::Tomato, Icon::Crowd, Icon::ScoreReel, Icon::ScoreCritic]);
         assert_ne!(all[2].mark[0].1, crate::registry::captions::rating_mark(plx_data::metadata::RatingArt::PopcornUpright)[0].1,
             "an audience under 60% is the spilled mark");
         assert_eq!(chips(&Scores { rt_critic: Some(30), ..Scores::default() })[0].mark[0].0, Icon::TomatoHollow);

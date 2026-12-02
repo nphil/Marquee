@@ -99,5 +99,86 @@
   "mdblist.problem_key": {
     "value": "A key has only letters and digits.",
     "description": "Settings > Integrations > MDBList. Shown when the typed key has characters a key never has."
+  },
+  "mdblist.filter_imdb": {
+    "value": "IMDb score",
+    "description": "Refine sheet. Label of the row that sets the lowest IMDb score to list, and the title of its page. IMDb is a product name; keep it."
+  },
+  "mdblist.filter_tomatoes": {
+    "value": "Rotten Tomatoes",
+    "description": "Refine sheet. Label of the row that sets the lowest Rotten Tomatoes critics' score to list, and the title of its page. Product name; keep it."
+  },
+  "mdblist.filter_metacritic": {
+    "value": "Metacritic",
+    "description": "Refine sheet. Label of the row that sets the lowest Metacritic score to list, and the title of its page. Product name; keep it."
+  },
+  "mdblist.filter_note": {
+    "value": "Titles with no MDBList score are left out.",
+    "description": "Refine sheet, under a page of score choices. Says that a title MDBList has no score for does not pass a score filter. MDBList is a product name; keep it."
+  },
+  "mdblist.lists_title": {
+    "value": "Lists on Discover",
+    "description": "Settings > Integrations > MDBList. Heading of the section that holds the MDBList lists shown as rows on Discover. Discover is the name of the tab; keep it as the app names it elsewhere. MDBList is a product name; keep it."
+  },
+  "mdblist.add_list": {
+    "value": "Add a list",
+    "description": "Settings > Integrations > MDBList. Label of the row where the viewer types an MDBList list to show as a row on Discover."
+  },
+  "mdblist.add_list_detail": {
+    "value": "Its number or address on mdblist.com",
+    "description": "Settings > Integrations > MDBList. The line under the Add a list row: what to type. mdblist.com is a web address; keep it as written."
+  },
+  "mdblist.list_remove": {
+    "value": "Remove",
+    "description": "Settings > Integrations > MDBList. Value on a list's row: pressing OK removes the list from Discover after a second press."
+  },
+  "mdblist.list_yours": {
+    "value": "Your list",
+    "description": "Settings > Integrations > MDBList. The line under a list's row when the list belongs to the viewer's own MDBList account."
+  },
+  "mdblist.list_others": {
+    "value": "Another user's list",
+    "description": "Settings > Integrations > MDBList. The line under a list's row when the list belongs to another MDBList user."
+  },
+  "mdblist.lists_limit": {
+    "value": "Each list is a row on Discover. A free MDBList account follows 1 list by another user and 4 of its own.",
+    "description": "Settings > Integrations > MDBList. Note under the lists: each list becomes a row on Discover, and the limit of MDBList's free plan (1 list by another user, 4 of the account's own). MDBList is a product name; keep it."
+  },
+  "mdblist.list_not_a_list": {
+    "value": "That is not a list. Type its number or its address on mdblist.com.",
+    "description": "Settings > Integrations > MDBList. Status line when the typed text is no MDBList list address or number. mdblist.com is a web address; keep it."
+  },
+  "mdblist.list_already": {
+    "value": "That list is already on Discover.",
+    "description": "Settings > Integrations > MDBList. Status line when the typed list is already followed."
+  },
+  "mdblist.list_missing": {
+    "value": "MDBList has no public list like that.",
+    "description": "Settings > Integrations > MDBList. Status line when MDBList does not know the list or it is private. MDBList is a product name; keep it."
+  },
+  "mdblist.list_full_own": {
+    "value": "Your MDBList plan allows {allowed} of your own lists. Remove one first.",
+    "description": "Settings > Integrations > MDBList. Status line when the plan's limit for the viewer's own lists is reached. {allowed} is that limit, a number.",
+    "args": {
+      "allowed": "str"
+    }
+  },
+  "mdblist.list_full_others": {
+    "value": "Your MDBList plan allows {allowed} of other users' lists. Remove one first.",
+    "description": "Settings > Integrations > MDBList. Status line when the plan's limit for lists by other users is reached. {allowed} is that limit, a number.",
+    "args": {
+      "allowed": "str"
+    }
+  },
+  "mdblist.list_adding": {
+    "value": "Adding…",
+    "description": "Settings > Integrations > MDBList. Status line while a list is being checked and added."
+  },
+  "mdblist.list_added": {
+    "value": "Added {name}.",
+    "description": "Settings > Integrations > MDBList. Status line after a list was added. {name} is the list's name.",
+    "args": {
+      "name": "str"
+    }
   }
 }

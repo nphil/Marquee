@@ -19,7 +19,12 @@ fn opening_the_page_asks_the_driver_once_and_seats_the_field() {
     let (out, _) = h.step_fx(ScreenEvent::Mount);
     assert!(matches!(
         app(&out).as_slice(),
-        [AppFx::Requests(RequestsCmd::Open(_)), AppFx::Requests(RequestsCmd::Genres { .. }), AppFx::Requests(RequestsCmd::Watched { .. })]
+        [
+            AppFx::Requests(RequestsCmd::Open(_)),
+            AppFx::Requests(RequestsCmd::Genres { .. }),
+            AppFx::Requests(RequestsCmd::Mdblist { .. }),
+            AppFx::Requests(RequestsCmd::Watched { .. })
+        ]
     ));
     assert!(seats(&out, FIELD), "focus lands on the field");
 }
@@ -109,7 +114,10 @@ fn coming_back_from_a_title_asks_for_a_refresh_not_a_second_listener() {
     let mut h = Harness::new(vec![]);
     let (out, _) = h.step_fx(ScreenEvent::Uncover);
     let asked = app(&out);
-    assert!(matches!(asked.as_slice(), [AppFx::Requests(RequestsCmd::Refresh)]), "one listener per page, however often it is uncovered");
+    assert!(
+        matches!(asked.as_slice(), [AppFx::Requests(RequestsCmd::Refresh), AppFx::Requests(RequestsCmd::Mdblist { .. })]),
+        "one listener per page, however often it is uncovered"
+    );
 }
 
 #[test]

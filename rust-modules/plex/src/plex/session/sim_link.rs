@@ -29,7 +29,7 @@ pub fn mdblist_base() -> Option<&'static str> {
 
 pub(super) fn mdblist() -> Option<MdbListLink> {
     mdblist_base()?;
-    Some(MdbListLink { key: "demo-mdblist-key".into(), enabled: true, lists: vec![ListEntry { key: "demo/staff-picks".into(), name: "Staff picks".into() }] })
+    Some(MdbListLink { key: "demo-mdblist-key".into(), enabled: true, lists: vec![ListEntry { key: "demo/staff-picks".into(), name: "Staff picks".into(), own: false }] })
 }
 
 pub(super) fn arr(kind: ArrKind) -> Option<ArrLink> {

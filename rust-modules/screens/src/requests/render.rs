@@ -209,7 +209,7 @@ fn rows<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
         if !plx_ui::on_axis(top, layout::block_h(shelf.under_band()), SCR_H, 0.0) {
             continue;
         }
-        plx_ui::cards::draw_heading_c(p, row.lane.heading(), c"", c"", MARGIN_X, top - shelf.heading_lift(), 1.0, f.cx.measure);
+        plx_ui::cards::draw_heading_c(p, row.heading(), c"", c"", MARGIN_X, top - shelf.heading_lift(), 1.0, f.cx.measure);
         if let Some(src) = screen.cards_of(screen.sec(row.lane)) {
             shelf.draw(f, p, &src, frame);
         }

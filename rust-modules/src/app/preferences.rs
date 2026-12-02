@@ -190,10 +190,11 @@ pub(super) fn execute(command: PreferenceCmd) {
         }
         PreferenceCmd::MdblistRead { reply } => {
             let link = plx_plex::plex::session::peek().mdblist();
-            let _ = reply.send((!link.key.is_empty(), link.enabled));
+            let _ = reply.send(plx_screens::registry::MdblistRead { has_key: !link.key.is_empty(), enabled: link.enabled, lists: link.lists });
             plx_machine::idle::invalidate();
         }
         PreferenceCmd::MdblistTest { reply } => super::bridge::test_mdblist(reply),
+        PreferenceCmd::MdblistAddList { typed, reply } => super::bridge::add_mdblist_list(typed, reply),
         PreferenceCmd::Language { language, reply } => {
             let _ = plx_base::storage_worker::submit_retained(move || {
                 let _ = reply.send(plx_plex::plex::session::set_language(language));

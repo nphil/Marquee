@@ -317,6 +317,8 @@ impl ListRef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListInfo {
     pub name: String,
+    /// The MDBList user the list belongs to.
+    pub owner: String,
 }
 
 /// One title of a list: what Seerr is asked for it.
@@ -344,6 +346,9 @@ pub struct Account {
     pub daily: u32,
     /// The calls made today (by anything using the key).
     pub used: u32,
+    /// How many lists of the account's own the plan lets Discover follow, and how many of other users'.
+    pub own_lists: u32,
+    pub external_lists: u32,
 }
 
 /// What the Discover page needs to know when it opens.
@@ -365,6 +370,10 @@ impl Setup {
 }
 
 // ---- the budget of calls -----------------------------------------------------------------------------
+
+/// What a free MDBList plan lets an account follow: lists of its own, and lists of other users.
+pub const FREE_OWN_LISTS: u32 = 4;
+pub const FREE_EXTERNAL_LISTS: u32 = 1;
 
 /// Free keys may make this many calls a day.
 const DAILY_FREE: u32 = 1000;
@@ -533,7 +542,9 @@ impl<'a, T: Transport> Mdblist<'a, T> {
         let daily = u32::try_from(int(&v, "api_requests")).unwrap_or(0);
         let used = u32::try_from(int(&v, "api_requests_count")).unwrap_or(0);
         self.budget.learned((self.now)(), daily, used);
-        Ok(Account { name, daily, used })
+        // the plan's own words; a free plan's numbers when an answer lacks them
+        let limit = |key: &str, free: u32| v.get("limits").and_then(|l| l.get(key)).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(free);
+        Ok(Account { name, daily, used, own_lists: limit("lists", FREE_OWN_LISTS), external_lists: limit("external_lists", FREE_EXTERNAL_LISTS) })
     }
 
     /// The scores of up to [`BATCH`] titles in one call, by TMDB id. A title MDBList does not know is
@@ -558,7 +569,7 @@ impl<'a, T: Transport> Mdblist<'a, T> {
         if name.trim().is_empty() {
             return Err(MdbError::NotMdblist);
         }
-        Ok(ListInfo { name })
+        Ok(ListInfo { name, owner: text(one, "user_name") })
     }
 
     /// One call's titles of a list, from title number `offset` on (the `next` of the call before).
@@ -824,9 +835,9 @@ mod tests {
         let clock = AtomicU64::new(DAY);
         let now = at(&clock);
         let mdb = Mdblist::new("k", &fake, &budget, &now);
-        assert_eq!(mdb.account(), Ok(Account { name: "viewer".into(), daily: 1000, used: 11 }));
+        assert_eq!(mdb.account(), Ok(Account { name: "viewer".into(), daily: 1000, used: 11, own_lists: 4, external_lists: 1 }));
         assert_eq!(budget.counted(DAY).1, 11, "MDBList's count is taken over when it is higher than this app's own");
-        assert_eq!(mdb.list_info(&ListRef::parse("9").unwrap()), Ok(ListInfo { name: "Top Watched Movies of The Week / >60".into() }));
+        assert_eq!(mdb.list_info(&ListRef::parse("9").unwrap()), Ok(ListInfo { name: "Top Watched Movies of The Week / >60".into(), owner: "owner".into() }));
     }
 
     #[test]

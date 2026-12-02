@@ -51,6 +51,7 @@ pub(super) enum Value {
     ThemePage(u32),
     RetryGenres,
     Rating(Option<u8>),
+    Floor(refine::Source, Option<u8>),
     FewVotes,
     Language(Option<&'static str>),
     Length(Option<u16>, Option<u16>),
@@ -373,6 +374,11 @@ impl RequestsScreen {
         out.section("");
         for sort in Sort::ALL {
             out.line(Line::new(refine::sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
+        }
+        if self.mdblist.usable() {
+            for sort in Sort::RATINGS {
+                out.line(Line::new(refine::sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
+            }
         }
         out
     }

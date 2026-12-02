@@ -196,6 +196,9 @@ pub enum Icon {
     ScoreStar,
     /// A ring with a play triangle, stroked at the Search weight: a film database's score (TMDB's 76%).
     ScoreReel,
+    /// A rounded square holding an "M", stroked at the Search weight like [`Icon::ScoreReel`]: the
+    /// critics' aggregate score (Metacritic's 73%). Our own drawing, not the provider's logotype.
+    ScoreCritic,
     // ---- read-out glyphs (the 112px mark `StatusOverlay::page` draws above a page-filling
     // `Failed` verdict — spec "1A") ----
     //
@@ -314,7 +317,7 @@ pub const fn band(id: Icon) -> f32 {
 /// where the board's disc is 15 px in a 20 px box (75%): a tomato handed a 20 px box is enlarged by
 /// 0.75 / 0.585 so its body is the board's 15 px, the stem rising past the box. The art itself is
 /// unchanged; every layer of one mark takes the same zoom (they share a viewBox and register).
-/// The star, the crowd and the reel are drawn a little past their box for the same reason: their ink
+/// The star, the crowd, the reel and the critic's square are drawn a little past their box for the same reason: their ink
 /// is lighter than the tomato's disc, and at the box's own size they read as part of the number.
 /// 1.0 for every other glyph.
 pub const fn mark_zoom(id: Icon) -> f32 {
@@ -323,6 +326,7 @@ pub const fn mark_zoom(id: Icon) -> f32 {
         Icon::ScoreStar => 1.2,
         Icon::Crowd => 1.15,
         Icon::ScoreReel => 1.1,
+        Icon::ScoreCritic => 1.1,
         _ => 1.0,
     }
 }
@@ -365,6 +369,7 @@ fn src(id: Icon) -> &'static str {
         Icon::Crowd => include_str!("../../../assets/icons/crowd.svg"),
         Icon::ScoreStar => include_str!("../../../assets/icons/score-star.svg"),
         Icon::ScoreReel => include_str!("../../../assets/icons/score-reel.svg"),
+        Icon::ScoreCritic => include_str!("../../../assets/icons/score-critic.svg"),
         Icon::ClockBadgeAlert => include_str!("../../../assets/icons/clock-badge-alert.svg"),
         Icon::CloudBadgeAlert => include_str!("../../../assets/icons/cloud-badge-alert.svg"),
         Icon::GlobeBadgeMinus => include_str!("../../../assets/icons/globe-badge-minus.svg"),

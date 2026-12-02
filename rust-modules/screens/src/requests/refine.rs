@@ -4,6 +4,7 @@ use super::layer::{Built, LayerKind, Value};
 use super::*;
 use plx_platform::i18n::msg;
 use plx_plex::plex::seerr::{Genre, Keyword, Page, SeerrError};
+use plx_plex::plex::mdblist::{Fault, Floors};
 use plx_ui::icons::Icon;
 use plx_ui::table::Row as Line;
 use std::ffi::CString;
@@ -17,6 +18,68 @@ const OLDEST: u16 = 1890;
 pub(super) enum Bound {
     Start,
     End,
+}
+
+/// A score MDBList can set a floor on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    Imdb,
+    Tomatoes,
+    Metacritic,
+}
+
+impl Source {
+    pub(super) const ALL: [Source; 3] = [Source::Imdb, Source::Tomatoes, Source::Metacritic];
+
+    fn title(self) -> &'static str {
+        match self {
+            Source::Imdb => msg::mdblist_filter_imdb(),
+            Source::Tomatoes => msg::mdblist_filter_tomatoes(),
+            Source::Metacritic => msg::mdblist_filter_metacritic(),
+        }
+    }
+
+    /// The floors a choice offers, in the source's own unit: IMDb in tenths of a point, the others in percent.
+    fn steps(self) -> &'static [u8] {
+        match self {
+            Source::Imdb => &[60, 65, 70, 75, 80],
+            Source::Tomatoes => &[60, 70, 80, 90],
+            Source::Metacritic => &[50, 60, 70, 80],
+        }
+    }
+
+    fn text(self, step: u8) -> String {
+        match self {
+            Source::Imdb => tenths_text(step),
+            Source::Tomatoes => format!("{step}%"),
+            Source::Metacritic => step.to_string(),
+        }
+    }
+
+    fn get(self, floors: &Floors) -> Option<u8> {
+        match self {
+            Source::Imdb => floors.imdb,
+            Source::Tomatoes => floors.tomatoes,
+            Source::Metacritic => floors.metacritic,
+        }
+    }
+
+    fn set(self, floors: &mut Floors, step: Option<u8>) {
+        match self {
+            Source::Imdb => floors.imdb = step,
+            Source::Tomatoes => floors.tomatoes = step,
+            Source::Metacritic => floors.metacritic = step,
+        }
+    }
+}
+
+/// Why MDBList's scores are not on offer just now.
+fn fault_note(fault: Fault) -> &'static str {
+    match fault {
+        Fault::Key => msg::mdblist_status_bad_key(),
+        Fault::Limit => msg::mdblist_status_limit(),
+        Fault::Down => msg::mdblist_status_down(),
+    }
 }
 
 /// A page of the sheet.
@@ -34,6 +97,7 @@ pub(super) enum Pane {
     Rating,
     Language,
     Length,
+    Floor(Source),
 }
 
 impl Pane {
@@ -41,7 +105,7 @@ impl Pane {
     pub(super) fn parent(self) -> Option<Pane> {
         match self {
             Pane::Main => None,
-            Pane::Genre | Pane::Years | Pane::Themes | Pane::Rating | Pane::Language | Pane::Length => Some(Pane::Main),
+            Pane::Genre | Pane::Years | Pane::Themes | Pane::Rating | Pane::Language | Pane::Length | Pane::Floor(_) => Some(Pane::Main),
             Pane::Range => Some(Pane::Years),
             Pane::Decades(_) => Some(Pane::Range),
             Pane::Year(bound, _) => Some(Pane::Decades(bound)),
@@ -72,6 +136,7 @@ impl Pane {
             Pane::Rating => msg::requests_filter_rating(),
             Pane::Language => msg::requests_filter_language(),
             Pane::Length => msg::requests_filter_length(),
+            Pane::Floor(source) => source.title(),
         }
     }
 
@@ -90,6 +155,7 @@ impl Pane {
             Pane::Rating => "rating",
             Pane::Language => "language",
             Pane::Length => "length",
+            Pane::Floor(_) => "floor",
         }
     }
 
@@ -97,7 +163,7 @@ impl Pane {
     pub(super) fn opens_on_set(self) -> bool {
         matches!(
             self,
-            Pane::Genre | Pane::Years | Pane::Decades(_) | Pane::Year(..) | Pane::Rating | Pane::Language | Pane::Length
+            Pane::Genre | Pane::Years | Pane::Decades(_) | Pane::Year(..) | Pane::Rating | Pane::Language | Pane::Length | Pane::Floor(_)
         )
     }
 }
@@ -324,7 +390,7 @@ fn valued(label: &str, value: Option<String>, any: Option<&str>, server: bool) -
 }
 
 impl RequestsScreen {
-    /// How many kinds of filter are set: genre, years, themes, language, length and rating.
+    /// How many kinds of filter are set: genre, years, themes, language, length, rating and the MDBList scores.
     pub(super) fn filter_count(&self) -> usize {
         let b = &self.browse;
         [
@@ -334,6 +400,9 @@ impl RequestsScreen {
             b.language.is_some(),
             b.runtime_min.is_some() || b.runtime_max.is_some(),
             b.min_score.is_some(),
+            b.floors.imdb.is_some(),
+            b.floors.tomatoes.is_some(),
+            b.floors.metacritic.is_some(),
         ]
         .into_iter()
         .filter(|set| *set)
@@ -419,6 +488,57 @@ impl RequestsScreen {
         self.ask(RequestsCmd::Genres { reply: self.tx.clone() }, fx);
     }
 
+    /// Ask the driver whether MDBList is switched on and working: the sheet offers its scores only then.
+    pub(super) fn want_mdblist<H: ContentLike>(&self, fx: &mut Effects<'_, H>) {
+        self.ask(RequestsCmd::Mdblist { reply: self.tx.clone() }, fx);
+    }
+
+    /// MDBList's scores are not on offer (switched off, or failing): a floor or a rating order chosen while
+    /// they were is dropped, and the listing is read again without them.
+    pub(super) fn settle_mdblist<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) -> bool {
+        if self.mdblist.usable() || (self.browse.floors.is_empty() && !self.films.sort.by_rating()) {
+            return false;
+        }
+        if !self.browse.floors.is_empty() {
+            let mut browse = self.browse.clone();
+            browse.floors = Floors::default();
+            self.set_filter(browse, fx);
+        }
+        if self.films.sort.by_rating() {
+            self.set_sort(Sort::Popular, fx);
+        }
+        self.relabel();
+        true
+    }
+
+    /// Match the rows of the viewer's MDBList lists to what the driver last said: one row below the browse
+    /// rows for each list while MDBList is usable, none otherwise. A change of the lists starts them over,
+    /// each asking for its first page.
+    pub(super) fn sync_lists<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) -> bool {
+        if !std::mem::take(&mut self.lists_dirty) {
+            return false;
+        }
+        let wanted: &[plx_plex::plex::session::ListEntry] = if self.mdblist.usable() { &self.mdblist.lists } else { &[] };
+        let same = {
+            let mut shown = self.rows.iter().filter_map(|r| r.list.as_ref());
+            wanted.iter().all(|list| shown.next().is_some_and(|row| row.key == list.key && row.name.to_bytes() == list.name.as_bytes())) && shown.next().is_none()
+        };
+        if same {
+            return false;
+        }
+        let lists = wanted.to_vec();
+        self.rows.retain(|r| r.list.is_none());
+        self.keys.retain(|k| !matches!(k.0, Lane::List(_)));
+        for (n, list) in lists.iter().enumerate() {
+            let n = u16::try_from(n).unwrap_or(u16::MAX);
+            let lane = Lane::List(n);
+            self.rows.push(Row::of_list(n, list));
+            self.want(lane, fx);
+        }
+        self.rev = self.rev.wrapping_add(1);
+        true
+    }
+
     /// A theme's name wherever the screen has it: picked, found, or listed.
     fn theme_label(&self, id: u32) -> String {
         self.selected_themes
@@ -451,6 +571,14 @@ impl RequestsScreen {
                 ];
                 for (row, pane) in rows {
                     out.line(row, Value::Open(pane));
+                }
+                if self.mdblist.usable() {
+                    for source in Source::ALL {
+                        let held = source.get(&b.floors).map(|step| msg::requests_rating_min(&source.text(step)));
+                        out.line(valued(source.title(), held, Some(msg::requests_rating_any()), false), Value::Open(Pane::Floor(source)));
+                    }
+                } else if let Some(fault) = self.mdblist.fault.filter(|_| self.mdblist.ready) {
+                    out.note(fault_note(fault));
                 }
                 out.section("");
                 let mut watched = Line::new(msg::requests_filter_watched()).toggle(self.taste.hiding());
@@ -582,6 +710,19 @@ impl RequestsScreen {
                 out.line(Line::new(msg::requests_rating_few_votes()).toggle(!b.few_votes), Value::FewVotes);
                 out.note(msg::requests_rating_few_votes_note());
             }
+            Pane::Floor(source) => {
+                out.section("");
+                let set = source.get(&b.floors);
+                out.line(Line::new(msg::requests_rating_any()).checked(set.is_none()), Value::Floor(source, None));
+                for step in source.steps() {
+                    out.line(
+                        Line::new(msg::requests_rating_min(&source.text(*step))).checked(set == Some(*step)),
+                        Value::Floor(source, Some(*step)),
+                    );
+                }
+                out.section("");
+                out.note(msg::mdblist_filter_note());
+            }
             Pane::Language => {
                 out.section("");
                 out.line(Line::new(msg::requests_filter_default_language()).checked(b.language.is_none()), Value::Language(None));
@@ -645,6 +786,7 @@ impl RequestsScreen {
                 return Handled::Yes;
             }
             Value::Rating(score) => browse.min_score = score,
+            Value::Floor(source, step) => source.set(&mut browse.floors, step),
             Value::FewVotes => {
                 browse.few_votes = !browse.few_votes;
                 self.set_filter(browse, fx);

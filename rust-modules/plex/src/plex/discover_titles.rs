@@ -565,7 +565,7 @@ mod tests {
         let (found, seen) = run(vec![ok(&body)], |c, t| c.lookup(Kind::Movie, 603, t));
         assert_eq!(found, Ok(Some(Matched {
             hex: HEX.into(),
-            scores: Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(86), tmdb: Some(76) },
+            scores: Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(86), tmdb: Some(76), ..Scores::default() },
         })));
         assert_eq!(seen[0].method, "GET");
         assert_eq!(seen[0].url, format!("{DISCOVER}/library/metadata/matches?type=1&guid=tmdb://603"));

@@ -1,4 +1,5 @@
-//! **Settings > Integrations > MDBList**: whether MDBList's scores are used, and the viewer's own API key.
+//! **Settings > Integrations > MDBList**: whether MDBList's scores are used, the viewer's own API key, and
+//! the MDBList lists shown as extra rows on Discover (added by number or address, removed with two presses).
 //!
 //! Off until turned on, and then only with a key. The key is typed on the television's own keyboard and
 //! is never shown again: the row says only whether one is saved. Every edit is one
@@ -8,8 +9,9 @@
 
 use super::*;
 use plx_machine::machine::{InputEvent, InputKind, TextEdit};
-use plx_plex::plex::mdblist::{Account, Fault};
-use plx_plex::plex::session::MdbListChange;
+use plx_plex::plex::mdblist::{Account, Fault, ListRef};
+use plx_plex::plex::mdblist_lists::AddError;
+use plx_plex::plex::session::{ListEntry, MdbListChange};
 use plx_platform::i18n::msg;
 use plx_ui::text_buffer::TextBuffer;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -20,7 +22,13 @@ enum MdId {
     Key,
     Test,
     Forget,
+    AddList,
+    /// The `n`th followed list.
+    List(u16),
 }
+
+/// The first key of the list rows: past every fixed row.
+const LIST_KEY_BASE: u32 = 100;
 
 impl FormId for MdId {
     fn key(&self) -> RowKey {
@@ -29,6 +37,8 @@ impl FormId for MdId {
             MdId::Key => 2,
             MdId::Test => 3,
             MdId::Forget => 4,
+            MdId::AddList => 5,
+            MdId::List(n) => LIST_KEY_BASE + u32::from(*n),
         })
     }
 }
@@ -42,10 +52,27 @@ enum Probe {
     Failed(Fault),
 }
 
-/// The key being typed.
+/// What is being typed: the API key, or a list to add.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Target {
+    Key,
+    List,
+}
+
+/// The text being typed.
 struct Edit {
     buf: TextBuffer,
     keyboard_up: bool,
+    target: Target,
+}
+
+/// What the last attempt to add a list came to.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum ListNote {
+    None,
+    Adding,
+    Added(String),
+    Failed(AddError),
 }
 
 /// The key as it may be sent: trimmed, letters and digits only (MDBList's are about 25 of them), so it
@@ -55,16 +82,24 @@ fn key_shape(text: &str) -> Option<String> {
     (!key.is_empty() && key.len() <= 64 && key.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| key.to_string())
 }
 
-/// The page's rows from plain inputs (the text-fit tests call this directly). `typing` is the key draft
-/// as the row shows it; `armed` the Forget row waiting for its second OK.
-fn mdblist_form(has_key: bool, enabled: bool, typing: Option<&str>, armed: bool, status: &str) -> Form<MdId, MdId, SettingsPage> {
-    let shown = match typing {
+/// The page's rows from plain inputs (the text-fit tests call this directly). `typing` is the text being
+/// typed as the row shows it; `armed` the row waiting for its second OK (Forget, or a list to remove).
+fn mdblist_form(
+    has_key: bool,
+    enabled: bool,
+    typing: Option<(Target, &str)>,
+    armed: Option<MdId>,
+    lists: &[ListEntry],
+    status: &str,
+) -> Form<MdId, MdId, SettingsPage> {
+    let key_draft = typing.filter(|(target, _)| *target == Target::Key).map(|(_, draft)| draft);
+    let shown = match key_draft {
         Some(draft) => format!("{draft}|"),
         None if has_key => msg::mdblist_key_saved().to_string(),
         None => msg::mdblist_key_not_set().to_string(),
     };
     let mut key_row = Row::new(msg::mdblist_key()).detail(msg::mdblist_key_detail()).value(shown).chevron(true);
-    if typing.is_some() {
+    if key_draft.is_some() {
         key_row = key_row.server_value();
     }
     let mut rows = FormSection::new("")
@@ -76,12 +111,30 @@ fn mdblist_form(has_key: bool, enabled: bool, typing: Option<&str>, armed: bool,
         .item(MdId::Test, RowKind::Button, MdId::Test, Row::new(msg::mdblist_test()).dim(!has_key));
     if has_key || enabled {
         let mut forget = Row::new(msg::mdblist_forget()).detail(msg::mdblist_forget_detail()).destructive(true);
-        if armed {
+        if armed == Some(MdId::Forget) {
             forget = forget.value(msg::mdblist_forget_sure());
         }
         rows = rows.item(MdId::Forget, RowKind::Button, MdId::Forget, forget);
     }
-    Form::new().section(rows).section(FormSection::new("").note(status))
+    let mut form = Form::new().section(rows);
+    if has_key && enabled {
+        let mut section = FormSection::new(msg::mdblist_lists_title());
+        for (n, list) in lists.iter().enumerate() {
+            let id = MdId::List(u16::try_from(n).unwrap_or(u16::MAX));
+            let detail = if list.own { msg::mdblist_list_yours() } else { msg::mdblist_list_others() };
+            let value = if armed == Some(id) { msg::mdblist_forget_sure() } else { msg::mdblist_list_remove() };
+            section = section.item(id, RowKind::Button, id, Row::new(short_name(&list.name)).detail(detail).value(value).destructive(true));
+        }
+        let list_draft = typing.filter(|(target, _)| *target == Target::List).map(|(_, draft)| draft);
+        // what is typed takes the room the hint had
+        let add = match list_draft {
+            Some(draft) => Row::new(msg::mdblist_add_list()).value(format!("{draft}|")).server_value().chevron(true),
+            None => Row::new(msg::mdblist_add_list()).detail(msg::mdblist_add_list_detail()).chevron(true),
+        };
+        section = section.item(MdId::AddList, RowKind::Button, MdId::AddList, add).note(msg::mdblist_lists_limit());
+        form = form.section(section);
+    }
+    form.section(FormSection::new("").note(status))
 }
 
 fn fault_text(fault: Fault) -> &'static str {
@@ -92,10 +145,38 @@ fn fault_text(fault: Fault) -> &'static str {
     }
 }
 
-/// The status line: what the page knows of the link, in one sentence.
-fn status_text(has_key: bool, enabled: bool, problem: bool, probe: &Probe) -> String {
+/// The longest a list's own name is shown at on its row: a name is the list owner's to choose.
+const LIST_NAME_SHOWN: usize = 22;
+
+fn short_name(name: &str) -> String {
+    match name.char_indices().nth(LIST_NAME_SHOWN) {
+        Some((end, _)) => format!("{}…", name[..end].trim_end()),
+        None => name.to_string(),
+    }
+}
+
+fn add_error_text(error: AddError) -> String {
+    match error {
+        AddError::NotAList => msg::mdblist_list_not_a_list().to_string(),
+        AddError::Already => msg::mdblist_list_already().to_string(),
+        AddError::Missing => msg::mdblist_list_missing().to_string(),
+        AddError::Full { own: true, allowed } => msg::mdblist_list_full_own(&allowed.to_string()),
+        AddError::Full { own: false, allowed } => msg::mdblist_list_full_others(&allowed.to_string()),
+        AddError::Mdblist(fault) => fault_text(fault).to_string(),
+    }
+}
+
+/// The status line: what the page knows of the link, in one sentence. What happened to the list just
+/// typed comes before the connection test's answer.
+fn status_text(has_key: bool, enabled: bool, problem: bool, probe: &Probe, note: &ListNote) -> String {
     if problem {
         return msg::mdblist_problem_key().to_string();
+    }
+    match note {
+        ListNote::Adding => return msg::mdblist_list_adding().to_string(),
+        ListNote::Added(name) => return msg::mdblist_list_added(&short_name(name)),
+        ListNote::Failed(error) => return add_error_text(*error),
+        ListNote::None => {}
     }
     match probe {
         Probe::Testing => msg::mdblist_status_testing().to_string(),
@@ -115,8 +196,10 @@ pub(super) struct MdblistPage {
     writes: Vec<Receiver<bool>>,
     /// A read of the stored link asked for and not yet answered (`PreferenceCmd::MdblistRead`): sent when
     /// the page opens and again once the writes are durable, so the rows only say what is stored.
-    read: Option<Receiver<(bool, bool)>>,
+    read: Option<Receiver<crate::registry::MdblistRead>>,
     test: Option<Receiver<Result<Account, Fault>>>,
+    /// A list sent to be added and not yet answered.
+    adding: Option<Receiver<Result<ListEntry, AddError>>>,
 }
 
 struct MdState {
@@ -125,15 +208,29 @@ struct MdState {
     enabled: bool,
     edit: Option<Edit>,
     probe: Probe,
-    armed: bool,
+    /// The row waiting for its second OK: Forget, or a list to remove.
+    armed: Option<MdId>,
     /// The typed key had characters a key never has.
     problem: bool,
+    /// The lists followed, as last read from the app.
+    lists: Vec<ListEntry>,
+    note: ListNote,
 }
 
 impl LogicalState for MdState {
     fn write(&self, w: &mut Canon) {
-        w.u32(self.sel.0).bool(self.has_key).bool(self.enabled).bool(self.armed).bool(self.problem);
+        w.u32(self.sel.0).bool(self.has_key).bool(self.enabled).u32(self.armed.map_or(0, |id| id.key().0)).bool(self.problem);
         w.u32(self.edit.as_ref().map_or(0, |e| 1 + e.buf.text().len() as u32));
+        w.seq(self.lists.len());
+        for list in &self.lists {
+            w.str(&list.key).bool(list.own);
+        }
+        w.u32(match &self.note {
+            ListNote::None => 0,
+            ListNote::Adding => 1,
+            ListNote::Added(_) => 2,
+            ListNote::Failed(_) => 3,
+        });
         w.u32(match &self.probe {
             Probe::Idle => 0,
             Probe::Testing => 1,
@@ -160,12 +257,15 @@ impl MdblistPage {
                 enabled: false,
                 edit: None,
                 probe: Probe::Idle,
-                armed: false,
+                armed: None,
                 problem: false,
+                lists: Vec::new(),
+                note: ListNote::None,
             },
             writes: Vec::new(),
             read: None,
             test: None,
+            adding: None,
         };
         page.rebuild();
         page
@@ -173,10 +273,17 @@ impl MdblistPage {
 
     fn rebuild(&mut self) {
         let keep = self.form.selected_id().copied().unwrap_or(MdId::Enabled);
-        let draft = self.state.edit.as_ref().map(|e| e.buf.text().to_string());
-        let status = status_text(self.state.has_key, self.state.enabled, self.state.problem, &self.state.probe);
+        let draft = self.state.edit.as_ref().map(|e| (e.target, e.buf.text().to_string()));
+        let status = status_text(self.state.has_key, self.state.enabled, self.state.problem, &self.state.probe, &self.state.note);
         self.form.table.compact = false;
-        let form = mdblist_form(self.state.has_key, self.state.enabled, draft.as_deref(), self.state.armed, &status);
+        let form = mdblist_form(
+            self.state.has_key,
+            self.state.enabled,
+            draft.as_ref().map(|(target, text)| (*target, text.as_str())),
+            self.state.armed,
+            &self.state.lists,
+            &status,
+        );
         self.form.set(form, Some(&keep));
         self.form.table.list_focused = true;
     }
@@ -207,21 +314,27 @@ impl MdblistPage {
             MdbListChange::Forget => {
                 self.state.has_key = false;
                 self.state.enabled = false;
+                self.state.lists.clear();
             }
-            MdbListChange::AddList(_) | MdbListChange::RemoveList(_) => {}
+            MdbListChange::RemoveList(key) => self.state.lists.retain(|list| list.key != *key),
+            // added through `PreferenceCmd::MdblistAddList`, which checks the list first
+            MdbListChange::AddList(_) => {}
         }
         let (reply, receipt) = std::sync::mpsc::channel();
         fx.push(Fx::App(AppFx::Preferences(super::super::registry::PreferenceCmd::MdblistLink { change, reply })));
         self.writes.push(receipt);
+        self.state.note = ListNote::None;
         self.state.probe = Probe::Idle;
         self.test = None;
     }
 
-    /// Start typing a new key. The saved one is not known to the page, so the draft starts empty.
-    fn begin_edit(&mut self, fx: &mut Effects<'_, InnerHost>) {
-        self.state.edit = Some(Edit { buf: TextBuffer::new(String::new(), 0), keyboard_up: true });
+    /// Start typing a new key or a list's address. The saved key is not known to the page, so a draft
+    /// starts empty.
+    fn begin_edit(&mut self, target: Target, fx: &mut Effects<'_, InnerHost>) {
+        self.state.edit = Some(Edit { buf: TextBuffer::new(String::new(), 0), keyboard_up: true, target });
         self.state.problem = false;
-        self.state.armed = false;
+        self.state.note = ListNote::None;
+        self.state.armed = None;
         Self::keyboard(true, fx);
         self.rebuild();
         fx.invalidate(Provenance::Input);
@@ -233,14 +346,29 @@ impl MdblistPage {
         if edit.keyboard_up { Self::keyboard(false, fx); }
         edit.keyboard_up = false;
         if commit && !edit.buf.text().trim().is_empty() {
-            match key_shape(edit.buf.text()) {
-                Some(key) => {
-                    self.state.problem = false;
-                    self.send(MdbListChange::Key(key), fx);
-                }
-                None => {
-                    self.state.problem = true;
-                    self.state.edit = Some(edit);
+            match edit.target {
+                Target::Key => match key_shape(edit.buf.text()) {
+                    Some(key) => {
+                        self.state.problem = false;
+                        self.send(MdbListChange::Key(key), fx);
+                    }
+                    None => {
+                        self.state.problem = true;
+                        self.state.edit = Some(edit);
+                    }
+                },
+                Target::List => {
+                    let typed = edit.buf.text().trim().to_string();
+                    // what is no list's address is said at once, without a call to MDBList
+                    if ListRef::parse(&typed).is_none() {
+                        self.state.note = ListNote::Failed(AddError::NotAList);
+                        self.state.edit = Some(edit);
+                    } else {
+                        let (reply, receipt) = std::sync::mpsc::channel();
+                        fx.push(Fx::App(AppFx::Preferences(super::super::registry::PreferenceCmd::MdblistAddList { typed, reply })));
+                        self.adding = Some(receipt);
+                        self.state.note = ListNote::Adding;
+                    }
                 }
             }
         }
@@ -250,8 +378,8 @@ impl MdblistPage {
 
     fn activate(&mut self, key: u32, fx: &mut Effects<'_, InnerHost>) {
         let Some(row) = form_activate(&self.form, key, fx) else { return };
-        if row != MdId::Forget {
-            self.state.armed = false;
+        if self.state.armed != Some(row) {
+            self.state.armed = None;
         }
         match row {
             MdId::Enabled => {
@@ -260,7 +388,24 @@ impl MdblistPage {
                 self.rebuild();
                 fx.invalidate(Provenance::Input);
             }
-            MdId::Key => self.begin_edit(fx),
+            MdId::Key => self.begin_edit(Target::Key, fx),
+            MdId::AddList => {
+                if self.adding.is_none() {
+                    self.begin_edit(Target::List, fx);
+                }
+            }
+            MdId::List(n) => {
+                let Some(list) = self.state.lists.get(usize::from(n)).cloned() else { return };
+                if self.state.armed == Some(row) {
+                    self.state.armed = None;
+                    self.send(MdbListChange::RemoveList(list.key), fx);
+                } else {
+                    self.state.armed = Some(row);
+                }
+                self.state.note = ListNote::None;
+                self.rebuild();
+                fx.invalidate(Provenance::Input);
+            }
             MdId::Test => {
                 if !self.state.has_key || self.state.probe == Probe::Testing || !self.writes.is_empty() {
                     return;
@@ -270,14 +415,15 @@ impl MdblistPage {
                 self.test = Some(receipt);
                 self.state.probe = Probe::Testing;
                 self.state.problem = false;
+                self.state.note = ListNote::None;
                 self.rebuild();
                 fx.invalidate(Provenance::Input);
             }
             MdId::Forget => {
-                if !self.state.armed {
-                    self.state.armed = true;
+                if self.state.armed != Some(MdId::Forget) {
+                    self.state.armed = Some(MdId::Forget);
                 } else {
-                    self.state.armed = false;
+                    self.state.armed = None;
                     self.send(MdbListChange::Forget, fx);
                 }
                 self.rebuild();
@@ -301,11 +447,15 @@ impl MdblistPage {
                 answer => {
                     self.read = None;
                     // a refused start leaves what the page already shows
-                    if let Ok((has_key, enabled)) = answer {
-                        if (has_key, enabled) != (self.state.has_key, self.state.enabled) {
+                    if let Ok(read) = answer {
+                        if (read.has_key, read.enabled) != (self.state.has_key, self.state.enabled) {
                             self.state.probe = Probe::Idle;
                         }
-                        (self.state.has_key, self.state.enabled) = (has_key, enabled);
+                        (self.state.has_key, self.state.enabled) = (read.has_key, read.enabled);
+                        if read.lists != self.state.lists {
+                            self.state.armed = None;
+                            self.state.lists = read.lists;
+                        }
                     }
                     moved = true;
                 }
@@ -322,6 +472,24 @@ impl MdblistPage {
                         // the app could not start the request at all
                         _ => Probe::Failed(Fault::Down),
                     };
+                    moved = true;
+                }
+            }
+        }
+        if let Some(receipt) = &self.adding {
+            match receipt.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                answer => {
+                    self.adding = None;
+                    match answer {
+                        Ok(Ok(entry)) => {
+                            self.state.note = ListNote::Added(entry.name.clone());
+                            self.ask_read(fx);
+                        }
+                        Ok(Err(error)) => self.state.note = ListNote::Failed(error),
+                        // the app could not start the request at all
+                        Err(_) => self.state.note = ListNote::Failed(AddError::Mdblist(Fault::Down)),
+                    }
                     moved = true;
                 }
             }
@@ -367,8 +535,8 @@ impl Machine<InnerHost> for MdblistPage {
                 if let Some(key) = self.form.key_at(self.form.table.sel.max(0) as usize) {
                     self.state.sel = key;
                 }
-                if self.state.armed && self.state.sel != MdId::Forget.key() {
-                    self.state.armed = false;
+                if self.state.armed.is_some_and(|id| id.key() != self.state.sel) {
+                    self.state.armed = None;
                     self.rebuild();
                 }
                 Handled::Yes

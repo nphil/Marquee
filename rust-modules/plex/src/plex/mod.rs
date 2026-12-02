@@ -66,6 +66,7 @@ pub mod mdblist;
 pub mod mdblist_cache;
 /// A whole Discover listing read from Seerr once, scored by MDBList, then filtered and ordered by
 /// those scores.
+pub mod mdblist_lists;
 pub mod mdblist_scan;
 /// The PMS server-sent-event notification feed: the SSE parser, the lenient `playing` models and
 /// the one-connection client. `docs/pms-api.md` §9; the data layer decides when to connect.

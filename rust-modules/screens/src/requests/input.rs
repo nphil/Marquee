@@ -147,6 +147,9 @@ impl RequestsScreen {
         while let Ok(reply) = self.inbox.try_recv() {
             changed |= self.receive(reply);
         }
+        if self.settle_mdblist(fx) | self.sync_lists(fx) {
+            changed = true;
+        }
         if self.progress.expire() {
             self.rev = self.rev.wrapping_add(1);
             changed = true;
@@ -198,15 +201,14 @@ impl RequestsScreen {
         if self.mode() != Mode::Landing {
             return;
         }
-        for lane in Lane::BROWSE {
-            let short = self
-                .rows
-                .iter()
-                .find(|r| r.lane == lane)
-                .is_some_and(|r| lane.hides() && r.loaded && r.more && !r.asked && r.cards.len() < layout::PAGE && r.pages < 6);
-            if short {
-                self.want(lane, fx);
-            }
+        let short: Vec<Lane> = self
+            .rows
+            .iter()
+            .filter(|r| r.lane.hides() && r.loaded && r.more && !r.asked && r.cards.len() < layout::PAGE && r.pages < 6)
+            .map(|r| r.lane)
+            .collect();
+        for lane in short {
+            self.want(lane, fx);
         }
     }
 
@@ -270,6 +272,7 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                 self.progress.show();
                 self.open(fx);
                 self.want_genres(fx);
+                self.want_mdblist(fx);
                 self.ask_history(fx);
                 self.reseat(FocusTarget::Elem(self.key(FIELD)), fx);
             }
@@ -277,6 +280,7 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
             ScreenEvent::Uncover => {
                 self.progress.show();
                 self.refresh(fx);
+                self.want_mdblist(fx);
                 if matches!(self.taste.history, History::Unavailable) {
                     self.ask_history(fx);
                 }

@@ -25,6 +25,8 @@ mod films_tests;
 #[cfg(test)]
 mod fit_tests;
 #[cfg(test)]
+mod mdblist_tests;
+#[cfg(test)]
 mod refine_tests;
 #[cfg(test)]
 mod taste_tests;
@@ -76,13 +78,24 @@ pub enum Lane {
     Upcoming,
     Results,
     Films,
+    /// The row of the viewer's `n`th MDBList list, below the browse rows.
+    List(u16),
 }
 
 impl Lane {
     /// The browse rows, top to bottom.
     const BROWSE: [Lane; 5] = [Lane::Mine, Lane::Trending, Lane::Movies, Lane::Shows, Lane::Upcoming];
     fn ordinal(self) -> u32 {
-        self as u32
+        match self {
+            Lane::Mine => 0,
+            Lane::Trending => 1,
+            Lane::Movies => 2,
+            Lane::Shows => 3,
+            Lane::Upcoming => 4,
+            Lane::Results => 5,
+            Lane::Films => 6,
+            Lane::List(n) => 7 + u32::from(n),
+        }
     }
     fn group(self) -> GroupId {
         GroupId(0x5251_0100 + self.ordinal())
@@ -96,6 +109,8 @@ impl Lane {
             Lane::Shows => msg::requests_shows_c(),
             Lane::Upcoming => msg::requests_upcoming_c(),
             Lane::Results | Lane::Films => msg::requests_results_c(),
+            // a list row is headed by the list's own name: `Row::heading`
+            Lane::List(_) => c"",
         }
     }
     fn discover(self) -> Option<Discover> {
@@ -104,7 +119,7 @@ impl Lane {
             Lane::Movies => Some(Discover::Movies),
             Lane::Shows => Some(Discover::Shows),
             Lane::Upcoming => Some(Discover::Upcoming),
-            Lane::Mine | Lane::Results | Lane::Films => None,
+            Lane::Mine | Lane::Results | Lane::Films | Lane::List(_) => None,
         }
     }
     fn of(shelf: Discover) -> Lane {
@@ -159,6 +174,14 @@ pub(crate) struct Row {
     skip: u32,
     /// Moves whenever the shown cards change, so the shelf reads a landing as the answer to its ask.
     epoch: u32,
+    /// The MDBList list a [`Lane::List`] row shows.
+    list: Option<ListSource>,
+}
+
+/// An MDBList list as a row knows it: the address it is read at, and the heading it is shown under.
+pub(crate) struct ListSource {
+    key: String,
+    name: CString,
 }
 
 impl Row {
@@ -174,7 +197,17 @@ impl Row {
             pages: 0,
             skip: 0,
             epoch: 0,
+            list: None,
         }
+    }
+
+    /// A row for the viewer's MDBList list `n`; the first page is still to be asked for.
+    fn of_list(n: u16, list: &plx_plex::plex::session::ListEntry) -> Self {
+        Self { more: true, list: Some(ListSource { key: list.key.clone(), name: CString::new(list.name.as_str()).unwrap_or_default() }), ..Self::new(Lane::List(n)) }
+    }
+
+    fn heading(&self) -> &std::ffi::CStr {
+        self.list.as_ref().map_or_else(|| self.lane.heading(), |list| list.name.as_c_str())
     }
 
     /// List what shows from what is held: what the viewer has hidden, as far as it is known, is left off.
@@ -244,7 +277,7 @@ pub struct RequestsScreen {
     searched: String,
     /// A search is out and has not answered.
     searching: bool,
-    rows: [Row; 5],
+    rows: Vec<Row>,
     progress: progress::Poll,
     results: Option<Row>,
     keys: Vec<(Lane, Kind, u32, u32)>,
@@ -264,6 +297,10 @@ pub struct RequestsScreen {
     keyword_search: Option<refine::ThemeSearch>,
     keyword_gen: u32,
     genres: refine::Genres,
+    /// MDBList as the driver last answered: the Refine sheet offers its scores only while usable.
+    mdblist: plx_plex::plex::mdblist::Setup,
+    /// The driver's answer changed what MDBList offers: the list rows are to be matched to it.
+    lists_dirty: bool,
     taste: taste::Taste,
     /// The profile's record of marks has been taken from the first answer.
     adopted: bool,
@@ -312,7 +349,7 @@ impl RequestsScreen {
             blink_us: 0,
             searched: String::new(),
             searching: false,
-            rows: Lane::BROWSE.map(Row::new),
+            rows: Lane::BROWSE.into_iter().map(Row::new).collect(),
             progress: Default::default(),
             results: None,
             keys: Vec::new(),
@@ -329,6 +366,8 @@ impl RequestsScreen {
             keyword_search: None,
             keyword_gen: 0,
             genres: refine::Genres::Unknown,
+            mdblist: Default::default(),
+            lists_dirty: false,
             taste: taste::Taste::new(),
             adopted: false,
             undo: None,
@@ -452,7 +491,7 @@ impl RequestsScreen {
 
     /// Whether every browse row has had its first answer, so that an empty page is the truth.
     fn settled(&self) -> bool {
-        self.rows.iter().all(|r| r.loaded)
+        self.rows.iter().filter(|r| r.list.is_none()).all(|r| r.loaded)
     }
 
     /// Rebuild the Films page's read-outs when what they say has changed.
@@ -573,6 +612,33 @@ impl RequestsScreen {
                 self.land_genres(result);
                 true
             }
+            RequestsReply::Mdblist(setup) => {
+                let changed = self.mdblist != setup;
+                self.mdblist = setup;
+                if changed {
+                    self.lists_dirty = true;
+                    self.relabel();
+                }
+                changed
+            }
+            RequestsReply::List { key, skip, result } => {
+                let Some(lane) = self.rows.iter().find(|r| r.list.as_ref().is_some_and(|l| l.key == key)).map(|r| r.lane) else { return false };
+                match result {
+                    Ok(page) => {
+                        let cards = page.titles.iter().map(|t| (t, None)).collect();
+                        self.land(lane, skip == 0, cards, page.more, 0, skip + page.read)
+                    }
+                    Err(error) => {
+                        // a refusal of MDBList's as a whole: its rows, floors and orders step aside, as when it fails a listing
+                        if let Some(fault) = error.fault().filter(|_| self.mdblist.usable()) {
+                            self.mdblist.fault = Some(fault);
+                            self.lists_dirty = true;
+                            self.relabel();
+                        }
+                        self.fail(lane) | self.lists_dirty
+                    }
+                }
+            }
             RequestsReply::ProgressList { gen, kind, result } => self.progress.land(gen, kind, result),
             RequestsReply::Scores { kind, tmdb, scores } => {
                 self.scores.land(kind, tmdb, scores);
@@ -686,10 +752,11 @@ impl RequestsScreen {
         }
         row.asked = true;
         let page = row.pages + 1;
-        let cmd = match lane.discover() {
-            Some(shelf) => RequestsCmd::Shelf { shelf, page, reply },
-            None if lane == Lane::Mine => RequestsCmd::Mine { skip: row.skip, reply },
-            None => RequestsCmd::Search { query: self.searched.clone(), page, reply },
+        let cmd = match (lane.discover(), &row.list) {
+            (Some(shelf), _) => RequestsCmd::Shelf { shelf, page, reply },
+            (None, Some(list)) => RequestsCmd::List { key: list.key.clone(), skip: row.skip, reply },
+            (None, None) if lane == Lane::Mine => RequestsCmd::Mine { skip: row.skip, reply },
+            (None, None) => RequestsCmd::Search { query: self.searched.clone(), page, reply },
         };
         self.ask(cmd, fx);
     }

@@ -92,6 +92,7 @@ enum SeerrJob {
     Genres,
     Keywords { query: String, page: u32, gen: u32 },
     Scores { kind: Kind, tmdb: u32 },
+    List { key: String, skip: u32 },
 }
 
 impl SeerrJob {
@@ -108,6 +109,7 @@ impl SeerrJob {
             Self::Genres => RequestsReply::Genres(Err(error)),
             Self::Keywords { gen, page, .. } => RequestsReply::Keywords { gen, page, result: Err(error) },
             Self::Scores { kind, tmdb } => RequestsReply::Scores { kind, tmdb, scores: Scores::default() },
+            Self::List { ref key, skip } => RequestsReply::List { key: key.clone(), skip, result: Err(plx_plex::plex::mdblist_lists::ListError::Seerr(error)) },
         }
     }
 
@@ -182,7 +184,12 @@ impl SeerrJob {
             Self::Scores { kind, tmdb } => {
                 let seerr_scores = seerr.scores(kind, tmdb).unwrap_or_default();
                 let scores = scores_filled(seerr_scores, || discover_scores(kind, tmdb));
+                let scores = mdblist::fill(kind, tmdb, scores);
                 RequestsReply::Scores { kind, tmdb, scores }
+            }
+            Self::List { key, skip } => {
+                let result = mdblist::list(seerr, &key, skip);
+                RequestsReply::List { key, skip, result }
             }
         }
     }
@@ -196,7 +203,17 @@ fn run(job: SeerrJob, reply: Sender<RequestsReply>) {
         match Link::read(true) {
             Ok(link) => {
                 let seerr = Seerr::new(&link.base, &link.cookie, &link.plex_token, &CurlTransport);
-                say(&reply, job.answer(&seerr));
+                let scored = matches!(&job, SeerrJob::Browse { filter, sort, .. } if mdblist::wants(filter, *sort));
+                if scored {
+                    if let SeerrJob::Browse { filter, sort, page, gen } = job {
+                        mdblist::browse(&seerr, &filter, sort, page, gen, &reply);
+                    }
+                } else {
+                    if matches!(job, SeerrJob::Browse { .. }) {
+                        mdblist::unwant();
+                    }
+                    say(&reply, job.answer(&seerr));
+                }
                 link.keep(seerr.cookie());
             }
             Err(error) => {
@@ -267,6 +284,7 @@ fn merge_scores(seerr: Scores, discover: Scores) -> Scores {
         rt_critic: seerr.rt_critic.or(discover.rt_critic),
         rt_audience: seerr.rt_audience.or(discover.rt_audience),
         tmdb: seerr.tmdb.or(discover.tmdb),
+        metacritic: seerr.metacritic.or(discover.metacritic),
     }
 }
 
@@ -658,6 +676,7 @@ pub(crate) fn forget_held_answers() {
 /// The app went to the background: drop the held answers the copy on disk still matches.
 pub(crate) fn release_held_answers() {
     HUB.release(seerr_cache::now());
+    mdblist::release();
     expire_request_cache();
 }
 
@@ -665,6 +684,7 @@ fn expire_request_cache() -> bool {
     plx_base::storage_worker::submit(|| {
         let now = seerr_cache::now();
         HUB.expire(now);
+        mdblist::expire(now);
         seerr_cache::expire(&plx_base::paths::requests_cache_candidates(), now);
         plx_platform::imgcache::prewarm();
     })
@@ -711,35 +731,9 @@ pub(crate) fn test_seerr(reply: Sender<Result<(plx_plex::plex::seerr::Status, pl
     });
 }
 
-/// Every call the app makes for the MDBList key is counted here, one budget per process.
-pub(crate) static MDBLIST_BUDGET: plx_plex::plex::mdblist::Budget = plx_plex::plex::mdblist::Budget::new();
-
-/// Where MDBList is asked: its own host, or the harness's mock when a scene points the simulator at it.
-fn mdblist_transport() -> plx_plex::plex::mdblist::CurlTransport {
-    #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
-    if let Some(base) = sim_link::mdblist_base() {
-        return plx_plex::plex::mdblist::CurlTransport::at(base);
-    }
-    plx_plex::plex::mdblist::CurlTransport::live()
-}
-
-/// Test connection on the MDBList page: whose key this is and how many of the day's calls are used. A
-/// refused spawn drops the reply sender, which the page reads as "could not ask".
-pub(crate) fn test_mdblist(reply: Sender<Result<plx_plex::plex::mdblist::Account, plx_plex::plex::mdblist::Fault>>) {
-    use plx_plex::plex::mdblist::{Fault, Mdblist};
-    let key = plx_plex::plex::session::peek().mdblist().key;
-    let _ = plx_base::task::spawn_small("mdblist-test", move || {
-        let now = seerr_cache::now;
-        let answer = Mdblist::new(&key, &mdblist_transport(), &MDBLIST_BUDGET, &now).account().map_err(Fault::of);
-        let _ = reply.send(answer);
-        plx_machine::idle::invalidate();
-    });
-}
-
-/// Drop the scores kept on disk: they were fetched with a key that is no longer wanted used.
-pub(crate) fn forget_mdblist_answers() {
-    plx_plex::plex::mdblist_cache::purge(&plx_base::paths::mdblist_cache_candidates());
-}
+#[path = "requests_mdblist.rs"]
+mod mdblist;
+pub(crate) use mdblist::{add_mdblist_list, forget_mdblist_answers, test_mdblist};
 
 /// Whether something is playing or starting to: the warm-up stays out of the way.
 fn playback_busy(d: &Dispatcher<AppHost>) -> bool {
@@ -799,6 +793,8 @@ impl Bridge {
             RequestsCmd::Request { kind, tmdb, seasons, reply } => run(SeerrJob::Request { kind, tmdb, seasons }, reply),
             RequestsCmd::Browse { filter, sort, page, gen, reply } => run(SeerrJob::Browse { filter, sort, page, gen }, reply),
             RequestsCmd::Genres { reply } => run(SeerrJob::Genres, reply),
+            RequestsCmd::Mdblist { reply } => say(&reply, RequestsReply::Mdblist(mdblist::setup())),
+            RequestsCmd::List { key, skip, reply } => run(SeerrJob::List { key, skip }, reply),
             RequestsCmd::Keywords { query, page, gen, reply } => run(SeerrJob::Keywords { query, page, gen }, reply),
             RequestsCmd::Progress { order, reply } => progress_worker(ProgressJob::Title(order), reply),
             RequestsCmd::ProgressList { gen, kind, reply } => progress_worker(ProgressJob::List { gen, kind }, reply),

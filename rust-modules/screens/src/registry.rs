@@ -126,6 +126,11 @@ pub enum RequestsCmd {
     },
     /// The movie genres Seerr offers.
     Genres { reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// Whether MDBList is switched on and working, and the lists the viewer follows: asked when the
+    /// page opens and again on coming back to it.
+    Mdblist { reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The page of the MDBList list `key` that starts at entry `skip`.
+    List { key: String, skip: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// One page of TMDB theme names matching the typed words.
     Keywords { query: String, page: u32, gen: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// The episode stills of a series' title page: these seasons', in the order given.
@@ -219,6 +224,9 @@ pub enum RequestsReply {
         result: Result<plx_plex::plex::seerr::BrowsePage, plx_plex::plex::seerr::SeerrError>,
     },
     Genres(Result<Vec<plx_plex::plex::seerr::Genre>, plx_plex::plex::seerr::SeerrError>),
+    Mdblist(plx_plex::plex::mdblist::Setup),
+    /// The page of the MDBList list `key` that starts at entry `skip`.
+    List { key: String, skip: u32, result: Result<plx_plex::plex::mdblist_lists::ListPage, plx_plex::plex::mdblist_lists::ListError> },
     Keywords {
         gen: u32,
         page: u32,
@@ -348,13 +356,27 @@ pub enum PreferenceCmd {
     /// Settings > Integrations > MDBList: one edit of the stored link (key, switch), written through the
     /// session's ticketed update; `reply` learns whether it is durable.
     MdblistLink { change: plx_plex::plex::session::MdbListChange, reply: std::sync::mpsc::Sender<bool> },
-    /// Read what the page may know of the stored link: whether a key is held, and whether MDBList is on.
-    /// The key itself never leaves the app.
-    MdblistRead { reply: std::sync::mpsc::Sender<(bool, bool)> },
+    /// Read what the page may know of the stored link: whether a key is held, whether MDBList is on, and
+    /// the lists followed. The key itself never leaves the app.
+    MdblistRead { reply: std::sync::mpsc::Sender<MdblistRead> },
+    /// Check a list the viewer typed (its number or address) against MDBList and the key's plan, and
+    /// store it as an extra Discover row. Answers the list stored, or why it was not.
+    MdblistAddList {
+        typed: String,
+        reply: std::sync::mpsc::Sender<Result<plx_plex::plex::session::ListEntry, plx_plex::plex::mdblist_lists::AddError>>,
+    },
     /// Ask MDBList whose key this is and how many of the day's calls are used, or why it could not say.
     MdblistTest {
         reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mdblist::Account, plx_plex::plex::mdblist::Fault>>,
     },
+}
+
+/// What the MDBList page may know of the stored link.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MdblistRead {
+    pub has_key: bool,
+    pub enabled: bool,
+    pub lists: Vec<plx_plex::plex::session::ListEntry>,
 }
 
 /// Whether an item has a context menu to open (`item_menu::has_actions`): the one predicate the

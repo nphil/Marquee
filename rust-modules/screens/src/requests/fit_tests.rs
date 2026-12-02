@@ -26,6 +26,7 @@ fn every_page() -> Vec<Pane> {
         Pane::Length,
     ];
     panes.extend((0..refine::FAMILIES.len()).map(Pane::Family));
+    panes.extend(refine::Source::ALL.map(Pane::Floor));
     panes
 }
 
@@ -47,6 +48,8 @@ fn filtered() -> Harness {
         floors: Floors { imdb: Some(75), tomatoes: Some(80), metacritic: Some(60) },
     };
     h.screen.selected_themes = themes;
+    // MDBList on: the score rows of the main list, the score pages and the rating orders
+    h.screen.mdblist = plx_plex::plex::mdblist::Setup { ready: true, ..Default::default() };
     h.screen.relabel();
     h
 }

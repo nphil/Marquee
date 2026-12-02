@@ -9,11 +9,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A list the viewer added: the address it is read at (`ListRef::key`) and the name it is shown under.
+/// A list the viewer added: the address it is read at (`ListRef::key`), the name it is shown under, and
+/// whether it belongs to the viewer's own MDBList account (the plan limits those and other users' lists apart).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListEntry {
     pub key: String,
     pub name: String,
+    #[serde(default)]
+    pub own: bool,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +106,7 @@ mod tests {
     use super::*;
 
     fn linked() -> MdbListLink {
-        MdbListLink { key: "secret-key".into(), enabled: true, lists: vec![ListEntry { key: "14".into(), name: "Top".into() }] }
+        MdbListLink { key: "secret-key".into(), enabled: true, lists: vec![ListEntry { key: "14".into(), name: "Top".into(), own: false }] }
     }
 
     #[test]
@@ -115,9 +118,9 @@ mod tests {
 
     #[test]
     fn lists_are_added_once_renamed_in_place_and_removed_by_address() {
-        let added = MdbListChange::AddList(ListEntry { key: "me/picks".into(), name: "Picks".into() }).applied(&linked());
+        let added = MdbListChange::AddList(ListEntry { key: "me/picks".into(), name: "Picks".into(), own: true }).applied(&linked());
         assert_eq!(added.lists.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["14", "me/picks"]);
-        let renamed = MdbListChange::AddList(ListEntry { key: "14".into(), name: "Top 10".into() }).applied(&added);
+        let renamed = MdbListChange::AddList(ListEntry { key: "14".into(), name: "Top 10".into(), own: false }).applied(&added);
         assert_eq!((renamed.lists.len(), renamed.lists[0].name.as_str()), (2, "Top 10"));
         assert_eq!(MdbListChange::RemoveList("14".into()).applied(&renamed).lists.len(), 1);
     }
