@@ -368,9 +368,7 @@ impl TitleScreen {
     /// page could start it again.
     fn collapse_trailer<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         if self.trailer.collapse() {
-            if plx_media::player::preview::paused() {
-                self.content(ContentReq::PreviewTransport(Some(true)), fx);
-            }
+            self.content(ContentReq::PreviewTransport(Some(true)), fx);
             fx.invalidate(Provenance::Input);
         }
     }
@@ -378,20 +376,23 @@ impl TitleScreen {
     /// Input while the trailer is full screen: only the trailer's own keys do anything, and nothing
     /// reaches the controls underneath. `None` for what the page should still see (EXIT).
     fn full_screen_input<H: ContentLike>(&mut self, ev: &ScreenEvent<H>, fx: &mut Effects<'_, H>) -> Option<Handled> {
-        use crate::detail::trailer::{trailer_key, TrailerKey};
+        use plx_ui::consts::{classify_input, Key as K};
         match ev {
             ScreenEvent::Input(input) => match &input.kind {
                 InputKind::Key { key, sym, wcode, edge, .. } => {
-                    let act = trailer_key(*key, *sym, *wcode);
-                    if act.is_none() { return None; }
+                    let key = classify_input(*key, *sym, *wcode);
+                    // EXIT, STOP and pointer notices are not the trailer's to swallow.
+                    if !matches!(key, K::Play | K::Pause | K::PlayPause | K::Ok | K::Up | K::Left { .. } | K::Right { .. } | K::Down | K::Back) {
+                        return None;
+                    }
                     if *edge == Edge::Down {
-                        match act {
-                            Some(TrailerKey::Toggle) => self.content(ContentReq::PreviewTransport(None), fx),
-                            Some(TrailerKey::Play) => self.content(ContentReq::PreviewTransport(Some(true)), fx),
-                            Some(TrailerKey::Pause) => self.content(ContentReq::PreviewTransport(Some(false)), fx),
-                            Some(TrailerKey::Collapse) => self.collapse_trailer(fx),
-                            // A clip from Plex's CDN has no position to scrub, and nothing else
-                            // here is the trailer's.
+                        match key {
+                            K::Play => self.content(ContentReq::PreviewTransport(Some(true)), fx),
+                            K::Pause => self.content(ContentReq::PreviewTransport(Some(false)), fx),
+                            K::PlayPause | K::Ok => self.content(ContentReq::PreviewTransport(None), fx),
+                            K::Down | K::Back => self.collapse_trailer(fx),
+                            // A clip from Plex's CDN has no position to scrub, and no transport
+                            // is drawn: the rest only keeps focus off the controls underneath.
                             _ => {}
                         }
                     }
