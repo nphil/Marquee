@@ -297,6 +297,16 @@ pub enum PreferenceCmd {
     ArrLink { kind: plx_plex::plex::session::ArrKind, change: plx_plex::plex::session::ArrChange, reply: std::sync::mpsc::Sender<bool> },
     /// Read the stored link as the page may know it: the address and whether a key is set.
     ArrRead { kind: plx_plex::plex::session::ArrKind, reply: std::sync::mpsc::Sender<(String, bool)> },
+    /// Settings > Integrations > NZBGet: one edit of the stored address, user name or password,
+    /// written through the session's ticketed update; `reply` learns whether it is durable. The
+    /// password rides in the command and is never printed.
+    NzbGetLink { change: plx_plex::plex::session::NzbGetChange, reply: std::sync::mpsc::Sender<bool> },
+    /// Read the stored link as the page may know it: the address, the user name and whether a
+    /// password is set.
+    NzbGetRead { reply: std::sync::mpsc::Sender<(String, String, bool)> },
+    /// Log in to the stored NZBGet and read its queue and version: the app reads the stored link
+    /// itself and answers with NZBGet's version or why it could not.
+    NzbGetTest { reply: std::sync::mpsc::Sender<Result<String, plx_plex::plex::nzbget::NzbError>> },
     /// Settings > Integrations > Finish clean-up: run again only what failed after the last deletion
     /// (never the Plex delete itself) and toast how it went.
     FinishCleanup,

@@ -15,7 +15,7 @@ fn link() -> ArrLink {
 }
 
 fn dl(stage: Stage, size: u64, left: u64, eta_s: Option<u32>, seasons: &[u32]) -> Download {
-    Download { stage, size, left: Some(left), eta_s, seasons: seasons.to_vec(), client: "NZBGet".into(), identified: true }
+    Download { stage, size, left: Some(left), eta_s, seasons: seasons.to_vec(), client: "NZBGet".into(), id: Some("id".into()), torrent: false }
 }
 
 const FILM: Key = Key { kind: Kind::Movie, tmdb: 603 };
@@ -141,7 +141,7 @@ fn fake(routes: Vec<(&'static str, u16, &'static str)>) -> Fake {
 }
 
 fn order(key: Key, step: Step, arr_id: Option<i64>, tvdb: Option<u32>) -> Order {
-    Order { gen: 1, key, step, arr_id, tvdb }
+    Order { gen: 1, key, step, arr_id, tvdb, ids: Vec::new() }
 }
 
 #[test]
@@ -335,6 +335,7 @@ fn an_app_that_is_not_linked_or_refuses_the_key_is_not_asked_again() {
 #[test]
 fn the_queue_is_read_every_three_seconds_while_bytes_move_and_seerr_every_thirty() {
     let mut t = film_flow(vec![dl(Stage::Downloading, 1000, 500, Some(600), &[])], Some(held(0)), Have::Processing);
+    answer(&mut t, 0, Step::Nzb, Err(Fail::NotSet));
     assert_eq!(t.advance(2_999), None);
     answer(&mut t, 3_000, Step::Queue, Ok(Answer::Queue(vec![dl(Stage::Downloading, 1000, 400, Some(500), &[])])));
     assert_eq!(t.advance(5_999), None);
@@ -470,4 +471,226 @@ fn a_show_seerr_gives_no_tvdb_id_for_is_never_looked_up_by_name() {
     assert_eq!(t.advance(10 * 60_000).map(|o| o.step), Some(Step::Seerr));
     let s = t.snapshot();
     assert_eq!((s.stage, s.trouble), (Some(Stage::Approved), None));
+}
+
+// ---- live numbers from NZBGet ----------------------------------------------------------------------
+
+use super::super::nzbget;
+
+/// NZBGet's answers to `listgroups` and `status`, as canned.
+struct FakeNzb {
+    groups: Value,
+    /// Bytes per second; `None` is a `status` that does not answer.
+    rate: Option<u64>,
+    paused: bool,
+}
+
+impl NzbTransport for FakeNzb {
+    fn send(&self, _link: &NzbGetLink, body: &str) -> Result<nzbget::Reply, TransportError> {
+        let result = match serde_json::from_str::<Value>(body).unwrap()["method"].as_str().unwrap() {
+            "listgroups" => self.groups.clone(),
+            _ => json!({"DownloadRateLo": self.rate.ok_or(TransportError::Unreachable)?, "DownloadRateHi": 0, "DownloadPaused": self.paused}),
+        };
+        Ok(nzbget::Reply { status: 200, body: json!({"result": result}).to_string().into_bytes() })
+    }
+}
+
+fn nzb_link() -> NzbGetLink {
+    NzbGetLink { url: "http://nas.local:6789".into(), username: "u".into(), password: "p".into() }
+}
+
+/// One NZBGet group the way Radarr/Sonarr name it: by its `drone` parameter.
+fn group_of(drone: &str, size: u64, left: u64, active: i64) -> Value {
+    json!({"NZBID": 5, "ActiveDownloads": active, "Parameters": [{"Name": "drone", "Value": drone}],
+           "FileSizeLo": size, "FileSizeHi": 0, "RemainingSizeLo": left, "RemainingSizeHi": 0, "PausedSizeLo": 0, "PausedSizeHi": 0})
+}
+
+/// What the driver answers a Nzb order with, given what NZBGet holds.
+fn nzb_says(order: &Order, groups: Vec<Value>, rate: Option<u64>) -> Outcome {
+    run_nzb(&nzb_link(), &FakeNzb { groups: Value::Array(groups), rate, paused: false }, order)
+}
+
+/// A download of the apps' queue that has this id.
+fn dl_as(id: &str, d: Download) -> Download {
+    Download { id: Some(id.into()), ..d }
+}
+
+/// NZBGet is due and could be asked at `now` (the app's own steps may be due too).
+fn nzb_due(t: &Tracker, now: u32) -> bool {
+    t.ready(Step::Nzb) && due(t.slots[at(Step::Nzb)].due, now)
+}
+
+/// Ask NZBGet at `now` and land `groups` and `rate`. The app's own steps are put off so that only NZBGet's
+/// cadence is in play.
+fn nzb_at(t: &mut Tracker, now: u32, groups: Vec<Value>, rate: Option<u64>) {
+    for step in [Step::Seerr, Step::Lookup, Step::Queue] {
+        t.slots[at(step)].due = now.wrapping_add(1_000_000);
+    }
+    let o = t.advance(now).expect("NZBGet is due");
+    assert_eq!(o.step, Step::Nzb);
+    let outcome = nzb_says(&o, groups, rate);
+    t.land(o.gen, o.step, outcome);
+}
+
+/// A film whose one download, `ABC`, the app says is half done with ten minutes left.
+fn downloading_film() -> Tracker {
+    film_flow(vec![dl_as("ABC", dl(Stage::Downloading, 10_000, 5_000, Some(600), &[]))], Some(held(0)), Have::Processing)
+}
+
+#[test]
+fn nzbget_is_asked_every_two_and_a_half_seconds_for_the_ids_of_downloads_it_can_hold() {
+    let torrent = Download { torrent: true, ..dl_as("TOR", dl(Stage::Downloading, 100, 50, None, &[])) };
+    let waiting = dl_as("WAIT", dl(Stage::Queued, 100, 100, None, &[]));
+    let done = dl_as("DONE", dl(Stage::Importing, 100, 0, None, &[]));
+    let nameless = Download { id: None, ..dl(Stage::Downloading, 100, 50, None, &[]) };
+    let mut t = film_flow(vec![dl_as("ABC", dl(Stage::Downloading, 10_000, 5_000, None, &[])), torrent, waiting, done, nameless], Some(held(0)), Have::Processing);
+    let o = t.advance(0).expect("due at once");
+    assert_eq!((o.step, o.ids.clone()), (Step::Nzb, vec!["ABC".to_string(), "WAIT".to_string()]), "exact ids of what NZBGet can hold, nothing else");
+    t.land(o.gen, o.step, nzb_says(&o, vec![], Some(0)));
+    assert_eq!(t.advance(2_499), None);
+    assert_eq!(t.advance(2_500).map(|o| o.step), Some(Step::Nzb));
+}
+
+#[test]
+fn nzbget_is_not_asked_when_nothing_of_the_title_is_with_it() {
+    let torrent = Download { torrent: true, ..dl_as("TOR", dl(Stage::Downloading, 100, 50, None, &[])) };
+    let mut t = film_flow(vec![torrent, dl_as("DONE", dl(Stage::Importing, 100, 0, None, &[]))], Some(held(0)), Have::Processing);
+    assert_eq!(t.advance(2_500), None);
+    let mut t = film_flow(vec![], Some(held(0)), Have::Processing);
+    assert_eq!(t.advance(2_500), None);
+}
+
+#[test]
+fn a_live_answer_replaces_the_apps_size_left_and_time_left_and_says_where_it_came_from() {
+    let mut t = downloading_film();
+    nzb_at(&mut t, 0, vec![group_of("ABC", 10_000, 2_500, 1)], Some(100));
+    let s = t.snapshot();
+    assert_eq!((s.stage, s.percent, s.eta_s, s.from), (Some(Stage::Downloading), Some(75), Some(25), Some(Origin::NzbGet)));
+    assert_eq!((s.stale, s.age_s, s.client.as_deref()), (false, None, Some("NZBGet")));
+}
+
+#[test]
+fn the_time_left_is_given_only_while_the_rate_is_above_zero_and_is_never_the_apps() {
+    let mut t = downloading_film();
+    assert_eq!(t.snapshot().eta_s, Some(600), "the apps' own number, until NZBGet has answered");
+    nzb_at(&mut t, 0, vec![group_of("ABC", 10_000, 4_000, 1)], Some(0));
+    let s = t.snapshot();
+    assert_eq!((s.percent, s.eta_s), (Some(60), None), "a stalled download is not estimated, and the apps' number is not borrowed");
+    nzb_at(&mut t, 2_500, vec![group_of("ABC", 10_000, 4_000, 1)], None);
+    assert_eq!(t.snapshot().eta_s, None, "no rate, no estimate");
+    nzb_at(&mut t, 5_000, vec![group_of("ABC", 10_000, 3_000, 1)], Some(1_000));
+    assert_eq!(t.snapshot().eta_s, Some(3));
+    // another download of NZBGet is running too: the rate is shared
+    nzb_at(&mut t, 7_500, vec![group_of("ABC", 10_000, 3_000, 1), group_of("OTHER", 9_000, 9_000, 1)], Some(1_000));
+    assert_eq!(t.snapshot().eta_s, None);
+}
+
+#[test]
+fn a_download_is_matched_by_its_id_and_a_miss_leaves_the_apps_numbers() {
+    let mut t = downloading_film();
+    nzb_at(&mut t, 0, vec![group_of("ABD", 10_000, 100, 1), group_of("abc", 10_000, 100, 1)], Some(100));
+    let s = t.snapshot();
+    assert_eq!((s.percent, s.eta_s, s.from), (Some(50), Some(600), Some(Origin::Arr(ArrKind::Radarr))), "a near id is another download");
+}
+
+#[test]
+fn with_two_downloads_only_the_one_nzbget_holds_is_live() {
+    let first = dl_as("A", dl(Stage::Downloading, 1000, 500, None, &[]));
+    let second = dl_as("B", dl(Stage::Queued, 1000, 1000, None, &[]));
+    let mut t = film_flow(vec![first, second], Some(held(0)), Have::Processing);
+    assert_eq!(t.snapshot().percent, Some(25));
+    nzb_at(&mut t, 0, vec![group_of("A", 1000, 250, 1)], Some(10));
+    let s = t.snapshot();
+    assert_eq!((s.percent, s.eta_s, s.from), (Some(37), None, Some(Origin::Arr(ArrKind::Radarr))), "250 + 1000 left of 2000; the app's word for the other part");
+}
+
+#[test]
+fn a_season_pack_is_one_live_download_for_all_its_seasons() {
+    let mut t = Tracker::new(SHOW, 1);
+    answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(show_view())));
+    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 0, total: 12, seasons: vec![] }))));
+    answer(&mut t, 0, Step::Queue, Ok(Answer::Queue(vec![dl_as("PACK", dl(Stage::Downloading, 24_000, 18_000, Some(100), &[1, 2]))])));
+    nzb_at(&mut t, 0, vec![group_of("PACK", 24_000, 6_000, 4)], Some(500));
+    let s = t.snapshot();
+    assert_eq!((s.stage, s.percent, s.eta_s, s.from), (Some(Stage::Downloading), Some(75), Some(12), Some(Origin::NzbGet)));
+    assert!(s.seasons.iter().filter(|r| r.number <= 2).all(|r| r.percent.is_none() && r.eta_s.is_none()), "a shared pack has no number per season");
+}
+
+#[test]
+fn the_clients_own_state_moves_the_stage_and_a_gap_between_files_does_not() {
+    let paused = |t: &mut Tracker, now| nzb_at(t, now, vec![json!({"NZBID": 1, "ActiveDownloads": 0, "Parameters": [{"Name": "drone", "Value": "ABC"}],
+        "FileSizeLo": 10_000, "RemainingSizeLo": 5_000, "PausedSizeLo": 5_000})], Some(0));
+    let mut t = downloading_film();
+    paused(&mut t, 0);
+    assert_eq!(t.snapshot().stage, Some(Stage::Paused), "paused in NZBGet a minute before the app notices");
+    nzb_at(&mut t, 5_000, vec![group_of("ABC", 10_000, 0, 1)], Some(100));
+    assert_eq!(t.snapshot().stage, Some(Stage::Finishing), "every byte is in");
+    let mut t = film_flow(vec![dl_as("ABC", dl(Stage::Paused, 10_000, 5_000, None, &[]))], Some(held(0)), Have::Processing);
+    nzb_at(&mut t, 0, vec![group_of("ABC", 10_000, 5_000, 0)], Some(0));
+    assert_eq!(t.snapshot().stage, Some(Stage::Queued), "resumed in NZBGet, not started yet");
+    nzb_at(&mut t, 2_500, vec![group_of("ABC", 10_000, 4_000, 1)], Some(100));
+    assert_eq!(t.snapshot().stage, Some(Stage::Downloading));
+
+    let mut t = downloading_film();
+    nzb_at(&mut t, 0, vec![group_of("ABC", 10_000, 5_000, 0)], Some(0));
+    let s = t.snapshot();
+    assert_eq!((s.stage, s.percent), (Some(Stage::Downloading), Some(50)), "not shown as a wait");
+}
+
+#[test]
+fn an_answer_that_is_too_old_or_rides_on_an_old_queue_is_not_used() {
+    let mut t = downloading_film();
+    nzb_at(&mut t, 0, vec![group_of("ABC", 10_000, 2_500, 1)], Some(100));
+    t.advance(NZB_STALE_MS);
+    assert_eq!(t.snapshot().from, Some(Origin::NzbGet), "still within its window");
+    t.advance(NZB_STALE_MS + 1);
+    let s = t.snapshot();
+    assert_eq!((s.percent, s.eta_s, s.from, s.stale), (Some(50), Some(600), Some(Origin::Arr(ArrKind::Radarr)), false), "back to the apps' numbers");
+
+    // NZBGet answered a moment ago but the app's queue is old: the whole reading is old
+    let mut t = downloading_film();
+    let o = t.advance(QUEUE_STALE_MS + 1_000).expect("something is due");
+    assert_eq!(o.step, Step::Nzb);
+    t.land(o.gen, o.step, nzb_says(&o, vec![group_of("ABC", 10_000, 2_500, 1)], Some(100)));
+    let s = t.snapshot();
+    assert_eq!((s.from, s.percent, s.eta_s, s.stale), (Some(Origin::Arr(ArrKind::Radarr)), Some(50), None, true));
+}
+
+#[test]
+fn an_nzbget_that_fails_changes_nothing_and_is_asked_again_later() {
+    let mut t = downloading_film();
+    nzb_at(&mut t, 0, vec![group_of("ABC", 10_000, 2_500, 1)], Some(100));
+    let o = t.advance(2_500).unwrap();
+    t.land(o.gen, o.step, Err(Fail::Failed));
+    assert!(!nzb_due(&t, 7_499), "backed off");
+    assert!(nzb_due(&t, 7_500));
+    let s = t.snapshot();
+    assert_eq!(s.trouble, None, "a quiet fallback: the apps' numbers are still shown");
+    assert_eq!((s.percent, s.from), (Some(75), Some(Origin::NzbGet)), "the last answer is used while it is fresh");
+    t.advance(12_501);
+    let s = t.snapshot();
+    assert_eq!((s.percent, s.eta_s, s.from, s.trouble), (Some(50), Some(600), Some(Origin::Arr(ArrKind::Radarr)), None));
+}
+
+#[test]
+fn an_nzbget_that_is_not_linked_or_refuses_the_login_is_not_asked_again() {
+    for fail in [Fail::NotSet, Fail::Refused] {
+        let mut t = downloading_film();
+        let o = t.advance(0).unwrap();
+        t.land(o.gen, o.step, Err(fail));
+        assert!(!nzb_due(&t, 10 * 60_000));
+        assert_eq!(t.snapshot().trouble, None);
+        t.hide();
+        t.show(10 * 60_000 + 1);
+        assert!(nzb_due(&t, 10 * 60_000 + 1), "a page shown again tries once more");
+    }
+    let order = |ids: &[&str]| Order { ids: ids.iter().map(|s| s.to_string()).collect(), ..order(FILM, Step::Nzb, Some(7), None) };
+    assert_eq!(run_nzb(&NzbGetLink::default(), &FakeNzb { groups: json!([]), rate: None, paused: false }, &order(&["A"])), Err(Fail::NotSet));
+}
+
+#[test]
+fn nothing_is_asked_of_nzbget_while_the_page_is_hidden() {
+    let mut t = downloading_film();
+    t.hide();
+    assert_eq!(t.advance(60_000), None);
 }

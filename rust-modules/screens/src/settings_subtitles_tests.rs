@@ -54,6 +54,7 @@ fn inputs() -> RootInputs {
         under_posters: plx_plex::plex::session::UnderPosters::DEFAULT, plaintext: Vec::new(),
         subtitle_preset: LookPreset::Marquee,
         bazarr: plx_plex::plex::session::BazarrLink::default(),
+        nzbget: Default::default(),
         seerr: plx_plex::plex::session::SeerrLink::default(),
         arr: Default::default(),
         trace: plx_platform::playback_trace::Status::Off,

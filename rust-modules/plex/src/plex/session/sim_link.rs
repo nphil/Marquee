@@ -1,7 +1,7 @@
-//! The screenshot harness's runtime-only integration links. All three point at the harness's
+//! The screenshot harness's runtime-only integration links. Each points at the harness's
 //! loopback listener, with fixed synthetic identities. No user credential enters this path.
 
-use super::{ArrKind, ArrLink, SeerrLink};
+use super::{ArrKind, ArrLink, NzbGetLink, SeerrLink};
 
 pub const ACCOUNT: &str = "demo-sim-account";
 pub const PLEX_TOKEN: &str = "demo-sim-plextv-token";
@@ -29,4 +29,8 @@ pub(super) fn arr(kind: ArrKind) -> Option<ArrLink> {
             ArrKind::Sonarr => "demo-sonarr-key",
         }.into(),
     })
+}
+
+pub(super) fn nzbget() -> Option<NzbGetLink> {
+    Some(NzbGetLink { url: base()?.into(), username: "demo-nzbget".into(), password: "demo-nzbget-pass".into() })
 }

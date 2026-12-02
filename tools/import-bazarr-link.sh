@@ -1,10 +1,13 @@
 #!/bin/sh
-# Hand a television its Bazarr, Radarr or Sonarr address and API key without typing them there.
+# Hand a television its Bazarr, Radarr, Sonarr or NZBGet address and API key (NZBGet: login) without typing them there.
 #
-#   tools/import-bazarr-link.sh [--app bazarr|radarr|sonarr] SSH_HOST KEY_FILE URL
+#   tools/import-bazarr-link.sh [--app bazarr|radarr|sonarr|nzbget] SSH_HOST KEY_FILE URL
 #   tools/import-bazarr-link.sh [--app APP] --dry-run KEY_FILE URL   (checks the file and the address, writes nothing)
 #       (the app defaults to bazarr)
 #
+# For NZBGet KEY_FILE holds the login on one line, `username:password` (split at the first colon; a file
+# with no colon is a password alone, and an empty file means a server with no login), and the JSON is
+# {"url": ..., "username": ..., "password": ...}.
 # KEY_FILE may be a process substitution, `<(ssh unraid ...)`, so a key never has to sit in a file.
 # Builds {"url": ..., "api_key": ...} from KEY_FILE and writes it, over ssh's stdin, to
 # /tmp/marquee-<app>-import.json on SSH_HOST, mode 0600, owned by the uid and group of the app's jail
@@ -17,8 +20,8 @@
 set -eu
 
 app=bazarr
-if [ "${1:-}" = "--app" ]; then app=${2:?usage: --app bazarr|radarr|sonarr}; shift 2; fi
-case "$app" in bazarr|radarr|sonarr) ;; *) echo "import-bazarr-link: unknown app" >&2; exit 1 ;; esac
+if [ "${1:-}" = "--app" ]; then app=${2:?usage: --app bazarr|radarr|sonarr|nzbget}; shift 2; fi
+case "$app" in bazarr|radarr|sonarr|nzbget) ;; *) echo "import-bazarr-link: unknown app" >&2; exit 1 ;; esac
 dry=0
 if [ "${1:-}" = "--dry-run" ]; then dry=1; shift; fi
 if [ "$dry" = 1 ]; then
@@ -39,11 +42,21 @@ esac
 payload() {
   python3 -c '
 import json, sys
-key = open(sys.argv[2]).read().strip()
-if not key or any(c.isspace() or not c.isprintable() for c in key):
-    sys.exit("import-bazarr-link: the key file does not hold one key")
-sys.stdout.write(json.dumps({"url": sys.argv[1], "api_key": key}))
-' "$url" "$keyfile"
+app, url, path = sys.argv[1:4]
+text = open(path).read().strip()
+if app == "nzbget":
+    user, sep, password = text.partition(":")
+    if not sep:
+        user, password = "", text
+    if any(not c.isprintable() for c in text):
+        sys.exit("import-bazarr-link: the key file does not hold one login")
+    out = {"url": url, "username": user, "password": password}
+else:
+    if not text or any(c.isspace() or not c.isprintable() for c in text):
+        sys.exit("import-bazarr-link: the key file does not hold one key")
+    out = {"url": url, "api_key": text}
+sys.stdout.write(json.dumps(out))
+' "$app" "$url" "$keyfile"
 }
 
 if [ "$dry" = 1 ]; then

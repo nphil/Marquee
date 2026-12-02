@@ -230,6 +230,7 @@ fn the_root_row_opens_the_page() {
         under_posters: plx_plex::plex::session::UnderPosters::DEFAULT, plaintext: Vec::new(),
         subtitle_preset: plx_plex::plex::session::LookPreset::Marquee,
         bazarr: plx_plex::plex::session::BazarrLink::default(),
+        nzbget: Default::default(),
         seerr: SeerrLink::default(),
         arr: Default::default(),
         trace: plx_platform::playback_trace::Status::Off,

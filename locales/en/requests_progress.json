@@ -104,7 +104,7 @@
   },
   "requests.progress_note_live": {
     "value": "Live from {app}",
-    "description": "Requests area, progress. Where the numbers came from: read live. {app} is Radarr or Sonarr.",
+    "description": "Requests area, progress. Where the numbers came from: read live. {app} is Radarr, Sonarr or NZBGet.",
     "args": {
       "app": "str"
     }

@@ -521,6 +521,7 @@ fn mount_page(
         SettingsPage::Bazarr => Box::new(bazarr::BazarrPage::new(entry)),
         SettingsPage::Radarr => Box::new(arr::ArrPage::new(plx_plex::plex::session::ArrKind::Radarr, entry)),
         SettingsPage::Sonarr => Box::new(arr::ArrPage::new(plx_plex::plex::session::ArrKind::Sonarr, entry)),
+        SettingsPage::NzbGet => Box::new(nzbget::NzbGetPage::new(entry)),
         SettingsPage::Seerr => Box::new(seerr::SeerrPage::new(entry)),
         SettingsPage::SpeechDock => Box::new(speechdock::SpeechDockPage::new(entry)),
         SettingsPage::Contribute => Box::new(super::legal::DocumentPage::contribute(entry)),
@@ -1041,6 +1042,7 @@ enum RootId {
     Bazarr,
     Radarr,
     Sonarr,
+    NzbGet,
     /// Shown only while a deletion has clean-up that failed and can be tried again.
     FinishCleanup,
     SpeechDock,
@@ -1087,6 +1089,7 @@ impl FormId for RootId {
             RootId::Radarr => 24,
             RootId::Sonarr => 25,
             RootId::FinishCleanup => 26,
+            RootId::NzbGet => 27,
             RootId::PlaybackTrace => 15,
             RootId::TraceExport => 16,
             RootId::TraceDelete => 17,
@@ -1161,6 +1164,8 @@ struct RootState {
     subtitle_preset: plx_plex::plex::session::LookPreset,
     bazarr_host: String,
     seerr_host: String,
+    /// NZBGet's host, as its row says it.
+    nzbget_host: String,
     /// Radarr's and Sonarr's host and the title whose clean-up waits, as their rows say them.
     arr_rows: [String; 3],
     /// Each unencrypted-connection switch, in row order. Written to the canon only when there is
@@ -1186,6 +1191,9 @@ impl LogicalState for RootState {
         }
         if !self.seerr_host.is_empty() {
             w.u8(0xd3).str(&self.seerr_host);
+        }
+        if !self.nzbget_host.is_empty() {
+            w.u8(0xd7).str(&self.nzbget_host);
         }
         for (tag, row) in [0xd4u8, 0xd5, 0xd6].into_iter().zip(&self.arr_rows) {
             if !row.is_empty() {
@@ -1254,6 +1262,7 @@ struct RootInputs {
     subtitle_preset: plx_plex::plex::session::LookPreset,
     bazarr: plx_plex::plex::session::BazarrLink,
     seerr: plx_plex::plex::session::SeerrLink,
+    nzbget: plx_plex::plex::session::NzbGetLink,
     arr: ArrRoot,
     /// Unencrypted-connection switches, in row order — empty when signed out or when nobody has
     /// an answered/offered plaintext question.
@@ -1451,6 +1460,15 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
                 .chevron(true),
         )
         .item(
+            RootId::NzbGet,
+            RowKind::Nav(SettingsPage::NzbGet),
+            Action::Door,
+            Row::new(plx_platform::i18n::msg::nzbget_title())
+                .detail(plx_platform::i18n::msg::nzbget_root_detail())
+                .value(nzbget::summary(&inputs.nzbget))
+                .chevron(true),
+        )
+        .item(
             RootId::SpeechDock,
             RowKind::Nav(SettingsPage::SpeechDock),
             Action::Door,
@@ -1562,6 +1580,7 @@ impl RootPage {
                 subtitle_preset: plx_plex::plex::session::LookPreset::Marquee,
                 bazarr_host: String::new(),
                 seerr_host: String::new(),
+                nzbget_host: String::new(),
                 arr_rows: Default::default(),
                 plaintext: Vec::new(),
                 trace: plx_platform::playback_trace::Status::Off,
@@ -1609,13 +1628,15 @@ impl RootPage {
         self.state.arr_rows = [host(&arr.radarr), host(&arr.sonarr), arr.cleanup.clone().unwrap_or_default()];
         let seerr = sess.seerr().clone();
         self.state.seerr_host = seerr.host().map(str::to_string).filter(|_| seerr.enabled).unwrap_or_default();
+        let nzbget = sess.nzbget();
+        self.state.nzbget_host = nzbget.host().map(str::to_string).filter(|_| nzbget.is_complete()).unwrap_or_default();
         let plaintext = if signed_in { self.plaintext_inputs() } else { Vec::new() };
         let form = root_form(&RootInputs {
             trace: self.state.trace,
             signed_in, multi_user, library_count: directory.pinned_count() as i64,
             auto_sign_in, trailer_autoplay, spoiler_protection, resolution, resolution_offered, language: self.state.language,
             under_posters: self.state.under_posters, plaintext,
-            subtitle_preset: self.state.subtitle_preset, bazarr, seerr, arr,
+            subtitle_preset: self.state.subtitle_preset, bazarr, seerr, nzbget, arr,
         });
         let keep = self.form.selected_id().cloned();
         self.form.table.compact = false;
@@ -1982,6 +2003,8 @@ mod subtitles;
 mod bazarr;
 #[path = "settings_arr.rs"]
 mod arr;
+#[path = "settings_nzbget.rs"]
+mod nzbget;
 #[path = "settings_seerr.rs"]
 mod seerr;
 #[path = "settings_speechdock.rs"]

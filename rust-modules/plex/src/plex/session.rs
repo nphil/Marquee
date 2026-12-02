@@ -63,6 +63,8 @@ mod arr_link;
 #[doc(hidden)]
 pub mod sim_link;
 pub use arr_link::{ArrChange, ArrKind, ArrLink};
+mod nzbget_link;
+pub use nzbget_link::{NzbGetChange, NzbGetLink};
 mod link_import;
 pub use link_import::import_once as import_link_files;
 mod subtitle_look;
@@ -2611,6 +2613,26 @@ impl Session {
             next.extensions.0.remove(kind.key());
         } else {
             next.extensions.0.insert(kind.key().into(), link.to_value());
+        }
+        next
+    }
+
+    /// The NZBGet link (Settings > Integrations > NZBGet); empty until the viewer set it.
+    pub fn nzbget(&self) -> NzbGetLink {
+        #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
+        if let Some(link) = sim_link::nzbget() {
+            return link;
+        }
+        self.extensions.0.get(NzbGetLink::key()).map(NzbGetLink::from_value).unwrap_or_default()
+    }
+
+    /// Preserve every other session field when saving or clearing the NZBGet link.
+    pub fn with_nzbget(&self, link: &NzbGetLink) -> Self {
+        let mut next = self.clone();
+        if link.is_empty() {
+            next.extensions.0.remove(NzbGetLink::key());
+        } else {
+            next.extensions.0.insert(NzbGetLink::key().into(), link.to_value());
         }
         next
     }

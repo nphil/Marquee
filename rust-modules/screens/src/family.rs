@@ -39,6 +39,8 @@ pub enum SettingsPage {
     Radarr,
     /// Settings > Integrations > Sonarr: the address and API key a deleted show is cleaned out of.
     Sonarr,
+    /// Settings > Integrations > NZBGet: the address and login the title page's live download progress reads.
+    NzbGet,
     /// Settings > Integrations > SpeechDock.
     SpeechDock,
     /// Settings > Integrations > Requests: whether the Requests area is on and where Seerr runs.
@@ -152,6 +154,7 @@ impl ScreenArg for SettingsPage {
             SettingsPage::TopBar => 122,
             SettingsPage::Radarr => 123,
             SettingsPage::Sonarr => 124,
+            SettingsPage::NzbGet => 125,
             SettingsPage::Favourites => 101,
             SettingsPage::Privacy => 102,
             SettingsPage::Legal => 103,
@@ -198,6 +201,7 @@ impl LogicalState for SettingsPage {
             | SettingsPage::Bazarr
             | SettingsPage::Radarr
             | SettingsPage::Sonarr
+            | SettingsPage::NzbGet
             | SettingsPage::SpeechDock
             | SettingsPage::Seerr
             | SettingsPage::TopBar
@@ -226,6 +230,7 @@ impl LogicalState for SettingsPage {
             SettingsPage::Bazarr => "bazarr",
             SettingsPage::Radarr => "radarr",
             SettingsPage::Sonarr => "sonarr",
+            SettingsPage::NzbGet => "nzbget",
             SettingsPage::SpeechDock => "speechdock",
             SettingsPage::Seerr => "seerr",
             SettingsPage::TopBar => "top-bar",
@@ -395,6 +400,7 @@ mod tests {
             SettingsPage::Bazarr,
             SettingsPage::Radarr,
             SettingsPage::Sonarr,
+            SettingsPage::NzbGet,
             SettingsPage::SpeechDock,
             SettingsPage::Seerr,
             SettingsPage::TopBar,

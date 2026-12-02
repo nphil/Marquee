@@ -700,6 +700,7 @@ fn inputs_for(signed_in: bool) -> RootInputs {
         under_posters: plx_plex::plex::session::UnderPosters::DEFAULT, plaintext: Vec::new(),
         subtitle_preset: plx_plex::plex::session::LookPreset::Marquee,
         bazarr: plx_plex::plex::session::BazarrLink::default(),
+        nzbget: Default::default(),
         seerr: plx_plex::plex::session::SeerrLink::default(),
         arr: Default::default(),
     }
@@ -889,7 +890,7 @@ fn a_rebuild_keeps_the_row_by_id_and_a_vanished_row_falls_to_its_neighbour() {
 }
 
 /// **The common settings are the first rows of the root.** Home rows, Top bar, Video & playback,
-/// Subtitles, Audio & subtitles and the plugins (Requests, Bazarr, SpeechDock) come before every
+/// Subtitles, Audio & subtitles and the plugins (Requests, Bazarr, NZBGet, SpeechDock) come before every
 /// switch and every rarely-changed row, so each is a handful of presses from the first row (one DOWN
 /// per row passed, then OK).
 #[test]
@@ -898,7 +899,7 @@ fn the_common_settings_are_the_first_rows_of_the_root() {
     real.set(root_form(&inputs_for(true)), None);
     let first: Vec<RootId> = [
         RootId::HomeRows, RootId::TopBar, RootId::Playback, RootId::Subtitles, RootId::AudioSubtitles,
-        RootId::Seerr, RootId::Bazarr, RootId::Radarr, RootId::Sonarr, RootId::SpeechDock,
+        RootId::Seerr, RootId::Bazarr, RootId::Radarr, RootId::Sonarr, RootId::NzbGet, RootId::SpeechDock,
     ].into();
     for (at, id) in first.iter().enumerate() {
         assert_eq!(real.index_of(id), Some(at), "{id:?} is row {at}, so {} presses from the first row", at + 1);

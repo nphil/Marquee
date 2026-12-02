@@ -104,6 +104,7 @@ fn note(snap: &Snapshot, kind: Kind) -> Option<String> {
         },
         (_, Some(Origin::Seerr)) => msg::requests_progress_note_seerr().to_string(),
         (_, Some(Origin::Arr(app))) => msg::requests_progress_note_live(app.name()),
+        (_, Some(Origin::NzbGet)) => msg::requests_progress_note_live(plx_plex::plex::nzbget::NAME),
         _ => return None,
     })
 }

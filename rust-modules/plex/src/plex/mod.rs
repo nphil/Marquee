@@ -44,6 +44,10 @@ pub mod bazarr;
 /// Radarr's and Sonarr's HTTP API (Settings > Integrations), used to take a deleted title out of
 /// them and to read a request's queue. A third-party service the viewer runs, reached by the address and key they typed.
 pub mod arr;
+/// NZBGet's JSON-RPC API (Settings > Integrations > NZBGet), used to read the live progress of a
+/// download that Radarr or Sonarr handed to it. A third-party service the viewer runs, reached by the
+/// address and login they typed.
+pub mod nzbget;
 /// How far a request has got: Seerr's view of it, the Radarr/Sonarr record and queue (which carries
 /// the download client's progress), and the page's polling state machine.
 pub mod progress;

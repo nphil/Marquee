@@ -2,6 +2,7 @@
 
 Run: python3 -I tests/test_mock_seerr.py
 """
+import base64
 import json
 import pathlib
 import sys
@@ -65,6 +66,35 @@ class SeerrMock(unittest.TestCase):
         _, queue = get(self.fx, f"/api/v3/queue/details?movieId={found[0]['id']}", radarr)
         self.assertEqual(queue[0]["size"] - queue[0]["sizeleft"], 2_976_000_000)
         self.assertEqual(get(self.fx, "/api/v3/queue", {})[0], 401)
+
+    def _rpc(self, method, headers=None):
+        auth = base64.b64encode(f"{mock_seerr.NZBGET_USER}:{mock_seerr.NZBGET_PASS}".encode()).decode()
+        headers = {"Authorization": f"Basic {auth}"} if headers is None else headers
+        body = json.dumps({"method": method, "params": [], "id": 1}).encode()
+        status, _, data, *_ = self.fx.handle("POST", "/jsonrpc", {}, headers, body)
+        return status, data
+
+    def test_nzbget_wants_its_login_and_names_downloads_by_the_id_the_arrs_hold(self):
+        self.assertEqual(self._rpc("listgroups", {})[0], 401)
+        self.assertEqual(self._rpc("listgroups", {"Authorization": "Basic Zm9vOmJhcg=="})[0], 401)
+        status, data = self._rpc("listgroups")
+        self.assertEqual(status, 200)
+        groups = {next(p["Value"] for p in g["Parameters"] if p["Name"] == "drone"): g for g in json.loads(data)["result"]}
+        radarr = {"X-Api-Key": mock_seerr.RADARR_KEY}
+        movie = next(t for t in self.fx.titles if t["title"] == "Tears of Steel")
+        _, found = get(self.fx, f"/api/v3/movie?tmdbId={movie['tmdb']}", radarr)
+        _, queue = get(self.fx, f"/api/v3/queue/details?movieId={found[0]['id']}", radarr)
+        group = groups[queue[0]["downloadId"]]
+        self.assertEqual((group["FileSizeLo"], group["RemainingSizeLo"]), (queue[0]["size"] & 0xFFFFFFFF, queue[0]["sizeleft"] & 0xFFFFFFFF))
+        self.assertEqual(group["ActiveDownloads"], 1)
+        self.assertEqual({g["ActiveDownloads"] for k, g in groups.items() if k != queue[0]["downloadId"]}, {0})
+
+    def test_nzbget_rate_gives_the_arrs_time_left(self):
+        _, data = self._rpc("status")
+        rate = json.loads(data)["result"]["DownloadRateLo"]
+        left = 1_824_000_000
+        self.assertAlmostEqual(left / rate, 17 * 60 + 42, delta=1)
+        self.assertEqual(json.loads(self._rpc("version")[1])["result"], "24.4")
 
     def _id(self, kind, title):
         return next(t["tmdb"] for t in self.fx.titles if t["kind"] == kind and t["title"] == title)

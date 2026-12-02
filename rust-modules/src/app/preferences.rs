@@ -91,6 +91,30 @@ pub(super) fn execute(command: PreferenceCmd) {
             let _ = reply.send((link.url.clone(), !link.api_key.is_empty()));
             plx_machine::idle::invalidate();
         }
+        PreferenceCmd::NzbGetLink { change, reply } => {
+            plx_plex::plex::session::queue_update_settled(
+                move |current| Some(current.with_nzbget(&change.applied(&current.nzbget()))),
+                move |durable| {
+                    let _ = reply.send(durable);
+                    plx_machine::idle::invalidate();
+                },
+            );
+        }
+        PreferenceCmd::NzbGetRead { reply } => {
+            let link = plx_plex::plex::session::peek().nzbget();
+            let _ = reply.send((link.url.clone(), link.username.clone(), !link.password.is_empty()));
+            plx_machine::idle::invalidate();
+        }
+        PreferenceCmd::NzbGetTest { reply } => {
+            // The login is read here, on the app's side of the effect, and goes no further than the
+            // request header.
+            let link = plx_plex::plex::session::peek().nzbget();
+            let _ = plx_base::task::spawn_small("nzbget-test", move || {
+                let answer = plx_plex::plex::nzbget::NzbGet::new(&link, &plx_plex::plex::nzbget::CurlTransport).test();
+                let _ = reply.send(answer);
+                plx_machine::idle::invalidate();
+            });
+        }
         PreferenceCmd::FinishCleanup => super::delete_media::finish_cleanup(),
         PreferenceCmd::SpeechDockOrigin { origin, reply } => {
             let Ok(origin) = plx_media::player::speechdock_settings::normalize_origin(&origin) else {

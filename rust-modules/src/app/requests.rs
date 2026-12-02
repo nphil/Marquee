@@ -24,6 +24,7 @@ use plx_plex::plex::session::SeerrChange;
 use plx_plex::plex::session::sim_link;
 use plx_screens::registry::{RequestsCmd, RequestsReply, TitlePage};
 use plx_plex::plex::arr::CurlTransport as ArrCurl;
+use plx_plex::plex::nzbget::CurlTransport as NzbGetCurl;
 use plx_plex::plex::progress::{self, Fail as ProgressFail};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -455,7 +456,7 @@ fn progress_fail(error: SeerrError) -> ProgressFail {
     }
 }
 
-/// One step of a title's tracker: Seerr's title answer, or the title's own app (its record, its queue).
+/// One step of a title's tracker: Seerr's title answer, the title's own app (its record, its queue), or NZBGet's live numbers.
 fn progress_call(order: &progress::Order) -> progress::Outcome {
     if order.step == progress::Step::Seerr {
         let link = Link::read(true).map_err(progress_fail)?;
@@ -463,6 +464,10 @@ fn progress_call(order: &progress::Order) -> progress::Outcome {
         let view = seerr.progress(order.key.kind, order.key.tmdb);
         link.keep(seerr.cookie());
         return view.map(progress::Answer::Seerr).map_err(progress_fail);
+    }
+    if order.step == progress::Step::Nzb {
+        let link = plx_plex::plex::session::peek().nzbget();
+        return progress::run_nzb(&link, &NzbGetCurl, order);
     }
     let link = plx_plex::plex::session::peek().arr(progress::arr_of(order.key.kind));
     progress::run_arr(&link, &ArrCurl, order)

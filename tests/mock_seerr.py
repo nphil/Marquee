@@ -18,6 +18,10 @@ import urllib.parse
 SESSION_COOKIE = "connect.sid=demo-seerr-session"
 RADARR_KEY = "demo-radarr-key"
 SONARR_KEY = "demo-sonarr-key"
+NZBGET_USER = "demo-nzbget"
+NZBGET_PASS = "demo-nzbget-pass"
+# NZBGet's global download rate in bytes a second: Tears of Steel's bytes left over it are its 00:17:42.
+NZBGET_RATE = 1_717_500
 PAGE = 20
 
 # TMDB's own genre ids (the Seerr `genre=` filter and `/genres/*` lists use them).
@@ -294,7 +298,7 @@ class SeerrFixture:
     def _record(size, left, eta, **extra):
         rec = {"id": 1, "status": "downloading", "trackedDownloadState": "downloading",
                "trackedDownloadStatus": "ok", "size": size, "sizeleft": left, "timeleft": eta,
-               "downloadId": "DEMODOWNLOAD", "downloadClient": "SABnzbd", "protocol": "usenet"}
+               "downloadId": "DEMODOWNLOAD", "downloadClient": "NZBGet", "protocol": "usenet"}
         rec.update(extra)
         return rec
 
@@ -346,9 +350,45 @@ class SeerrFixture:
             return _json({"page": 1, "pageSize": 100, "totalRecords": len(recs), "records": recs})
         return None
 
+    # ---- NZBGet --------------------------------------------------------------------------------------
+    @staticmethod
+    def _group(nzbid, drone, size, left, active):
+        """One `listgroups` entry: sizes in the Lo/Hi halves NZBGet uses, the id Radarr/Sonarr gave as `drone`."""
+        half = lambda n: {"Lo": n & 0xFFFFFFFF, "Hi": n >> 32}
+        return {"NZBID": nzbid, "NZBName": f"demo.{nzbid}", "Status": "DOWNLOADING" if active else "QUEUED",
+                "ActiveDownloads": active, "Parameters": [{"Name": "drone", "Value": drone}],
+                "FileSizeLo": half(size)["Lo"], "FileSizeHi": half(size)["Hi"],
+                "RemainingSizeLo": half(left)["Lo"], "RemainingSizeHi": half(left)["Hi"],
+                "PausedSizeLo": 0, "PausedSizeHi": 0}
+
+    def _nzbget(self, headers, body):
+        """NZBGet's JSON-RPC door: Basic auth, then `listgroups`, `status` and `version`. Only Tears of Steel is
+        being fetched; the Caminandes episodes wait their turn."""
+        import base64
+        want = base64.b64encode(f"{NZBGET_USER}:{NZBGET_PASS}".encode()).decode()
+        if headers.get("Authorization", "") != f"Basic {want}":
+            return 401, "text/plain", b"Unauthorized", {"WWW-Authenticate": 'Basic realm="NZBGet"'}
+        try:
+            method = json.loads(body or b"{}").get("method")
+        except ValueError:
+            return _json({"error": "bad request"}, 400)
+        if method == "listgroups":
+            groups = [self._group(10 + n, "DEMODOWNLOAD", size, left, 1) for n, (size, left, _) in enumerate(MOVIE_QUEUE.values())]
+            groups += [self._group(20 + n, f"DEMOSONARR{n + 1}", size, left, 0)
+                       for n, (_, size, left, _) in enumerate(TV_QUEUE["Caminandes"])]
+            return _json({"version": "1.1", "result": groups})
+        if method == "status":
+            return _json({"version": "1.1", "result": {"DownloadRateLo": NZBGET_RATE, "DownloadRateHi": 0,
+                                                       "DownloadPaused": False}})
+        if method == "version":
+            return _json({"version": "1.1", "result": "24.4"})
+        return _json({"version": "1.1", "error": {"name": "JSONRPCError", "code": 1, "message": "Invalid procedure"}})
+
     # ---- entry ---------------------------------------------------------------------------------------
     def handle(self, method, p, q, headers, body=b""):
         """`(status, content type, bytes, extra headers)` or None when `p` is not Seerr's or an Arr's."""
+        if p == "/jsonrpc" and method == "POST":
+            return self._nzbget(headers, body)
         if not p.startswith("/api/v1/") and not p.startswith("/api/v3/"):
             return None
         if p.startswith("/api/v3/"):

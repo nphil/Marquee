@@ -1,0 +1,113 @@
+{
+  "nzbget.title": {
+    "value": "NZBGet",
+    "description": "Settings > Integrations > NZBGet page. Row label on the Settings root and page title. NZBGet is a product name; keep it."
+  },
+  "nzbget.root_detail": {
+    "value": "Live download progress.",
+    "description": "Settings > Integrations > NZBGet page. Detail line under the NZBGet row on the Settings root. One short sentence."
+  },
+  "nzbget.copy": {
+    "value": "NZBGet downloads for Radarr and Sonarr. Add its address and login and a download's progress and time left update live.",
+    "description": "Settings > Integrations > NZBGet page. Narrative copy beside the NZBGet page. Two short sentences. NZBGet, Radarr and Sonarr are product names."
+  },
+  "nzbget.address": {
+    "value": "Address",
+    "description": "Settings > Integrations > NZBGet page. Row label: where NZBGet runs (its web address)."
+  },
+  "nzbget.address_detail": {
+    "value": "https:// or http://",
+    "description": "Settings > Integrations > NZBGet page. Line under the Address row: how the address starts. Keep https:// and http:// as they are."
+  },
+  "nzbget.username": {
+    "value": "User name",
+    "description": "Settings > Integrations > NZBGet page. Row label: the user name NZBGet asks for. Optional."
+  },
+  "nzbget.username_detail": {
+    "value": "Empty if NZBGet has no login",
+    "description": "Settings > Integrations > NZBGet page. Line under the User name row: it may stay empty when NZBGet has no login."
+  },
+  "nzbget.password": {
+    "value": "Password",
+    "description": "Settings > Integrations > NZBGet page. Row label: the password NZBGet asks for. Optional."
+  },
+  "nzbget.password_detail": {
+    "value": "Stays on this TV",
+    "description": "Settings > Integrations > NZBGet page. Line under the Password row: where the password is kept."
+  },
+  "nzbget.test": {
+    "value": "Test connection",
+    "description": "Settings > Integrations > NZBGet page. Action row: ask NZBGet whether the address and login work."
+  },
+  "nzbget.forget": {
+    "value": "Forget this login",
+    "description": "Settings > Integrations > NZBGet page. Action row: remove the stored address and login."
+  },
+  "nzbget.forget_detail": {
+    "value": "Removes address and login",
+    "description": "Settings > Integrations > NZBGet page. Line under the Forget row."
+  },
+  "nzbget.forget_sure": {
+    "value": "Press OK again",
+    "description": "Settings > Integrations > NZBGet page. Value of the Forget row after the first OK: asks for a second one."
+  },
+  "nzbget.not_set": {
+    "value": "Not set",
+    "description": "Settings > Integrations > NZBGet page. Value of the Address, User name or Password row before one is typed."
+  },
+  "nzbget.summary_unset": {
+    "value": "Not set up",
+    "description": "Settings > Integrations > NZBGet page. Value of the NZBGet row on the Settings root when no address is set."
+  },
+  "nzbget.status_unset": {
+    "value": "Not set up. Add the address (and the login, if NZBGet has one), then test. The login stays on this TV, sealed like the Plex sign-in.",
+    "description": "Settings > Integrations > NZBGet page. Status line: NZBGet is not set up yet."
+  },
+  "nzbget.status_untested": {
+    "value": "Not tested yet. Choose Test connection to check the address and login.",
+    "description": "Settings > Integrations > NZBGet page. Status line: the address is set but not tried yet."
+  },
+  "nzbget.status_testing": {
+    "value": "Checking… Asking NZBGet for its version.",
+    "description": "Settings > Integrations > NZBGet page. Status line while NZBGet is being asked."
+  },
+  "nzbget.status_connected": {
+    "value": "Connected · NZBGet {version}. Download progress and time left now update live.",
+    "description": "Settings > Integrations > NZBGet page. Status line when NZBGet answered. {version} is NZBGet's version number.",
+    "args": {
+      "version": "str"
+    }
+  },
+  "nzbget.status_unreachable": {
+    "value": "Can't reach NZBGet. No answer from that address. Check it and that this TV is on the same network.",
+    "description": "Settings > Integrations > NZBGet page. Status line when nothing answered at the address."
+  },
+  "nzbget.status_bad_login": {
+    "value": "NZBGet refused the login. The address answers, but the user name or password is wrong.",
+    "description": "Settings > Integrations > NZBGet page. Status line when NZBGet answered that the user name or password is wrong."
+  },
+  "nzbget.status_not_nzbget": {
+    "value": "That is not NZBGet. The address answers, but not like NZBGet. Check the address.",
+    "description": "Settings > Integrations > NZBGet page. Status line when the address answers, but not like NZBGet."
+  },
+  "nzbget.problem_scheme": {
+    "value": "The address must start with https:// or http://.",
+    "description": "Settings > Integrations > NZBGet page. Status line when the typed address does not start with http:// or https://."
+  },
+  "nzbget.problem_host": {
+    "value": "That is not a valid address.",
+    "description": "Settings > Integrations > NZBGet page. Status line when the typed address is not a valid web address."
+  },
+  "nzbget.problem_plaintext": {
+    "value": "Plain http:// is only for addresses on your home network. Use https:// for any other.",
+    "description": "Settings > Integrations > NZBGet page. Status line when a plain http:// address points outside the home network."
+  },
+  "nzbget.problem_username": {
+    "value": "That is not a valid user name.",
+    "description": "Settings > Integrations > NZBGet page. Status line when the typed user name cannot be used."
+  },
+  "nzbget.problem_password": {
+    "value": "That is not a valid password.",
+    "description": "Settings > Integrations > NZBGet page. Status line when the typed password cannot be used."
+  }
+}

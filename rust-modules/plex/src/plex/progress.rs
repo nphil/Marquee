@@ -18,14 +18,26 @@
 //! Seerr last synced it (about once a minute) and is used when no app is linked or the app is
 //! unreachable.
 //!
+//! **Live numbers from NZBGet.** Radarr and Sonarr read NZBGet about once a minute, so their numbers move in
+//! steps. While a title is downloading and NZBGet is linked (an optional add-on, [`super::nzbget`]), the page
+//! also asks NZBGet itself every [`NZB_EVERY_MS`] and takes the size, the bytes left and the rate from it. The
+//! match is by exact id only: a queue record's `downloadId` is the `drone` parameter Radarr and Sonarr gave
+//! NZBGet (its `NZBID` when it has none), so a season pack is one download. The time left is the bytes left
+//! over NZBGet's rate and is given only while that download is the only one running and the rate is above
+//! zero; it is never taken from the apps' own `timeleft`, which is an older reading. Radarr and Sonarr stay the
+//! source of the stage, the import and the lookups; NZBGet only refines the stages the client decides (queued,
+//! downloading, paused, finishing). An answer older than [`NZB_STALE_MS`], or an NZBGet that does not answer,
+//! leaves the apps' numbers as they were.
+//!
 //! The module is pure but for [`run_arr`] / [`run_list`], which take the apps' [`ArrTransport`]; the
 //! [`Tracker`] is the page's state machine and is driven by the frame clock, so its tests need no
 //! sleeps. At most one call is outstanding per tracker and nothing is asked while the page is hidden.
 
 use super::arr::{Arr, ArrError, Transport as ArrTransport};
 use super::bazarr::{int, text};
+use super::nzbget::{NzbError, NzbGet, Phase, Transport as NzbTransport, View as NzbView};
 use super::seerr::{Have, Kind};
-use super::session::{ArrKind, ArrLink};
+use super::session::{ArrKind, ArrLink, NzbGetLink};
 use serde_json::Value;
 
 // ---- what is known -------------------------------------------------------------------------------
@@ -118,7 +130,10 @@ pub struct Download {
     pub seasons: Vec<u32>,
     /// The download client as the app names it ("NZBGet").
     pub client: String,
-    identified: bool,
+    /// The app's id for this download (`downloadId`): the id its download client knows it by too.
+    id: Option<String>,
+    /// The record says a torrent client has it, so NZBGet does not.
+    torrent: bool,
 }
 
 impl Download {
@@ -191,9 +206,56 @@ impl Download {
             .or_else(|| number(rec, "seasonNumber"))
             .into_iter()
             .collect();
-        let identified = rec.get("downloadId").and_then(Value::as_str).is_some_and(|id| !id.is_empty());
-        Download { stage, size, left, eta_s, seasons, client: text(rec, "downloadClient"), identified }
+        let id = rec.get("downloadId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
+        let torrent = text(rec, "protocol") == "torrent";
+        Download { stage, size, left, eta_s, seasons, client: text(rec, "downloadClient"), id, torrent }
     }
+}
+
+impl Download {
+    /// NZBGet may hold this one: it has an id, is not for a torrent client, and is waiting, running or
+    /// paused (what a fresher reading can change). Nothing is asked of NZBGet for any other.
+    fn asks_nzbget(&self) -> bool {
+        self.id.is_some() && !self.torrent && matches!(self.stage, Stage::Queued | Stage::Downloading | Stage::Paused)
+    }
+
+    /// This download as NZBGet reads it, when NZBGet holds one with exactly this id: its size, bytes left and
+    /// the time left from its rate. The stage stays the app's unless the client's own state moves it
+    /// (paused, running, every byte in); a gap between two files is not shown as a wait.
+    fn live(&self, view: &NzbView) -> Option<Download> {
+        if self.torrent {
+            return None;
+        }
+        let read = view.reading(self.id.as_deref()?)?;
+        let stage = match (self.stage, read.phase) {
+            (Stage::Queued | Stage::Downloading | Stage::Paused | Stage::Finishing, Phase::Paused) => Stage::Paused,
+            (Stage::Queued | Stage::Downloading | Stage::Paused | Stage::Finishing, Phase::Downloading) if read.left == 0 => Stage::Finishing,
+            (Stage::Queued | Stage::Downloading | Stage::Paused | Stage::Finishing, Phase::Downloading) => Stage::Downloading,
+            (Stage::Paused | Stage::Finishing, Phase::Queued) => Stage::Queued,
+            (stage, _) => stage,
+        };
+        let eta_s = read.eta_s.filter(|_| stage == Stage::Downloading);
+        Some(Download { stage, size: read.size, left: Some(read.left), eta_s, ..self.clone() })
+    }
+}
+
+/// `downloads` with NZBGet's numbers where its last answer holds the download, and whether it held every
+/// one. `None` when there is no fresh answer or it holds none of them.
+fn live_downloads(t: &Tracker, downloads: &[Download]) -> Option<(bool, Vec<Download>)> {
+    let fresh = t.slots[at(Step::Nzb)].at.is_some_and(|a| t.now.wrapping_sub(a) <= NZB_STALE_MS);
+    let view = t.nzb.as_ref().filter(|_| fresh)?;
+    let mut held = 0;
+    let live: Vec<Download> = downloads
+        .iter()
+        .map(|d| match d.live(view) {
+            Some(live) => {
+                held += 1;
+                live
+            }
+            None => d.clone(),
+        })
+        .collect();
+    (held > 0).then_some((held == live.len(), live))
 }
 
 fn text_of<'a>(rec: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -247,7 +309,7 @@ fn sum<'a>(downloads: impl IntoIterator<Item = &'a Download>) -> Option<Sum> {
     let mut size = u128::from(first.size);
     let mut left = u128::from(first.left.unwrap_or(first.size));
     let mut sized = first.left.is_some_and(|n| first.size > 0 && n <= first.size);
-    let mut identified = first.identified;
+    let mut identified = first.id.is_some();
     let mut eta_s = first.eta_s;
     for d in entries {
         if d.stage.rank() < stage.rank() {
@@ -255,7 +317,7 @@ fn sum<'a>(downloads: impl IntoIterator<Item = &'a Download>) -> Option<Sum> {
         }
         size += u128::from(d.size);
         left += u128::from(d.left.unwrap_or(d.size));
-        identified &= d.identified;
+        identified &= d.id.is_some();
         sized &= identified && d.left.is_some_and(|n| d.size > 0 && n <= d.size);
         // Individual estimates do not say how several jobs overlap or wait for one another.
         eta_s = None;
@@ -411,6 +473,8 @@ pub enum Step {
     Lookup,
     /// The title's queue in Radarr/Sonarr.
     Queue,
+    /// NZBGet's own queue and rate, for the downloads of the title's queue it can be asked about.
+    Nzb,
 }
 
 /// One call the page asks the driver to make, with everything it needs: the driver keeps no state.
@@ -424,6 +488,8 @@ pub struct Order {
     pub arr_id: Option<i64>,
     /// The show's TheTVDB id, once Seerr said it (a show's lookup).
     pub tvdb: Option<u32>,
+    /// The download ids to look for in NZBGet (the nzb step), exact.
+    pub ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -432,6 +498,7 @@ pub enum Answer {
     /// `None` when the app does not hold the title.
     Lookup(Option<Held>),
     Queue(Vec<Download>),
+    Nzb(NzbView),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,7 +558,19 @@ pub fn run_arr<T: ArrTransport>(link: &ArrLink, http: &T, order: &Order) -> Outc
                 rec.get(owner).and_then(Value::as_i64).is_none_or(|owner| owner == id)
             }))))
         }
-        Step::Seerr => Err(Fail::Failed),
+        Step::Seerr | Step::Nzb => Err(Fail::Failed),
+    }
+}
+
+/// NZBGet's side of a title's downloads: the ones in `order.ids`, with the server's rate.
+pub fn run_nzb<T: NzbTransport>(link: &NzbGetLink, http: &T, order: &Order) -> Outcome {
+    if !link.is_complete() {
+        return Err(Fail::NotSet);
+    }
+    match NzbGet::new(link, http).view(&order.ids) {
+        Ok(view) => Ok(Answer::Nzb(view)),
+        Err(NzbError::Refused) => Err(Fail::Refused),
+        Err(_) => Err(Fail::Failed),
     }
 }
 
@@ -543,6 +622,10 @@ const RETRY_MS: [u32; 5] = [5_000, 10_000, 20_000, 40_000, 60_000];
 const QUEUE_STALE_MS: u32 = 20_000;
 /// Seerr syncs the apps' queues about once a minute, so its copy is as old as that plus our read.
 const SEERR_STALE_MS: u32 = 150_000;
+/// How often NZBGet is asked while a download of the title is waiting or running.
+const NZB_EVERY_MS: u32 = 2_500;
+/// An NZBGet answer this old is no longer used: it is four asks, so a couple were missed.
+const NZB_STALE_MS: u32 = 10_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
@@ -568,7 +651,8 @@ pub struct Tracker {
     seerr: Option<SeerrView>,
     held: Option<Option<Held>>,
     queue: Option<Vec<Download>>,
-    slots: [Slot; 3],
+    nzb: Option<NzbView>,
+    slots: [Slot; 4],
 }
 
 fn at(step: Step) -> usize {
@@ -576,6 +660,7 @@ fn at(step: Step) -> usize {
         Step::Seerr => 0,
         Step::Lookup => 1,
         Step::Queue => 2,
+        Step::Nzb => 3,
     }
 }
 
@@ -583,7 +668,7 @@ impl Tracker {
     /// A tracker for `key`. `gen` tells this page's answers from an earlier tracker's; it is shown
     /// from the first frame it is ticked.
     pub fn new(key: Key, gen: u32) -> Self {
-        Self { key, gen, now: 0, visible: true, out: None, seerr: None, held: None, queue: None, slots: [Slot::default(); 3] }
+        Self { key, gen, now: 0, visible: true, out: None, seerr: None, held: None, queue: None, nzb: None, slots: [Slot::default(); 4] }
     }
 
     pub fn key(&self) -> Key {
@@ -622,6 +707,7 @@ impl Tracker {
             Step::Seerr => true,
             Step::Lookup => self.key.kind == Kind::Movie || self.seerr.as_ref().is_some_and(|s| s.tvdb.is_some()),
             Step::Queue => matches!(self.held, Some(Some(_))),
+            Step::Nzb => self.queue.as_ref().is_some_and(|q| q.iter().any(Download::asks_nzbget)),
         }
     }
 
@@ -637,7 +723,7 @@ impl Tracker {
             }
             self.out = None;
         }
-        let step = [Step::Seerr, Step::Lookup, Step::Queue]
+        let step = [Step::Seerr, Step::Lookup, Step::Queue, Step::Nzb]
             .into_iter()
             .filter(|s| self.ready(*s) && due(self.slots[at(*s)].due, now))
             .min_by_key(|s| std::cmp::Reverse(now.wrapping_sub(self.slots[at(*s)].due)))?;
@@ -650,6 +736,7 @@ impl Tracker {
             step,
             arr_id: self.held.as_ref().and_then(|h| h.as_ref()).map(|h| h.id),
             tvdb: self.seerr.as_ref().and_then(|s| s.tvdb),
+            ids: if step == Step::Nzb { self.queue.iter().flatten().filter(|d| d.asks_nzbget()).filter_map(|d| d.id.clone()).collect() } else { Vec::new() },
         })
     }
 
@@ -704,6 +791,7 @@ impl Tracker {
                         self.held = Some(held);
                     }
                     Answer::Queue(downloads) => self.queue = Some(downloads),
+                    Answer::Nzb(view) => self.nzb = Some(view),
                 }
                 self.reschedule();
                 true
@@ -722,7 +810,7 @@ impl Tracker {
             _ => (30_000, 60_000, 60_000),
         };
         let seerr = if arr || stage.is_none_or(Stage::settled) { seerr } else { 15_000 };
-        for (step, every) in [(Step::Queue, queue), (Step::Lookup, lookup), (Step::Seerr, seerr)] {
+        for (step, every) in [(Step::Queue, queue), (Step::Lookup, lookup), (Step::Seerr, seerr), (Step::Nzb, NZB_EVERY_MS)] {
             let slot = &mut self.slots[at(step)];
             if slot.fails == 0 && slot.at == Some(self.now) {
                 slot.due = self.now.wrapping_add(every);
@@ -774,6 +862,8 @@ pub enum Trouble {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Arr(ArrKind),
+    /// The numbers are NZBGet's own, read a moment ago; the stage is still the app's.
+    NzbGet,
     Seerr,
 }
 
@@ -853,7 +943,7 @@ fn build(t: &Tracker) -> Snapshot {
         trouble: None,
     };
     let kind = arr_of(t.key.kind);
-    let [seerr_slot, lookup_slot, queue_slot] = t.slots;
+    let [seerr_slot, lookup_slot, queue_slot, _] = t.slots;
     for (slot, who) in [(queue_slot, Who::Arr(kind)), (lookup_slot, Who::Arr(kind)), (seerr_slot, Who::Seerr)] {
         if snap.trouble.is_none() && slot.fails > 0 {
             snap.trouble = Some(if slot.failed == Some(Fail::Refused) { Trouble::Refused(who) } else { Trouble::Unreachable(who) });
@@ -870,6 +960,11 @@ fn build(t: &Tracker) -> Snapshot {
         (Some(q), seerr) if arr_fresh || seerr.is_none() || !seerr_older => (q.as_slice(), Some(Origin::Arr(kind)), arr_age, QUEUE_STALE_MS),
         (_, Some(s)) => (s.downloads.as_slice(), Some(Origin::Seerr), seerr_age, SEERR_STALE_MS),
         (_, None) => (&[], None, None, 0),
+    };
+    let merged = (origin == Some(Origin::Arr(kind)) && arr_fresh).then(|| live_downloads(t, downloads)).flatten();
+    let (downloads, origin) = match &merged {
+        Some((all, live)) => (live.as_slice(), if *all { Some(Origin::NzbGet) } else { origin }),
+        None => (downloads, origin),
     };
     snap.from = origin;
     snap.stale = age.is_some_and(|a| a > limit);
@@ -938,7 +1033,7 @@ fn build(t: &Tracker) -> Snapshot {
         }
     }
     numbers.sort_unstable();
-    let unidentified = downloads.len() > 1 && downloads.iter().any(|d| !d.identified);
+    let unidentified = downloads.len() > 1 && downloads.iter().any(|d| d.id.is_none());
     for number in numbers {
         let has_pack = downloads.iter().any(|d| d.seasons.len() > 1 && d.seasons.contains(&number));
         let counts = known_held.and_then(|h| h.seasons.iter().find(|s| s.number == number)).map(|s| (s.have, s.total));
