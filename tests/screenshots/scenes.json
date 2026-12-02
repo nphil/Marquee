@@ -335,7 +335,7 @@
     },
     {
       "name": "download-hero",
-      "state": "Tears of Steel mid-download: the Download button reads Downloading and its accent fill is the progress, with the info segment joined at its end.",
+      "state": "Tears of Steel mid-download: the Download button reads Downloading and its accent fill is the progress, with the info segment joined at its end and no other progress text on the page.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "timeout_s": 420,

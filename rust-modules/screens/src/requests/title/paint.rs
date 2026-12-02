@@ -88,7 +88,7 @@ fn details_segment(p: Painter, seg: Rect, whole: Option<Rect>, hot: bool) {
 }
 
 pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: Sent, trailer_failed: bool,
-    look: super::hero_trailer::Look, fill: f32, progress: Option<&super::super::progress_text::Lines>, measure: &dyn Measure) {
+    look: super::hero_trailer::Look, fill: f32, in_flight: bool, measure: &dyn Measure) {
     let page = &ready.page;
     let title = &page.detail.title;
     let info = &page.detail.info;
@@ -139,11 +139,11 @@ pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: 
     let mut y = top + ACTION_Y - space::MD;
     let note = if trailer_failed { Some(msg::requests_trailer_failed()) } else { match sent {
         Sent::Sending => Some(msg::requests_sending()),
-        Sent::Done if progress.is_none() => Some(msg::requests_sent()),
+        Sent::Done if !in_flight => Some(msg::requests_sent()),
         Sent::Failed(e) => Some(crate::registry::seerr_error_text(e)),
         _ => None,
     }};
-    for note in [note, progress.and_then(|l| l.note.as_deref()), progress.and_then(|l| l.detail.as_deref()), progress.map(|l| l.headline.as_str())].into_iter().flatten() {
+    if let Some(note) = note {
         y -= about::LEAD;
         line(p, note, size::CAPTION, theme::TEXT_PRIMARY, Rect::new(MARGIN_X, y, hero::TEXT_W, about::LEAD), measure);
     }

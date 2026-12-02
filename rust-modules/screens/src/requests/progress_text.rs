@@ -1,4 +1,4 @@
-//! The words of a request's progress, from a [`Snapshot`]: the status lines under a title's hero,
+//! The words of a request's progress, from a [`Snapshot`]: the lines of a title's details sheet,
 //! the short word on a season, and the chip on the viewer's own requests. Only what a source
 //! reported is said; a part nothing reported is left out, never worded as a guess.
 use super::cards::badge_word;
@@ -7,7 +7,7 @@ use plx_plex::plex::progress::{self, Origin, SeasonRow, Snapshot, Stage, Trouble
 use plx_plex::plex::seerr::{Badge, Kind};
 use std::borrow::Cow;
 
-/// What a title's page says about its progress.
+/// What a title's details sheet says about its progress.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Lines {
     /// The stage, with the percent while bytes are in play: "Downloading · 42%".

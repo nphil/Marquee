@@ -147,7 +147,6 @@ pub struct TitleScreen {
     tracker: Tracker,
     progress_at: u32,
     snapshot: Option<Snapshot>,
-    progress: Option<progress_text::Lines>,
     season_progress: Vec<(u32, shelves::SeasonProgress)>,
     /// What the Download button says, from the progress stage.
     flight: download::Flight,
@@ -169,7 +168,7 @@ impl TitleScreen {
             load: Load::Loading, sent: Sent::Idle, picked: Vec::new(), stills: Vec::new(),
             trailer_pending: false, trailer_failed: false, trailer: hero_trailer::HeroTrailer::new(),
             tracker: Tracker::new(progress::Key { kind, tmdb }, entry.0), progress_at: 0,
-            snapshot: None, progress: None, season_progress: Vec::new(),
+            snapshot: None, season_progress: Vec::new(),
             flight: download::Flight::None, fill: download::Fill::default(), sheet: download::Sheet::default(), sheet_lines: Vec::new(),
             visible: true, scores: Vec::new(),
         }
@@ -229,12 +228,11 @@ impl TitleScreen {
         let snapshot = self.tracker.snapshot();
         self.apply(snapshot)
     }
-    /// Take what the sources now say: the headline, the seasons, the button's label and fill, and the
+    /// Take what the sources now say: the seasons, the button's label and fill, and the
     /// sheet's rows while it is open. True when anything on screen may differ.
     fn apply(&mut self, snapshot: Snapshot) -> bool {
         if self.snapshot.as_ref() == Some(&snapshot) { return false; }
         let was_empty = self.season_progress.is_empty();
-        self.progress = progress_text::lines(&snapshot, self.kind);
         self.season_progress = snapshot.seasons.iter().map(|row| (row.number, shelves::SeasonProgress::new(row))).collect();
         if was_empty != self.season_progress.is_empty() { self.revision += 1; }
         let flight = download::flight(snapshot.stage);
@@ -709,7 +707,7 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
         match k {
             Sec::Hero => {
                 let look = self.trailer.look();
-                paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, look, self.fill.shown(), self.progress.as_ref(), f.cx.measure);
+                paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, look, self.fill.shown(), self.flight != download::Flight::None, f.cx.measure);
                 // The video plane fills the screen behind a transparent page; below the hero the
                 // page's own ground has to cover it.
                 let below = (r.y + paint::HERO_H).max(0.0);
