@@ -1,0 +1,15 @@
+[
+  {
+    "id": 14,
+    "name": "Top Watched Movies of The Week / >60",
+    "slug": "top-watched-movies-of-the-week",
+    "description": "",
+    "mediatype": "movie",
+    "items": 33,
+    "movies": 33,
+    "shows": 0,
+    "private": false,
+    "dynamic": true,
+    "user_name": "owner"
+  }
+]

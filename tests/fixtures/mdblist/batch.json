@@ -1,0 +1,260 @@
+[
+  {
+    "title": "The Godfather",
+    "year": 1972,
+    "type": "movie",
+    "ids": {
+      "imdb": "tt0068646",
+      "trakt": 196,
+      "tmdb": 238,
+      "tvdb": 275,
+      "mal": null,
+      "mdblist": "a2d7"
+    },
+    "ratings": [
+      {
+        "source": "imdb",
+        "value": 9.2,
+        "score": 92,
+        "votes": 2275477,
+        "url": 117
+      },
+      {
+        "source": "metacritic",
+        "value": 100,
+        "score": 100,
+        "votes": 16,
+        "url": "/the-godfather"
+      },
+      {
+        "source": "metacriticuser",
+        "value": 9.2,
+        "score": 92.0,
+        "votes": 4682,
+        "url": null
+      },
+      {
+        "source": "trakt",
+        "value": 88,
+        "score": 88,
+        "votes": 36167,
+        "url": null
+      },
+      {
+        "source": "tomatoes",
+        "value": 97,
+        "score": 97,
+        "votes": 155,
+        "url": "/m/the_godfather",
+        "fresh": 1
+      },
+      {
+        "source": "popcorn",
+        "value": 98,
+        "score": 98,
+        "votes": 250000,
+        "url": "/m/the_godfather"
+      },
+      {
+        "source": "tmdb",
+        "value": 86,
+        "score": 86,
+        "votes": 24087,
+        "url": null
+      },
+      {
+        "source": "letterboxd",
+        "value": 9.0,
+        "score": 90,
+        "votes": 3073435,
+        "url": "/film/the-godfather/"
+      },
+      {
+        "source": "rogerebert",
+        "value": 4.0,
+        "score": null,
+        "votes": null,
+        "url": "the-godfather-1972"
+      },
+      {
+        "source": "myanimelist",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      }
+    ]
+  },
+  {
+    "title": "Railway Station",
+    "year": 1980,
+    "type": "movie",
+    "ids": {
+      "imdb": "tt0080668",
+      "trakt": 93,
+      "tmdb": 125,
+      "tvdb": 83017,
+      "mal": null,
+      "mdblist": "chlu"
+    },
+    "ratings": [
+      {
+        "source": "imdb",
+        "value": 6.4,
+        "score": 64,
+        "votes": 752,
+        "url": 5000
+      },
+      {
+        "source": "metacritic",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": "/dworzec"
+      },
+      {
+        "source": "metacriticuser",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "trakt",
+        "value": 55,
+        "score": 55,
+        "votes": 18,
+        "url": null
+      },
+      {
+        "source": "tomatoes",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": "/m/railway_station",
+        "fresh": 0
+      },
+      {
+        "source": "popcorn",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": "/m/railway_station"
+      },
+      {
+        "source": "tmdb",
+        "value": 47,
+        "score": 47,
+        "votes": 35,
+        "url": null
+      },
+      {
+        "source": "letterboxd",
+        "value": 6.8,
+        "score": 68,
+        "votes": 1861,
+        "url": "/film/railway-station/"
+      },
+      {
+        "source": "rogerebert",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "myanimelist",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      }
+    ]
+  },
+  {
+    "title": "Das Dorf der Freundschaft",
+    "year": 2001,
+    "type": "movie",
+    "ids": {
+      "imdb": null,
+      "trakt": null,
+      "tmdb": 190,
+      "tvdb": null,
+      "mal": null,
+      "mdblist": "lcac"
+    },
+    "ratings": [
+      {
+        "source": "imdb",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": 5000
+      },
+      {
+        "source": "metacritic",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "metacriticuser",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "trakt",
+        "value": 70,
+        "score": 70,
+        "votes": 9,
+        "url": null
+      },
+      {
+        "source": "tomatoes",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null,
+        "fresh": 0
+      },
+      {
+        "source": "popcorn",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "tmdb",
+        "value": 90,
+        "score": 90,
+        "votes": 2,
+        "url": null
+      },
+      {
+        "source": "letterboxd",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "rogerebert",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      },
+      {
+        "source": "myanimelist",
+        "value": null,
+        "score": null,
+        "votes": null,
+        "url": null
+      }
+    ]
+  }
+]

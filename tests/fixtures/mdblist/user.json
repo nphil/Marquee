@@ -1,0 +1,30 @@
+{
+  "api_requests": 1000,
+  "api_requests_count": 11,
+  "user_id": 1,
+  "username": "viewer",
+  "name": "Viewer",
+  "date_joined": "2026-01-01T00:00:00.000Z",
+  "patron_status": null,
+  "patreon_pledge": null,
+  "reward_tier": 0,
+  "is_supporter": false,
+  "supporter_source": [],
+  "plan": "Free",
+  "limits": {
+    "lists": 4,
+    "lists_items": 10000,
+    "external_lists": 1,
+    "ai_lists": 0,
+    "catalog_queries": 4,
+    "favorite_people": 20,
+    "catalog_queries_used": 0,
+    "catalog_queries_remaining": 4,
+    "catalog_queries_first_expires_at": null
+  },
+  "rate_limit": 1000,
+  "rate_limit_remaining": 999,
+  "rate_limit_reset": 1796169600,
+  "auth_method": "apikey",
+  "name_style": ""
+}

@@ -1,0 +1,54 @@
+{
+  "movies": [
+    {
+      "id": 803796,
+      "rank": 250,
+      "title": "KPop Demon Hunters",
+      "release_year": 2025,
+      "mediatype": "movie",
+      "ids": {
+        "mdblist": "2n4ho",
+        "imdb": "tt14205554",
+        "tmdb": 803796,
+        "tvdb": 344262
+      },
+      "language": "en"
+    },
+    {
+      "id": 899112,
+      "rank": 500,
+      "title": "Violent Night",
+      "release_year": 2022,
+      "mediatype": "movie",
+      "ids": {
+        "mdblist": "2ueeq",
+        "imdb": "tt12003946",
+        "tmdb": 899112,
+        "tvdb": 340113
+      },
+      "language": "en"
+    },
+    {
+      "id": 466272,
+      "rank": 1000,
+      "title": "Once Upon a Time in... Hollywood",
+      "release_year": 2019,
+      "mediatype": "movie",
+      "ids": {
+        "mdblist": "1h62",
+        "imdb": "tt7131622",
+        "tmdb": 466272,
+        "tvdb": 12999
+      },
+      "language": "en"
+    }
+  ],
+  "shows": [],
+  "pagination": {
+    "limit": 3,
+    "offset": 0,
+    "total": 33,
+    "has_more": true,
+    "next_cursor": "eyJzIjogMTAwMH0="
+  }
+}

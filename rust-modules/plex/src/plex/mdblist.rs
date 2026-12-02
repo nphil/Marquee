@@ -190,9 +190,9 @@ fn positive(entry: &Value, key: &str) -> Option<f64> {
     (n.is_finite() && n > 0.0).then_some(n)
 }
 
-/// A 0-100 score: the entry's `value` when that is one, else its normalised `score`.
+/// A 0-100 score: the entry's normalised `score`, else its `value` when that is out of a hundred.
 fn percent(entry: &Value) -> Option<u8> {
-    [positive(entry, "value"), positive(entry, "score")]
+    [positive(entry, "score"), positive(entry, "value")]
         .into_iter()
         .flatten()
         .find(|n| *n <= 100.0)
@@ -210,23 +210,18 @@ impl Ratings {
         let Some(entries) = media.get("ratings").and_then(Value::as_array) else { return ratings };
         for entry in entries {
             match entry.get("source").and_then(Value::as_str).unwrap_or("") {
-                // `value` is the stars out of ten, `score` the same out of a hundred.
+                // `score` is the stars out of ten times ten: 8.6 is 86.
                 "imdb" => {
-                    ratings.imdb = positive(entry, "value")
-                        .filter(|n| *n <= 10.0)
-                        .map(tenths)
-                        .or_else(|| positive(entry, "score").filter(|n| *n <= 100.0).map(|n| n.round() as u16))
+                    ratings.imdb = positive(entry, "score")
+                        .filter(|n| *n <= 100.0)
+                        .map(|n| n.round() as u16)
+                        .or_else(|| positive(entry, "value").filter(|n| *n <= 10.0).map(tenths))
                 }
                 "tomatoes" => ratings.tomatoes = percent(entry),
                 "popcorn" | "tomatoesaudience" => ratings.audience = percent(entry),
                 "metacritic" => ratings.metacritic = percent(entry),
-                // `value` is out of five stars.
-                "letterboxd" => {
-                    ratings.letterboxd = positive(entry, "value")
-                        .filter(|n| *n <= 5.0)
-                        .map(|n| (n * 20.0).round() as u8)
-                        .or_else(|| positive(entry, "score").filter(|n| *n <= 100.0).map(|n| n.round() as u8))
-                }
+                // Only `score` reads the same in every answer: `value` is out of ten in a batch and out of five in a single title's.
+                "letterboxd" => ratings.letterboxd = positive(entry, "score").filter(|n| *n <= 100.0).map(|n| n.round() as u8),
                 _ => {}
             }
         }
@@ -340,11 +335,11 @@ pub struct ListItem {
 /// Titles a list call answers at once: MDBList's own largest.
 pub const LIST_CHUNK: u32 = 1000;
 
-/// One call's titles of a list, in the list's order, and where the next call goes on.
+/// One call's titles of a list, in the list's order, and the offset the next call goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListPage {
     pub items: Vec<ListItem>,
-    pub next: Option<String>,
+    pub next: Option<u32>,
 }
 
 /// What MDBList says about the key's owner.
@@ -516,6 +511,8 @@ impl<'a, T: Transport> Mdblist<'a, T> {
         match reply.status {
             200..=299 => serde_json::from_slice(&reply.body).map_err(|_| MdbError::NotMdblist),
             401 => Err(MdbError::BadKey),
+            // MDBList refuses an unknown key with a 403 and {"error":"Invalid API key"}; any other 403 is the account's or the site's own refusal.
+            403 if body_says(&reply.body, "api key") => Err(MdbError::BadKey),
             403 => Err(MdbError::Forbidden),
             404 => Err(MdbError::NotFound),
             429 => {
@@ -570,20 +567,15 @@ impl<'a, T: Transport> Mdblist<'a, T> {
         Ok(ListInfo { name })
     }
 
-    /// One call's titles of a list, from the start or from `cursor` (the `next` of the call before).
-    pub fn list_items(&self, list: &ListRef, cursor: Option<&str>) -> Result<ListPage, MdbError> {
-        let mut path = format!("{}/items?limit={LIST_CHUNK}", list.path());
-        if let Some(cursor) = cursor {
-            path.push_str("&cursor=");
-            path.push_str(&enc(cursor));
-        }
-        let v = self.get(path)?;
+    /// One call's titles of a list, from title number `offset` on (the `next` of the call before).
+    pub fn list_items(&self, list: &ListRef, offset: u32) -> Result<ListPage, MdbError> {
+        let v = self.get(format!("{}/items?limit={LIST_CHUNK}&offset={offset}", list.path()))?;
         if !v.is_object() {
             return Err(MdbError::NotMdblist);
         }
+        let entries = |key: &str| v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         let side = |key: &str, kind: Kind| -> Vec<(i64, ListItem)> {
-            let Some(entries) = v.get(key).and_then(Value::as_array) else { return Vec::new() };
-            entries
+            entries(key)
                 .iter()
                 .enumerate()
                 .filter_map(|(at, entry)| {
@@ -597,12 +589,10 @@ impl<'a, T: Transport> Mdblist<'a, T> {
         let mut items = side("movies", Kind::Movie);
         items.extend(side("shows", Kind::Tv));
         items.sort_by_key(|(rank, _)| *rank);
-        let next = v
-            .get("next_cursor")
-            .or_else(|| v.get("pagination").and_then(|p| p.get("next_cursor")))
-            .and_then(Value::as_str)
-            .filter(|cursor| !cursor.is_empty())
-            .map(str::to_owned);
+        // The offset counts every entry the call answered, also one without a TMDB id.
+        let answered = u32::try_from(entries("movies").len() + entries("shows").len()).unwrap_or(u32::MAX);
+        let more = v.get("pagination").and_then(|p| p.get("has_more")).and_then(Value::as_bool).unwrap_or(false);
+        let next = (more && answered > 0).then(|| offset.saturating_add(answered));
         Ok(ListPage { items: items.into_iter().map(|(_, item)| item).collect(), next })
     }
 }
@@ -679,18 +669,18 @@ mod tests {
 
     #[test]
     fn ratings_read_each_source_on_its_own_scale() {
-        let media: Value = serde_json::from_str(
-            r#"{"tmdbid":603,"ratings":[
-                {"source":"imdb","value":8.7,"score":87,"votes":2000000},
-                {"source":"tomatoes","value":83,"score":83},
-                {"source":"popcorn","value":85,"score":85},
-                {"source":"metacritic","value":73,"score":73},
-                {"source":"letterboxd","value":4.1,"score":82},
-                {"source":"tmdb","value":82,"score":82}]}"#,
-        )
-        .unwrap();
-        let r = Ratings::of(&media);
-        assert_eq!((r.imdb, r.tomatoes, r.audience, r.metacritic, r.letterboxd), (Some(87), Some(83), Some(85), Some(73), Some(82)));
+        let batch: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/mdblist/batch.json")).unwrap();
+        let found = |at: usize| Ratings::of(&batch[at]);
+        let full = found(0);
+        assert_eq!((full.imdb, full.tomatoes, full.audience, full.metacritic, full.letterboxd), (Some(92), Some(97), Some(98), Some(100), Some(90)));
+        // Sources without a score are null, and a title may have only some of them.
+        let part = found(1);
+        assert_eq!((part.imdb, part.tomatoes, part.audience, part.metacritic, part.letterboxd), (Some(64), None, None, None, Some(68)));
+        assert!(found(2).is_empty());
+        // Letterboxd's `value` is out of five in a single title's answer: its `score` is the same in both.
+        let single: Value = serde_json::json!({"ratings":[{"source":"letterboxd","value":4.2,"score":84}]});
+        assert_eq!(Ratings::of(&single).letterboxd, Some(84));
+        assert_eq!(media_tmdb(&batch[0]), Some(238), "a batch answer names its title by ids.tmdb");
     }
 
     #[test]
@@ -700,7 +690,7 @@ mod tests {
                 {"source":"imdb","value":null,"score":null},
                 {"source":"tomatoes","value":0,"score":0},
                 {"source":"metacritic","value":730,"score":null},
-                {"source":"letterboxd","value":"x"}]}"#,
+                {"source":"letterboxd","score":"x"}]}"#,
         )
         .unwrap();
         assert!(Ratings::of(&media).is_empty());
@@ -759,7 +749,14 @@ mod tests {
 
     #[test]
     fn errors_map_to_plain_reasons_and_a_missing_key_never_leaves() {
-        let routes = [("/user", 401, "{}"), ("/lists/1", 403, "{}"), ("/lists/2", 404, "{}"), ("/lists/3", 500, "{}"), ("/lists/4", 200, "not json")];
+        let routes = [
+            ("/user", 403, r#"{"error":"Invalid API key"}"#),
+            ("/lists/1", 403, r#"{"title":"Error 1010: Access denied","cloudflare_error":true}"#),
+            ("/lists/2", 404, r#"{"error":"List Not found"}"#),
+            ("/lists/3", 500, "{}"),
+            ("/lists/4", 200, "not json"),
+            ("/lists/5", 401, "{}"),
+        ];
         let fake = Fake::new(&routes);
         let budget = Budget::new();
         let clock = AtomicU64::new(DAY);
@@ -771,6 +768,7 @@ mod tests {
         assert_eq!(list("2"), Err(MdbError::NotFound));
         assert_eq!(list("3"), Err(MdbError::Down));
         assert_eq!(list("4"), Err(MdbError::NotMdblist));
+        assert_eq!(list("5"), Err(MdbError::BadKey));
         let none = Mdblist::new("", &fake, &budget, &now);
         let before = fake.calls();
         assert_eq!(none.account(), Err(MdbError::NotSet));
@@ -825,30 +823,40 @@ mod tests {
 
     #[test]
     fn the_account_answer_names_the_key_owner_and_teaches_the_budget() {
-        let fake = Fake::new(&[("/user", 200, r#"{"username":"viewer","is_supporter":false,"api_requests":1000,"api_requests_count":120}"#), ("/lists/9", 200, r#"{"name":"Top"}"#)]);
+        let user = include_str!("../../../../tests/fixtures/mdblist/user.json");
+        let info = include_str!("../../../../tests/fixtures/mdblist/list_info.json");
+        let fake = Fake::new(&[("/user", 200, user), ("/lists/9", 200, info)]);
         let budget = Budget::new();
         let clock = AtomicU64::new(DAY);
         let now = at(&clock);
         let mdb = Mdblist::new("k", &fake, &budget, &now);
-        assert_eq!(mdb.account(), Ok(Account { name: "viewer".into(), daily: 1000, used: 120 }));
-        assert_eq!(budget.counted(DAY).1, 120, "MDBList's count is taken over when it is higher than this app's own");
-        assert_eq!(mdb.list_info(&ListRef::parse("9").unwrap()), Ok(ListInfo { name: "Top".into() }));
+        assert_eq!(mdb.account(), Ok(Account { name: "viewer".into(), daily: 1000, used: 11 }));
+        assert_eq!(budget.counted(DAY).1, 11, "MDBList's count is taken over when it is higher than this app's own");
+        assert_eq!(mdb.list_info(&ListRef::parse("9").unwrap()), Ok(ListInfo { name: "Top Watched Movies of The Week / >60".into() }));
     }
 
     #[test]
-    fn list_items_come_in_the_lists_own_order_across_movies_and_shows_with_the_next_cursor() {
-        let body = r#"{"movies":[{"id":11,"rank":1,"ids":{"tmdb":11}},{"id":12,"rank":3,"ids":{"tmdb":12}},{"id":0,"rank":9,"ids":{}}],
-                       "shows":[{"id":21,"rank":2,"ids":{"tmdb":21}}],"next_cursor":"abc"}"#;
-        let fake = Fake::new(&[("/lists/user/slug/items?limit=1000", 200, body), ("/lists/user/slug/items?limit=1000&cursor=abc", 200, r#"{"movies":[],"shows":[]}"#)]);
+    fn list_items_come_in_the_lists_own_order_across_movies_and_shows_and_page_by_offset() {
+        let real = include_str!("../../../../tests/fixtures/mdblist/list_items.json");
+        let mixed = r#"{"movies":[{"id":11,"rank":1,"ids":{"tmdb":11}},{"id":12,"rank":3,"ids":{"tmdb":12}},{"id":0,"rank":9,"ids":{}}],
+                        "shows":[{"id":21,"rank":2,"ids":{"tmdb":21}}],"pagination":{"has_more":true}}"#;
+        let fake = Fake::new(&[
+            ("/lists/9/items?limit=1000&offset=0", 200, real),
+            ("/lists/user/slug/items?limit=1000&offset=0", 200, mixed),
+            ("/lists/user/slug/items?limit=1000&offset=4", 200, r#"{"movies":[],"shows":[],"pagination":{"has_more":false}}"#),
+        ]);
         let budget = Budget::new();
         let clock = AtomicU64::new(DAY);
         let now = at(&clock);
         let mdb = Mdblist::new("k", &fake, &budget, &now);
+        let first = mdb.list_items(&ListRef::parse("9").unwrap(), 0).unwrap();
+        assert_eq!(first.items.iter().map(|i| i.tmdb).collect::<Vec<_>>(), [803796, 899112, 466272]);
+        assert_eq!(first.next, Some(3), "more is said to follow");
         let list = ListRef::parse("user/slug").unwrap();
-        let page = mdb.list_items(&list, None).unwrap();
+        let page = mdb.list_items(&list, 0).unwrap();
         assert_eq!(page.items, [ListItem { kind: Kind::Movie, tmdb: 11 }, ListItem { kind: Kind::Tv, tmdb: 21 }, ListItem { kind: Kind::Movie, tmdb: 12 }]);
-        assert_eq!(page.next.as_deref(), Some("abc"));
-        let last = mdb.list_items(&list, page.next.as_deref()).unwrap();
+        assert_eq!(page.next, Some(4), "the entry without a TMDB id still counts toward the offset");
+        let last = mdb.list_items(&list, page.next.unwrap()).unwrap();
         assert_eq!((last.items.len(), last.next), (0, None));
     }
 }
