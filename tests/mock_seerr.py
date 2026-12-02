@@ -61,6 +61,18 @@ LOW_VOTES = {"Coffee Run": 190, "Glass Half": 184, "Singularity": 178, "Seder-Ma
 DETAIL_KEYWORDS = [(10051, "heist"), (9728, "caper"), (207268, "neo-noir"), (12570, "whodunit"),
                    (4379, "time travel"), (7312, "road trip"), (10349, "survival"), (9672, "true story")]
 NO_KEYWORDS = ("movie", "Singularity")
+# The cast of these titles has headshots (TMDB lists only people with a picture), so the page shows a
+# Cast row and each bubble opens a person's page. The headshot is the film's own backdrop.
+HEADSHOTS = {("movie", "Tears of Steel")}
+# What every demo person is credited on, as (kind, title, part): a mix of titles held in Plex, asked
+# for, and unknown to the library, so a person's page shows its shelves in order.
+PERSON_CREDITS = [("movie", "Sintel", "Shaman"), ("movie", "Tears of Steel", "Barley"),
+                  ("tv", "Caminandes", "Narrator"), ("movie", "Spring", "Guest"), ("movie", "Hero", "Captain"),
+                  ("tv", "Hubblecast", "Presenter"), ("movie", "Coffee Run", "Barista"),
+                  ("movie", "Big Buck Bunny", "Voice")]
+PERSON_BIO = ("A stage and screen actor from the demo library. This text is fixture copy standing in for "
+              "TMDB's biography: it runs long enough to fill the first page of the person's About block, so "
+              "the page shows how a real biography is laid out beside the facts. ") * 3
 # Scores gaps: the movie answering `{}` and the one answering 404.
 NO_SCORES = ("movie", "Wing It!")
 NO_SCORES_404 = ("movie", "Seder-Masochism")
@@ -246,7 +258,8 @@ class SeerrFixture:
         body.update(genres=self._genre_objs(t), tagline=t.get("tagline", ""), status="Released",
                     externalIds={"imdbId": None, "tvdbId": t["tvdb"]},
                     credits={"cast": [{"id": 5000 + n, "name": c["name"], "character": c.get("role", ""),
-                                       "profilePath": None, "order": n}
+                                       "profilePath": f"/demo/{t['slug']}/backdrop.jpg" if (t["kind"], t["title"]) in HEADSHOTS else None,
+                                       "order": n}
                                       for n, c in enumerate(t.get("cast", []))],
                              "crew": [{"name": d, "job": "Director"} for d in t.get("directors", [])]},
                     relatedVideos=[], productionCompanies=[{"id": 1, "name": t.get("studio", "")}])
@@ -269,6 +282,33 @@ class SeerrFixture:
         if info:
             body["mediaInfo"] = info
         return body
+
+    def _person(self, pid):
+        """TMDB's person record for a headshot cast member, or None."""
+        for t in self.titles:
+            if (t["kind"], t["title"]) in HEADSHOTS:
+                for n, c in enumerate(t.get("cast", [])):
+                    if 5000 + n == pid:
+                        first, _, last = c["name"].partition(" ")
+                        return {"id": pid, "name": c["name"], "birthday": "1972-03-14", "deathday": None,
+                                "placeOfBirth": "Utrecht, Netherlands", "knownForDepartment": "Acting",
+                                "alsoKnownAs": [f"{first[0]}. {last}", c["name"].upper()],
+                                "biography": PERSON_BIO.strip(), "popularity": 12.5,
+                                "profilePath": f"/demo/{t['slug']}/backdrop.jpg"}
+        return None
+
+    def _person_credits(self, pid):
+        cast = []
+        for kind, title, part in PERSON_CREDITS:
+            t = self.by_title[(kind, title)]
+            row = self._row(t)
+            info = row.get("mediaInfo")
+            if info and info.get("ratingKey"):
+                info["mediaUrl"] = (f"https://app.plex.tv/desktop/#!/server/{self.lib.machine}/details"
+                                    f"?key=%2Flibrary%2Fmetadata%2F{info['ratingKey']}")
+            cast.append(dict(row, character=part, creditId=f"c{t['tmdb']}"))
+        director = dict(self._row(self.by_title[("movie", "Elephants Dream")]), job="Director", department="Directing")
+        return {"id": pid, "cast": cast, "crew": [director]}
 
     def _season(self, t, n):
         season = next((s for s in t["seasons"] if s["index"] == n), None)
@@ -457,6 +497,12 @@ class SeerrFixture:
         if m:
             t = self.by_key.get((m.group(1), int(m.group(2))))
             return _json(self._detail(t)) if t else _json({"message": "Not found"}, 404)
+        m = re.fullmatch(r"person/(\d+)(/combined_credits)?", rest)
+        if m:
+            pid = int(m.group(1))
+            if self._person(pid) is None:
+                return _json({"message": "Not found"}, 404)
+            return _json(self._person_credits(pid) if m.group(2) else self._person(pid))
         m = re.fullmatch(r"movie/(\d+)/ratingscombined", rest)
         if m:
             t = self.by_key.get(("movie", int(m.group(1))))

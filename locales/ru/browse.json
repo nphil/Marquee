@@ -126,9 +126,9 @@
   "browse.person.library_one": "В этой медиатеке: {titles}",
   "browse.person.library_both": "В этой медиатеке: {films} и {shows}",
   "browse.person.credits": {
-    "one": "{count} работа · Сначала новые.",
-    "few": "{count} работы · Сначала новые.",
-    "many": "{count} работ · Сначала новые.",
+    "one": "{count} работа · Сначала из вашей медиатеки, затем новые.",
+    "few": "{count} работы · Сначала из вашей медиатеки, затем новые.",
+    "many": "{count} работ · Сначала из вашей медиатеки, затем новые.",
     "other": "{count} работы · Сначала новые."
   },
   "browse.detail.seasons": {

@@ -124,8 +124,8 @@
   "browse.person.library_one": "{titles} en esta biblioteca",
   "browse.person.library_both": "{films} y {shows} en esta biblioteca",
   "browse.person.credits": {
-    "one": "{count} crédito · Más recientes primero.",
-    "many": "{count} créditos · Más recientes primero.",
+    "one": "{count} crédito · Primero tu biblioteca, luego lo más reciente.",
+    "many": "{count} créditos · Primero tu biblioteca, luego lo más reciente.",
     "other": "{count} créditos · Más recientes primero."
   },
   "browse.detail.seasons": {

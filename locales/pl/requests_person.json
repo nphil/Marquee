@@ -1,0 +1,16 @@
+{
+  "requests.person_born": "Urodzenie",
+  "requests.person_died": "Zgon",
+  "requests.person_known_for": "Dziedzina",
+  "requests.person_also_known": "Inne nazwy",
+  "requests.person_best_known": "Najbardziej znane",
+  "requests.person_credits": "Dorobek",
+  "requests.person_library": "W Twojej bibliotece",
+  "requests.person_aged": "{date} (wiek: {age})",
+  "requests.person_acting": "Aktorstwo",
+  "requests.person_directing": "Reżyseria",
+  "requests.person_writing": "Scenopisarstwo",
+  "requests.person_production": "Produkcja",
+  "requests.person_biography": "Biografia",
+  "requests.person_not_found": "TMDB nie ma danych o tej osobie."
+}

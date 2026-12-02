@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- OK on a cast or crew bubble of a Discover title opens that person's page: photo, name, born and known-for facts, biography, then the titles in the library, then the films and shows to request. Library titles open their library page, the others their Discover page, and Back returns to the same bubble. The library's own filmography page now lists library titles first, each group newest first, and its other titles open on Discover. Not yet checked on the TV.
 - Discover title pages play Plex's own trailer behind the title block once the page has settled, with sound unless Autoplay trailers is off. Up from the actions takes it full screen, Back returns, and moving down the page stops it. The Trailer button and the poster thumbnail at the top right are gone; the Videos shelf still opens YouTube.
 - The in-app contact text in all 11 languages, the README, PRIVACY, the docs and the nightly and release-candidate notes no longer point to GitHub Issues or Discussions, which are disabled.
 - Settings has an NZBGet page (off until an address is set; address, login, test, forget; `tools/import-bazarr-link.sh --app nzbget` provisions it). While a Discover title downloads, its progress and time left follow NZBGet every few seconds instead of Radarr's and Sonarr's once-a-minute view, matched by the download id they share; if NZBGet is unreachable the old numbers stay. Not yet checked on the TV.

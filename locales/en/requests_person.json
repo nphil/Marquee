@@ -1,0 +1,62 @@
+{
+  "requests.person_born": {
+    "value": "Born",
+    "description": "Requests area, a person's page. Label of the row with the date and place of birth. One short word."
+  },
+  "requests.person_died": {
+    "value": "Died",
+    "description": "Requests area, a person's page. Label of the row with the date of death. One short word."
+  },
+  "requests.person_known_for": {
+    "value": "Known for",
+    "description": "Requests area, a person's page. Label of the row that names the kind of work the person is known for, such as Acting or Directing. Short; avoid a form that depends on the person's gender."
+  },
+  "requests.person_also_known": {
+    "value": "Also known as",
+    "description": "Requests area, a person's page. Label of the row with the person's other names."
+  },
+  "requests.person_best_known": {
+    "value": "Best known for",
+    "description": "Requests area, a person's page. Label of the row that names the person's best-known films and shows."
+  },
+  "requests.person_credits": {
+    "value": "Credits",
+    "description": "Requests area, a person's page. Label of the row that counts the person's films and shows."
+  },
+  "requests.person_library": {
+    "value": "In your library",
+    "description": "Requests area, a person's page. Heading of the shelf of this person's titles that are in the viewer's library, and label of the row that counts them."
+  },
+  "requests.person_aged": {
+    "value": "{date} (aged {age})",
+    "description": "Requests area, a person's page. Date of death with the age reached, such as '4 Jun 2020 (aged 71)'. {date} is the formatted date, {age} the number of years.",
+    "args": {
+      "date": "str",
+      "age": "str"
+    }
+  },
+  "requests.person_acting": {
+    "value": "Acting",
+    "description": "Requests area, a person's page. The kind of work 'Known for' names: acting."
+  },
+  "requests.person_directing": {
+    "value": "Directing",
+    "description": "Requests area, a person's page. The kind of work 'Known for' names: directing."
+  },
+  "requests.person_writing": {
+    "value": "Writing",
+    "description": "Requests area, a person's page. The kind of work 'Known for' names: writing."
+  },
+  "requests.person_production": {
+    "value": "Production",
+    "description": "Requests area, a person's page. The kind of work 'Known for' names: producing."
+  },
+  "requests.person_biography": {
+    "value": "Biography",
+    "description": "Requests area, a person's page. Heading over the person's biography."
+  },
+  "requests.person_not_found": {
+    "value": "TMDB has no details for this person.",
+    "description": "Requests area, a person's page. Shown when the movie database has no entry for the person."
+  }
+}

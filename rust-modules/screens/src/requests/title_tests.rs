@@ -336,7 +336,7 @@ fn about_pages_to_the_end_and_yields_to_focus_at_both_edges() {
         assert!(matches!(arrow(&mut screen, Key::Down, ABOUT), Handled::Yes));
         assert_eq!(screen.about_scroll.page, n);
     }
-    assert_eq!(prose_scroll::scroll_at(screen.about_scroll.page, flow.max_scroll, paint::ABOUT_STEP), flow.max_scroll);
+    assert_eq!(prose_scroll::scroll_at(screen.about_scroll.page, flow.max_scroll, about::STEP), flow.max_scroll);
     assert!(matches!(arrow(&mut screen, Key::Down, ABOUT), Handled::No));
     for n in (1..flow.pages).rev() {
         assert!(matches!(arrow(&mut screen, Key::Up, ABOUT), Handled::Yes));
@@ -466,4 +466,18 @@ fn translated_title_controls_and_feedback_fit() {
         let heading = FixtureMeasure.width_str(msg::requests_filter_themes(), size::HEADLINE, true);
         assert!(heading <= SCR_W - 2.0 * MARGIN_X, "{}: the Themes heading is too wide ({heading})", language.tag());
     }
+}
+
+#[test]
+fn a_cast_bubble_opens_that_persons_page_and_one_without_an_id_opens_nothing() {
+    use plx_plex::plex::seerr::{Person, Role};
+    let mut page = movie(Have::All, false);
+    page.art = Some(ServerId::from_raw(0));
+    page.detail.info.people = vec![
+        Person { id: 6384, name: "Keanu Reeves".into(), role: Role::Character("Neo".into()), photo: "p".into() },
+        Person { id: 0, name: "Unlisted".into(), role: Role::Director, photo: "q".into() },
+    ];
+    let mut screen = opened(page);
+    assert_eq!(pushes(&press(&mut screen, CAST)), [&ContentArg::RequestPerson { tmdb: 6384 }]);
+    assert!(pushes(&press(&mut screen, CAST + 1)).is_empty());
 }

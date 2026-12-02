@@ -494,7 +494,7 @@
   },
   "browse.person.credits": {
     "value": {
-      "one": "{count} credit · Newest first.",
+      "one": "{count} credit · In your library first, then newest.",
       "other": "{count} credits · Newest first."
     },
     "args": {

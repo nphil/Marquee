@@ -315,7 +315,7 @@ def capture(binary, scene, defaults, hero, keep, *, prepare=None, assets=None):
         for line in scene.get("expect", []):
             if line not in log:
                 problems.append(f"expected log line missing: {line!r}")
-        if scene.get("expect_focus") or scene.get("expect_back_focus"):
+        if scene.get("expect_focus") or scene.get("expect_back_focus") or scene.get("expect_back_over"):
             rows = (line.split("focus route=", 1)[1].split() for line in log.splitlines()
                     if "focus route=" in line)
             focus = [dict((word.split("=", 1) for word in fields if "=" in word), route=route)
@@ -333,6 +333,15 @@ def capture(binary, scene, defaults, hero, keep, *, prepare=None, assets=None):
                 if (before.get("route") != "requests" or before.get("card") != "1" or final.get("card") != "1"
                         or any(before.get(k) != final.get(k) for k in ("entry", "group", "elem"))):
                     problems.append("Back did not restore the Requests poster focus")
+        if scene.get("expect_back_over"):
+            # Back lands on the element the page was opened from: the focus line before the first
+            # line of the named page (a field match) is the one the run ends on.
+            over = scene["expect_back_over"]
+            first = next((i for i, fields in enumerate(focus)
+                          if all(fields.get(k) == v for k, v in over.items())), None)
+            before = focus[first - 1] if first else {}
+            if first is None or any(before.get(k) != final.get(k) for k in ("route", "entry", "group", "elem")):
+                problems.append(f"Back did not restore the focus the page {over} was opened from")
         if scene.get("expect_http"):
             replies = [urllib.parse.urlsplit(path) for path, status in pms.requests if 200 <= status < 300]
             for expected in scene["expect_http"]:

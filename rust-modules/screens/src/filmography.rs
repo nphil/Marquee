@@ -33,7 +33,7 @@ use plx_ui::{theme, Rect, Spring};
 
 use super::registry::{
     AppFx, ContentArg, ContentLike, ContentReq, FilmographyKey, FilmographyMemory, PageMemory,
-    PersonLike,
+    PersonLike, RequestsCmd, RequestsReply,
 };
 
 const COPY_W: f32 = 480.0;
@@ -217,6 +217,12 @@ pub struct FilmographyScreen {
     ground: RouteGround,
     /// Render-policy latch only; ModalStack remains the sole lifecycle/phase owner.
     ground_ready: bool,
+    /// A credit nobody holds opens on Discover, which is addressed by TMDB id: the catalog id of
+    /// the one being looked up, and where the answer arrives. Not logical state: a lookup in flight
+    /// is dropped with the screen.
+    asking: Option<String>,
+    reply: std::sync::mpsc::Sender<RequestsReply>,
+    inbox: std::sync::mpsc::Receiver<RequestsReply>,
 }
 
 impl FilmographyScreen {
@@ -231,7 +237,11 @@ impl FilmographyScreen {
         let person = person.current().filter(|person| {
             plx_plex::plex::same_item((person.sid, person.key.as_str()), (sid, key.as_str()))
         });
+        let (reply, inbox) = std::sync::mpsc::channel();
         let mut screen = Self {
+            asking: None,
+            reply,
+            inbox,
             entry,
             sid,
             key,
@@ -624,6 +634,7 @@ impl FilmographyScreen {
 
     fn tick<H: ContentLike + PersonLike>(&mut self, t: Tick, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         let dt = t.dt();
+        self.drain_lookups(fx);
         if self.dirty {
             self.rebuild(cx.focus.current, cx);
         }
@@ -669,6 +680,33 @@ impl FilmographyScreen {
                     rk: rk.to_string(),
                 }),
             )));
+            return;
+        }
+        // Not in a library: its Discover page, where it can be requested.
+        let Some(credit) = self.current_row(focus).and_then(|i| self.rows().get(i)) else { return };
+        if self.asking.as_deref() != Some(credit.catalog_id.as_str()) {
+            let hex = credit.catalog_id.clone();
+            self.asking = Some(hex.clone());
+            fx.push(plx_machine::machine::Fx::App(AppFx::Requests(RequestsCmd::CatalogTitle {
+                hex,
+                reply: self.reply.clone(),
+            })));
+        }
+    }
+
+    /// Open the Discover page of the title the last lookup found; a lookup that found nothing
+    /// (Discover off, no TMDB id) leaves the row as it was.
+    fn drain_lookups<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
+        while let Ok(reply) = self.inbox.try_recv() {
+            let RequestsReply::CatalogTitle { hex, title } = reply else { continue };
+            if self.asking.take_if(|asking| *asking == hex).is_none() {
+                continue;
+            }
+            if let Some((kind, tmdb)) = title {
+                fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(
+                    ContentArg::RequestTitle { kind, tmdb },
+                ))));
+            }
         }
     }
 
@@ -1615,7 +1653,7 @@ mod tests {
     }
 
     #[test]
-    fn joined_row_commit_pushes_detail_and_external_row_does_nothing() {
+    fn joined_row_commit_pushes_detail_and_an_external_row_opens_its_discover_page() {
         let _serial = plx_base::testlock::serial();
         let mut s = screen(10, &_serial);
         select(&mut s, "Writer");
@@ -1629,12 +1667,35 @@ mod tests {
 
         select(&mut s, "Actor");
         let external = focus(&s, Located::Row(0));
-        let (_, out, _) = step_screen(
-            &mut s,
-            &ScreenEvent::PressCommit(PressId(2)),
-            Some(external),
-        );
-        assert!(!has_content(&out, |_| true));
+        let press = |s: &mut FilmographyScreen| {
+            step_screen(s, &ScreenEvent::PressCommit(PressId(2)), Some(external)).1
+        };
+        let tick = |s: &mut FilmographyScreen| {
+            step_screen(s, &ScreenEvent::Tick(Tick { ms: 16, dt_us: 16_667 }), Some(external)).1
+        };
+        let asked = |out: &[Stamped<FilmographyHost>]| {
+            out.iter().filter(|st| matches!(&st.fx,
+                plx_machine::machine::Fx::App(AppFx::Requests(RequestsCmd::CatalogTitle { hex, .. }))
+                    if hex == "catalog-Film 0")).count()
+        };
+        let out = press(&mut s);
+        assert_eq!(asked(&out), 1, "the credit's catalog id is looked up");
+        assert!(!has_content(&out, |_| true), "nothing opens before the answer");
+        assert_eq!(asked(&press(&mut s)), 0, "a second press while the lookup is out asks nothing");
+
+        s.reply.send(RequestsReply::CatalogTitle {
+            hex: "catalog-Film 0".into(),
+            title: Some((plx_plex::plex::seerr::Kind::Movie, 603)),
+        }).unwrap();
+        assert!(has_content(&tick(&mut s), |r| matches!(
+            r,
+            ContentReq::Push(ContentArg::RequestTitle { kind: plx_plex::plex::seerr::Kind::Movie, tmdb: 603 })
+        )));
+
+        // A credit Discover cannot name (it is off, or has no TMDB id) opens nothing.
+        let _ = press(&mut s);
+        s.reply.send(RequestsReply::CatalogTitle { hex: "catalog-Film 0".into(), title: None }).unwrap();
+        assert!(!has_content(&tick(&mut s), |_| true));
     }
 
     #[test]

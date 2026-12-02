@@ -103,6 +103,10 @@ pub enum RequestsCmd {
     Search { query: String, page: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// One title's page: its seasons, whether it is asked for, where it is in Plex.
     Detail { kind: plx_plex::plex::seerr::Kind, tmdb: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// One person's page: who they are and the titles they worked on, each marked with where Plex holds it.
+    Person { tmdb: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The kind and TMDB id of a plex.tv catalog item (the library person page's credits know only the catalog id).
+    CatalogTitle { hex: String, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// Ask for the title (these seasons of a series). The driver reads the title's status again
     /// first and sends nothing when it is already asked for.
     Request {
@@ -163,6 +167,22 @@ pub struct TitlePage {
     pub art: Option<plx_plex::plex::ServerId>,
 }
 
+/// A person's page as the Requests page shows it: TMDB's profile and credits, and for each credit the
+/// server and ratingKey when Plex holds it on a server this TV knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonPage {
+    pub bio: plx_plex::plex::seerr::Bio,
+    pub credits: Vec<PersonCredit>,
+    /// The Plex server whose photo proxy fetches the pictures; none while no server is reachable.
+    pub art: Option<plx_plex::plex::ServerId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonCredit {
+    pub credit: plx_plex::plex::seerr::Credit,
+    pub plex: Option<(plx_plex::plex::ServerId, String)>,
+}
+
 /// One answer of the Seerr driver.
 pub enum RequestsReply {
     /// Signed in: the server's request rules, the Plex server whose photo proxy fetches posters and what
@@ -185,6 +205,9 @@ pub enum RequestsReply {
         result: Result<plx_plex::plex::seerr::Page<plx_plex::plex::seerr::Title>, plx_plex::plex::seerr::SeerrError>,
     },
     Detail { kind: plx_plex::plex::seerr::Kind, tmdb: u32, result: Result<TitlePage, plx_plex::plex::seerr::SeerrError> },
+    Person { tmdb: u32, result: Result<PersonPage, plx_plex::plex::seerr::SeerrError> },
+    /// The kind and TMDB id of catalog item `hex`; `None` when plex.tv gave none or Discover is off.
+    CatalogTitle { hex: String, title: Option<(plx_plex::plex::seerr::Kind, u32)> },
     Requested { kind: plx_plex::plex::seerr::Kind, tmdb: u32, result: Result<(), plx_plex::plex::seerr::SeerrError> },
     /// Signing in failed: nothing else comes.
     Failed(plx_plex::plex::seerr::SeerrError),
@@ -2056,6 +2079,8 @@ pub mod page_id {
     pub const REQUEST_TITLE: ScreenId = ScreenId(32);
     /// 33: a theme's Films page, pushed over a Seerr title.
     pub const REQUEST_THEME: ScreenId = ScreenId(33);
+    /// 34: a person's page on Seerr's data, pushed over a Seerr title.
+    pub const REQUEST_PERSON: ScreenId = ScreenId(34);
 }
 
 /// **A screen argument: everything the container needs to mount one screen, and nothing else.**
@@ -2326,6 +2351,7 @@ impl plx_ui::screen::ScreenArg for AppArg {
             AppArg::Content(ContentArg::RequestTitle { .. }) => page_id::REQUEST_TITLE.0,
             // 33, forward of the title page's 32.
             AppArg::Content(ContentArg::RequestTheme { .. }) => page_id::REQUEST_THEME.0,
+            AppArg::Content(ContentArg::RequestPerson { .. }) => page_id::REQUEST_PERSON.0,
             // 30, forward of the Recommended page's 29.
             AppArg::VersionsPanel(_) => 30,
         })
@@ -2517,6 +2543,7 @@ where
                 let keyword = plx_plex::plex::seerr::Keyword { id: *theme, name: name.clone() };
                 Box::new(crate::requests::RequestsScreen::themed(entry, id, keyword))
             }
+            AppArg::Content(ContentArg::RequestPerson { tmdb }) => Box::new(crate::requests::person::PersonScreen::new(entry, *tmdb)),
             // the first-run Favourites screen is OWNED (§14: "retirement 5b Onboard"); the route
             // word stays the loop's while the loop still names the page
             AppArg::Onboard => Box::new(crate::onboard::OnboardScreen::first_run(

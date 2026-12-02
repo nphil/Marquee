@@ -3,6 +3,7 @@
 //! Seerr is the app driver's (`AppFx::Requests`); the answers come back down this page's channel and
 //! are read on its tick, so nothing here waits. A title opens [`title::TitleScreen`], where it is
 //! asked for.
+mod about;
 mod cards;
 mod films;
 mod input;
@@ -15,6 +16,7 @@ mod progress_text;
 mod refine;
 mod render;
 mod taste;
+pub mod person;
 pub mod title;
 #[cfg(test)]
 mod tests;
@@ -590,7 +592,9 @@ impl RequestsScreen {
             | RequestsReply::Trailer { .. }
             | RequestsReply::TrailerClip { .. }
             | RequestsReply::Progress { .. }
-            | RequestsReply::Marked { .. } => false,
+            | RequestsReply::Marked { .. }
+            | RequestsReply::Person { .. }
+            | RequestsReply::CatalogTitle { .. } => false,
         };
         if changed {
             self.rev = self.rev.wrapping_add(1);

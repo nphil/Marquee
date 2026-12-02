@@ -2256,8 +2256,8 @@ pub struct Department {
     pub rows: Vec<Credit>,
 }
 
-/// **The filmography as the route draws it** — folded into tabs, sorted newest-first, and joined
-/// against every source's library.
+/// **The filmography as the route draws it** — folded into tabs, sorted library-first then
+/// newest-first, and joined against every source's library.
 ///
 /// Pure over the open person, and derived on demand rather than stored, because two of its three
 /// steps depend on data that keeps moving: the availability join is a function of the sources, and
@@ -2265,7 +2265,8 @@ pub struct Department {
 /// anybody remembering to invalidate a cache. The screen rebuilds it on the frames
 /// [`PersonState::pump`] reports a change, which is the same discipline the Person screen's header flow uses.
 ///
-/// **Newest first, and an undated credit goes to the BOTTOM with no year.** The alternative —
+/// **Titles somebody holds come first, each group newest first, and an undated credit goes to the
+/// BOTTOM of its group with no year.** The alternative —
 /// reading year 0 as "upcoming" and pinning it to the top — makes a title whose metadata is merely
 /// missing claim to be unreleased, and the wire cannot tell the two apart until the model carries a
 /// release DATE beside the year.
@@ -2327,9 +2328,14 @@ pub fn filmography(p: &Person) -> Vec<Department> {
         // A STABLE sort, so two credits from the same year keep the provider's own billing order
         // rather than an arbitrary one — and `0` sorts last by construction rather than by a second
         // pass, since it is the only value below every real year.
-        d.rows.sort_by_key(|r| match r.year {
-            0 => i32::MAX,
-            y => -y,
+        d.rows.sort_by_key(|r| {
+            (
+                r.local.is_none(),
+                match r.year {
+                    0 => i32::MAX,
+                    y => -y,
+                },
+            )
         });
     }
     kept
@@ -2823,6 +2829,33 @@ mod tests {
             ["s00000003", "s00000002", "s00000001", "s00000000"]);
         assert!(rows.iter().all(|r| r.local.is_none()),
             "provider identity survives even when no PMS can supply a local ratingKey");
+        owner.reset();
+        plx_plex::plex::reset_servers_for_test();
+    }
+
+    #[test]
+    fn filmography_lists_what_a_library_holds_before_the_rest_each_newest_first() {
+        let mut owner = Owner::default();
+        let _g = plx_base::testlock::serial();
+        plx_plex::plex::reset_servers_for_test();
+        owner.reset();
+        owner.open(S0, "1001", "", "s00000001", "");
+        owner.state.install_credits_for_test(&[("Actor", 5)]);
+        let held = ["s00000000", "s00000002"].map(|id| (format!("plex://movie/{id}"), format!("rk-{id}")));
+        owner.state.current.as_mut().unwrap().srcs.push(Src {
+            sid: S0,
+            local: None,
+            resolved: true,
+            shelves: Default::default(),
+            matches: held.to_vec(),
+            landed: true,
+            roled: true,
+        });
+        let departments = filmography(owner.current().unwrap());
+        let rows: Vec<_> = departments.iter().flat_map(|d| &d.rows).collect();
+        assert_eq!(rows.iter().map(|r| r.catalog_id.as_str()).collect::<Vec<_>>(),
+            ["s00000002", "s00000000", "s00000004", "s00000003", "s00000001"]);
+        assert_eq!(rows.iter().map(|r| r.local.is_some()).collect::<Vec<_>>(), [true, true, false, false, false]);
         owner.reset();
         plx_plex::plex::reset_servers_for_test();
     }

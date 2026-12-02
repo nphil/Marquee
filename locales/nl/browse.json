@@ -122,7 +122,7 @@
   "browse.person.library_one": "{titles} in deze bibliotheek",
   "browse.person.library_both": "{films} en {shows} in deze bibliotheek",
   "browse.person.credits": {
-    "one": "{count} vermelding · Nieuwste eerst.",
+    "one": "{count} vermelding · Eerst je bibliotheek, dan de nieuwste.",
     "other": "{count} vermeldingen · Nieuwste eerst."
   },
   "browse.detail.seasons": {

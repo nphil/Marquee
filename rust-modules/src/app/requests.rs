@@ -22,7 +22,7 @@ use plx_plex::plex::seerr_cache::{self, Hub, Key, Login, Part, Piece, Sink, Work
 use plx_plex::plex::session::SeerrChange;
 #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
 use plx_plex::plex::session::sim_link;
-use plx_screens::registry::{RequestsCmd, RequestsReply, TitlePage};
+use plx_screens::registry::{PersonCredit, PersonPage, RequestsCmd, RequestsReply, TitlePage};
 use plx_plex::plex::arr::CurlTransport as ArrCurl;
 use plx_plex::plex::nzbget::CurlTransport as NzbGetCurl;
 use plx_plex::plex::progress::{self, Fail as ProgressFail};
@@ -86,6 +86,7 @@ enum SeerrJob {
     Search { query: String, page: u32 },
     Detail { kind: Kind, tmdb: u32, art: Option<ServerId> },
     Stills { tmdb: u32, seasons: Vec<u32> },
+    Person { tmdb: u32, art: Option<ServerId> },
     Request { kind: Kind, tmdb: u32, seasons: Vec<u32> },
     Browse { filter: Browse, sort: Sort, page: u32, gen: u32 },
     Genres,
@@ -101,6 +102,7 @@ impl SeerrJob {
             Self::Search { ref query, page } => RequestsReply::Search { query: query.clone(), page, result: Err(error) },
             Self::Detail { kind, tmdb, .. } => RequestsReply::Detail { kind, tmdb, result: Err(error) },
             Self::Stills { tmdb, .. } => RequestsReply::Stills { tmdb, result: Err(error) },
+            Self::Person { tmdb, .. } => RequestsReply::Person { tmdb, result: Err(error) },
             Self::Request { kind, tmdb, .. } => RequestsReply::Requested { kind, tmdb, result: Err(error) },
             Self::Browse { gen, sort, page, .. } => RequestsReply::Browse { gen, sort, page, result: Err(error) },
             Self::Genres => RequestsReply::Genres(Err(error)),
@@ -131,6 +133,21 @@ impl SeerrJob {
                     Ok(TitlePage { detail, plex, rules, art })
                 });
                 RequestsReply::Detail { kind, tmdb, result }
+            }
+            Self::Person { tmdb, art } => {
+                let result = seerr.person(tmdb).map(|(bio, credits)| {
+                    let credits = credits
+                        .into_iter()
+                        .map(|credit| {
+                            let plex = credit.plex.as_ref().and_then(|found| {
+                                plx_plex::plex::id_of_machine(&found.machine).map(|sid| (sid, found.rating_key.clone()))
+                            });
+                            PersonCredit { credit, plex }
+                        })
+                        .collect();
+                    PersonPage { bio, credits, art }
+                });
+                RequestsReply::Person { tmdb, result }
             }
             Self::Stills { tmdb, seasons } => {
                 // A season that cannot be read leaves the others' stills standing.
@@ -303,6 +320,27 @@ fn watched_worker(reply: Sender<RequestsReply>) {
     });
     if !spawned {
         say(&back, RequestsReply::Watched(None));
+    }
+}
+
+/// The TMDB id of a plex.tv catalog item, read on its own worker: the library person page's credits
+/// carry only the catalog id, and the Discover title page is addressed by TMDB id.
+/// The answer is `None` while Discover is off or not linked: its pages cannot open then.
+fn catalog_title_worker(hex: String, reply: Sender<RequestsReply>) {
+    if key_now().is_err() {
+        say(&reply, RequestsReply::CatalogTitle { hex, title: None });
+        return;
+    }
+    let back = (hex.clone(), reply.clone());
+    let spawned = plx_base::task::spawn_small("catalog-tmdb", move || {
+        let title = account_client().and_then(|(_, account)| {
+            let mut transport = account.discover_transport();
+            account.title_of(&hex, &mut transport).ok().flatten()
+        });
+        say(&reply, RequestsReply::CatalogTitle { hex, title });
+    });
+    if !spawned {
+        say(&back.1, RequestsReply::CatalogTitle { hex: back.0, title: None });
     }
 }
 
@@ -660,6 +698,11 @@ impl Bridge {
                 let art = self.stores.watchlist.view().art_server();
                 run(SeerrJob::Detail { kind, tmdb, art }, reply);
             }
+            RequestsCmd::Person { tmdb, reply } => {
+                let art = self.stores.watchlist.view().art_server();
+                run(SeerrJob::Person { tmdb, art }, reply);
+            }
+            RequestsCmd::CatalogTitle { hex, reply } => catalog_title_worker(hex, reply),
             RequestsCmd::Stills { tmdb, seasons, reply } => run(SeerrJob::Stills { tmdb, seasons }, reply),
             RequestsCmd::Trailer { video, reply } => {
                 // The launch waits for the system's answer: off the frame thread, like every Seerr call.

@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
+mod person;
 mod title_info;
+pub use person::{Bio, Credit, Job};
 pub use title_info::{is_video_key, Info, Person, Role, SeasonArt, Stage, Still, Video, VideoKind};
 
 // ---- transport -----------------------------------------------------------------------------------
@@ -442,6 +444,16 @@ pub struct InPlex {
     pub rating_key: String,
 }
 
+impl InPlex {
+    /// Where a Seerr `mediaInfo` says its media sits: the server is named in `mediaUrl`.
+    fn of(info: &Value) -> Option<Self> {
+        let url = text(info, "mediaUrl");
+        let machine = url.split("/server/").nth(1)?.split(['/', '?', '#']).next()?.to_string();
+        let rating_key = text(info, "ratingKey");
+        (!machine.is_empty() && !rating_key.is_empty()).then_some(Self { machine, rating_key })
+    }
+}
+
 /// What Seerr's request rules allow for a title right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -523,12 +535,7 @@ impl Detail {
             .map(|g| if g.is_string() { g.as_str().unwrap_or("").to_string() } else { text(g, "name") })
             .filter(|g| !g.is_empty())
             .collect();
-        let plex = info.filter(|_| matches!(title.state.have, Have::All | Have::Partly)).and_then(|i| {
-            let url = text(i, "mediaUrl");
-            let machine = url.split("/server/").nth(1)?.split(['/', '?', '#']).next()?.to_string();
-            let rating_key = text(i, "ratingKey");
-            (!machine.is_empty() && !rating_key.is_empty()).then_some(InPlex { machine, rating_key })
-        });
+        let plex = info.filter(|_| matches!(title.state.have, Have::All | Have::Partly)).and_then(InPlex::of);
         Some(Self {
             title,
             minutes: u32::try_from(minutes).unwrap_or(0),

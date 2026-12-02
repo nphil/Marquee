@@ -122,7 +122,7 @@
   "browse.person.library_one": "{titles} ebben a könyvtárban",
   "browse.person.library_both": "{films} és {shows} ebben a könyvtárban",
   "browse.person.credits": {
-    "one": "{count} közreműködés · A legújabbak elöl.",
+    "one": "{count} közreműködés · Előbb a könyvtáradból, aztán a legújabbak.",
     "other": "{count} közreműködés · A legújabbak elöl."
   },
   "browse.detail.seasons": {

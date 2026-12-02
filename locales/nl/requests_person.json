@@ -1,0 +1,16 @@
+{
+  "requests.person_born": "Geboren",
+  "requests.person_died": "Overleden",
+  "requests.person_known_for": "Bekend van",
+  "requests.person_also_known": "Ook bekend als",
+  "requests.person_best_known": "Bekendste werk",
+  "requests.person_credits": "Credits",
+  "requests.person_library": "In je bibliotheek",
+  "requests.person_aged": "{date} (leeftijd: {age})",
+  "requests.person_acting": "Acteren",
+  "requests.person_directing": "Regie",
+  "requests.person_writing": "Schrijven",
+  "requests.person_production": "Productie",
+  "requests.person_biography": "Biografie",
+  "requests.person_not_found": "TMDB heeft geen gegevens over deze persoon."
+}

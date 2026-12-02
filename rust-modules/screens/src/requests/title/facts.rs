@@ -4,12 +4,7 @@ use plx_plex::plex::seerr::{Ask, Have, Info, Kind, Role, Season, Stage, VideoKin
 
 use crate::registry::TitlePage;
 
-/// One labelled fact of the About block.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Fact {
-    pub label: &'static str,
-    pub value: String,
-}
+pub(super) use super::super::about::Fact;
 
 pub(super) fn stage_word(stage: Stage) -> &'static str {
     match stage {

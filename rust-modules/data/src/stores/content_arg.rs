@@ -20,6 +20,9 @@ pub enum ContentArg {
     /// The Films page of a Seerr theme (TMDB keyword), pushed over the title whose theme chip
     /// asked for it. Identified by the keyword; `name` is only what the page calls it.
     RequestTheme { id: u32, name: String },
+    /// A person's page on Seerr's data (`screens::requests::person`), pushed over the title whose
+    /// cast bubble asked for it, or over a Discover title's page. Identified by the TMDB id.
+    RequestPerson { tmdb: u32 },
 }
 
 impl plx_machine::machine::LogicalState for ContentArg {
@@ -34,6 +37,7 @@ impl plx_machine::machine::LogicalState for ContentArg {
             Self::Catalog { hex } => { c.u32(4).str(&crate::watchlist::encode_hex(hex)); }
             Self::RequestTitle { kind, tmdb } => { c.u32(5).u32(*kind as u32).u32(*tmdb); }
             Self::RequestTheme { id, name } => { c.u32(6).u32(*id).str(name); }
+            Self::RequestPerson { tmdb } => { c.u32(7).u32(*tmdb); }
         }
     }
     fn probe(&self, out: &mut String) { out.push_str("content_arg"); }
@@ -53,6 +57,7 @@ impl ContentArg {
             (Self::Catalog { hex: a }, Self::Catalog { hex: b }) => a == b,
             (Self::RequestTitle { kind: a, tmdb: x }, Self::RequestTitle { kind: b, tmdb: y }) => a == b && x == y,
             (Self::RequestTheme { id: a, .. }, Self::RequestTheme { id: b, .. }) => a == b,
+            (Self::RequestPerson { tmdb: a }, Self::RequestPerson { tmdb: b }) => a == b,
             _ => false,
         }
     }

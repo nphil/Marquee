@@ -1,0 +1,16 @@
+{
+  "requests.person_born": "Geboren",
+  "requests.person_died": "Gestorben",
+  "requests.person_known_for": "Bekannt für",
+  "requests.person_also_known": "Auch bekannt als",
+  "requests.person_best_known": "Bekannteste Werke",
+  "requests.person_credits": "Mitwirkungen",
+  "requests.person_library": "In deiner Mediathek",
+  "requests.person_aged": "{date} (Alter: {age})",
+  "requests.person_acting": "Schauspiel",
+  "requests.person_directing": "Regie",
+  "requests.person_writing": "Drehbuch",
+  "requests.person_production": "Produktion",
+  "requests.person_biography": "Biografie",
+  "requests.person_not_found": "TMDB hat keine Angaben zu dieser Person."
+}

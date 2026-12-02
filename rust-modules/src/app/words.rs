@@ -35,7 +35,8 @@ pub(crate) fn route_word(route: &AppArg) -> &'static str {
         AppArg::Content(ContentArg::Person { .. } | ContentArg::Filmography { .. }) => "person",
         AppArg::Content(ContentArg::Collection(_)) => "collection",
         AppArg::Content(ContentArg::Catalog { .. }) => "catalog",
-        AppArg::Content(ContentArg::RequestTitle { .. }) => "request_title",
+        // A person's page answers the title page's word: the same kind of page, pushed over it.
+        AppArg::Content(ContentArg::RequestTitle { .. } | ContentArg::RequestPerson { .. }) => "request_title",
         AppArg::Search => "search",
         // A theme's Films page is the Requests screen pushed over a title, so it answers the same word.
         AppArg::Requests | AppArg::Content(ContentArg::RequestTheme { .. }) => "requests",
@@ -74,7 +75,7 @@ pub(crate) fn route_word(route: &AppArg) -> &'static str {
 /// holds one and asks about it. Its two readers are this module's word derivation and
 /// `app::bridge`'s argument tests, which used to keep a second copy of the same list.
 #[cfg(test)]
-pub(crate) fn every_route() -> [AppArg; 17] {
+pub(crate) fn every_route() -> [AppArg; 18] {
     use plx_screens::registry::ContentArg;
     let sid = plx_plex::plex::ServerId::UNSET;
     [
@@ -95,6 +96,7 @@ pub(crate) fn every_route() -> [AppArg; 17] {
         AppArg::Content(ContentArg::Catalog { hex: [0; 12] }),
         AppArg::Content(ContentArg::RequestTitle { kind: plx_plex::plex::seerr::Kind::Movie, tmdb: 0 }),
         AppArg::Content(ContentArg::RequestTheme { id: 0, name: String::new() }),
+        AppArg::Content(ContentArg::RequestPerson { tmdb: 0 }),
         AppArg::Search,
         AppArg::Requests,
         AppArg::Watchlist,

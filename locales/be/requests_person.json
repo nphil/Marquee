@@ -1,0 +1,16 @@
+{
+  "requests.person_born": "Нараджэнне",
+  "requests.person_died": "Смерць",
+  "requests.person_known_for": "Сфера",
+  "requests.person_also_known": "Імёны",
+  "requests.person_best_known": "Вядомыя",
+  "requests.person_credits": "Працы",
+  "requests.person_library": "Медыятэка",
+  "requests.person_aged": "{date} (узрост: {age})",
+  "requests.person_acting": "Акцёрская ігра",
+  "requests.person_directing": "Рэжысура",
+  "requests.person_writing": "Сцэнарнае майстэрства",
+  "requests.person_production": "Прадзюсаванне",
+  "requests.person_biography": "Біяграфія",
+  "requests.person_not_found": "У TMDB няма звестак пра гэтага чалавека."
+}

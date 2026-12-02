@@ -3561,7 +3561,7 @@ pub(crate) unsafe fn report(app: &mut App, fr: &mut Frame) {
                     crate::focusprobe::Screen::Collection,
                 AppArg::Content(plx_screens::registry::ContentArg::Catalog { .. }) =>
                     crate::focusprobe::Screen::Catalog,
-                AppArg::Content(plx_screens::registry::ContentArg::RequestTitle { .. }) =>
+                AppArg::Content(plx_screens::registry::ContentArg::RequestTitle { .. } | plx_screens::registry::ContentArg::RequestPerson { .. }) =>
                     crate::focusprobe::Screen::RequestTitle,
                 AppArg::Search => crate::focusprobe::Screen::Search,
                 AppArg::Watchlist => crate::focusprobe::Screen::Watchlist,

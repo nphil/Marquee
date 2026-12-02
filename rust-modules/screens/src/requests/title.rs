@@ -8,7 +8,7 @@ mod themes;
 use std::borrow::Cow;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use super::progress_text;
+use super::{about, progress_text};
 use crate::registry::{AppFx, ContentArg, ContentLike, ContentReq, PageMemory, RequestsCmd, RequestsReply, TitlePage};
 use plx_machine::machine::{Canon, Cx, Delivery, Edge, Effects, EntryId, Fx, GroupId, Handled, InputKind, Key, LogicalState, Machine, Tick};
 use plx_machine::present::{PresentEvent, Provenance};
@@ -22,6 +22,9 @@ use plx_ui::screen::{AxisMask, Dir, DrawFrame, EdgeRule, ElemKind, Enter, FocusS
 use plx_ui::theme;
 use plx_ui::widgets::{StatusKind, StatusOverlay};
 use plx_ui::{Env, Rect, View};
+
+/// A page of the overview is at most this many lines tall.
+const ABOUT_LINES: usize = 12;
 
 const PLAY: u32 = 1;
 const REQUEST: u32 = 2;
@@ -76,7 +79,7 @@ struct Ready {
     stage: &'static str,
     facts: Vec<facts::Fact>,
     show_tagline: bool,
-    about_flow: paint::AboutFlow,
+    about_flow: about::AboutFlow,
     seasons: Vec<shelves::Card>,
     cast: Vec<shelves::Card>,
     videos: Vec<shelves::Card>,
@@ -95,7 +98,7 @@ impl Ready {
         let overview = page.detail.title.overview.trim();
         let tagline = page.detail.info.tagline.trim();
         let show_tagline = !tagline.is_empty() && !tagline.split_whitespace().eq(overview.split_whitespace());
-        let about_flow = paint::AboutFlow::new(overview, measure);
+        let about_flow = about::AboutFlow::new(overview, ABOUT_LINES, measure);
         Self {
             actions: facts::actions(&page, picked, sending),
             length: facts::length(&page),
@@ -314,9 +317,9 @@ impl TitleScreen {
     fn tick_about(&mut self, t: Tick) {
         let Some(flow) = self.ready().map(|r| r.about_flow).filter(|f| f.pages > 1) else { return };
         let scroll = &mut self.about_scroll;
-        let want = prose_scroll::scroll_at(scroll.page, flow.max_scroll, paint::ABOUT_STEP);
+        let want = prose_scroll::scroll_at(scroll.page, flow.max_scroll, about::STEP);
         if scroll.scroll.pos != want || scroll.scroll.vel != 0.0 {
-            scroll.follow(t.dt(), flow.max_scroll, flow.pages, paint::ABOUT_STEP, "request_title.about");
+            scroll.follow(t.dt(), flow.max_scroll, flow.pages, about::STEP, "request_title.about");
             scroll.scroll.land_if_still(want, t.dt());
         }
     }
@@ -448,6 +451,13 @@ impl TitleScreen {
             VIDEO..STILL if ready.page.art.is_some() => {
                 if let Some(video) = ready.page.detail.info.videos.get((elem - VIDEO) as usize) { self.launch(video.key.clone(), fx); }
             }
+            CAST..VIDEO if ready.page.art.is_some() => {
+                // A cast bubble with no TMDB id has no page to open.
+                let person = ready.page.detail.info.people.get((elem - CAST) as usize).filter(|p| p.id != 0);
+                if let Some(person) = person {
+                    fx.push(Fx::App(AppFx::Content(ContentReq::Push(ContentArg::RequestPerson { tmdb: person.id }))));
+                }
+            }
             THEME.. => {
                 if let Some(keyword) = ready.theme((elem - THEME) as usize) {
                     fx.push(Fx::App(AppFx::Content(ContentReq::Push(ContentArg::RequestTheme { id: keyword.id, name: keyword.name.clone() }))));
@@ -539,7 +549,7 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
             out.push(SectionSpec::new(Sec::Themes, row, Sec::Themes.group()));
         }
         if ready.about() {
-            let about = Section::Custom { height: paint::about_h(ready), focusable: true };
+            let about = Section::Custom { height: about::height(&ready.about_flow, ready.facts.len()), focusable: true };
             out.push(SectionSpec::new(Sec::About, about, Sec::About.group()));
         }
         for k in [Sec::Seasons, Sec::Cast, Sec::Videos, Sec::Episodes] {
@@ -577,7 +587,7 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
         }
     }
     fn focus_rect(&self, _: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
-        self.ready().filter(|_| k == Sec::About).map_or(section, |r| paint::about_rect(section, r))
+        self.ready().filter(|_| k == Sec::About).map_or(section, |r| about::rect(section, r.facts.len()))
     }
     fn element_rect(&self, cx: &Cx<'_, H>, k: Sec, n: usize, section: Rect) -> Rect {
         if k == Sec::Hero {
@@ -625,7 +635,7 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
                 }
             }
             Sec::About if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) =>
-                paint::about(p, r, ready, hot == Some(ABOUT), &self.about_scroll, f.cx.measure),
+                about::draw(p, r, msg::browse_detail_about_c(), ready.about_overview(), &ready.facts, &ready.about_flow, hot == Some(ABOUT), &self.about_scroll, f.cx.measure),
             Sec::Themes if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) =>
                 themes::paint(p, r.y, &ready.themes, hot, f.cx.measure),
             _ => {}

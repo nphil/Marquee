@@ -1,0 +1,16 @@
+{
+  "requests.person_born": "Született",
+  "requests.person_died": "Elhunyt",
+  "requests.person_known_for": "Ismert",
+  "requests.person_also_known": "Más néven",
+  "requests.person_best_known": "Legismertebb",
+  "requests.person_credits": "Munkái",
+  "requests.person_library": "A könyvtáradban",
+  "requests.person_aged": "{date} (kor: {age})",
+  "requests.person_acting": "Színészet",
+  "requests.person_directing": "Rendezés",
+  "requests.person_writing": "Írás",
+  "requests.person_production": "Produkció",
+  "requests.person_biography": "Életrajz",
+  "requests.person_not_found": "A TMDB-nek nincs adata erről a személyről."
+}

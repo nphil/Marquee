@@ -122,7 +122,7 @@
   "browse.person.library_one": "{titles} in dieser Mediathek",
   "browse.person.library_both": "{films} und {shows} in dieser Mediathek",
   "browse.person.credits": {
-    "one": "{count} Mitwirkung · Neueste zuerst.",
+    "one": "{count} Mitwirkung · Aus deiner Mediathek zuerst, dann die neuesten.",
     "other": "{count} Mitwirkungen · Neueste zuerst."
   },
   "browse.detail.seasons": {

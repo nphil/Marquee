@@ -126,9 +126,9 @@
   "browse.person.library_one": "{titles} у гэтай бібліятэцы",
   "browse.person.library_both": "{films} і {shows} у гэтай бібліятэцы",
   "browse.person.credits": {
-    "one": "{count} праца · Спачатку новыя.",
-    "few": "{count} працы · Спачатку новыя.",
-    "many": "{count} прац · Спачатку новыя.",
+    "one": "{count} праца · Спачатку з вашай бібліятэкі, потым новыя.",
+    "few": "{count} працы · Спачатку з вашай бібліятэкі, потым новыя.",
+    "many": "{count} прац · Спачатку з вашай бібліятэкі, потым новыя.",
     "other": "{count} працы · Спачатку новыя."
   },
   "browse.detail.seasons": {

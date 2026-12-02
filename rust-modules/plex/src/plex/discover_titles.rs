@@ -394,6 +394,19 @@ impl AccountClient {
         Ok(Some(Clip { title, master }))
     }
 
+    /// The kind and TMDB id of the discover item with this catalog id, from its `type` and `Guid`s.
+    /// `None` when the item carries no TMDB id; a person's credit lists only the catalog id.
+    pub fn title_of(&self, hex: &str, req: DiscoverTransport) -> Result<Option<(Kind, u32)>, DiscoverError> {
+        if !is_hex_id(hex) {
+            return Ok(None);
+        }
+        let body = parse(&call(req, "GET", format!("{}/library/metadata/{hex}", discover()), None)?)?;
+        let item = body.pointer("/MediaContainer/Metadata/0").ok_or(DiscoverError::Unreadable)?;
+        let guids = item.get("Guid").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let kind = if item.get("type").and_then(Value::as_str) == Some("show") { Kind::Tv } else { Kind::Movie };
+        Ok(guids.iter().find_map(|g| g.get("id")?.as_str()?.strip_prefix("tmdb://")?.parse().ok()).map(|tmdb| (kind, tmdb)))
+    }
+
     /// The movies the account has watched, from its newest history back [`WATCH_PAGES_MAX`] pages.
     /// A page that fails after the first ends the read with what was gathered; the first page
     /// failing is the error.
@@ -489,6 +502,18 @@ mod tests {
         assert_eq!(seen[0].url, format!("{DISCOVER}/library/metadata/matches?type=1&guid=tmdb://603"));
         let (_, seen) = run(vec![ok(&body)], |c, t| c.lookup(Kind::Tv, 7, t));
         assert!(seen[0].url.ends_with("?type=2&guid=tmdb://7"));
+    }
+
+    #[test]
+    fn a_catalog_item_names_its_kind_and_tmdb_id() {
+        let body = format!(r#"{{"MediaContainer":{{"Metadata":[{{"ratingKey":"{HEX}","type":"show","Guid":[{{"id":"imdb://tt1"}},{{"id":"tmdb://603"}}]}}]}}}}"#);
+        let (found, seen) = run(vec![ok(&body)], |c, t| c.title_of(HEX, t));
+        assert_eq!(found, Ok(Some((Kind::Tv, 603))));
+        assert_eq!(seen[0].url, format!("{DISCOVER}/library/metadata/{HEX}"));
+        let bare = format!(r#"{{"MediaContainer":{{"Metadata":[{{"ratingKey":"{HEX}","Guid":[{{"id":"imdb://tt1"}}]}}]}}}}"#);
+        assert_eq!(run(vec![ok(&bare)], |c, t| c.title_of(HEX, t)).0, Ok(None));
+        assert_eq!(run(vec![], |c, t| c.title_of("603", t)).0, Ok(None), "not a catalog id: nothing is asked");
+        assert_eq!(run(vec![status(404)], |c, t| c.title_of(HEX, t)).0, Err(DiscoverError::NotFound));
     }
 
     #[test]

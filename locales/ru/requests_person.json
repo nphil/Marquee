@@ -1,0 +1,16 @@
+{
+  "requests.person_born": "Рождение",
+  "requests.person_died": "Смерть",
+  "requests.person_known_for": "Сфера",
+  "requests.person_also_known": "Имена",
+  "requests.person_best_known": "Известные",
+  "requests.person_credits": "Работы",
+  "requests.person_library": "Медиатека",
+  "requests.person_aged": "{date} (возраст: {age})",
+  "requests.person_acting": "Актёрская игра",
+  "requests.person_directing": "Режиссура",
+  "requests.person_writing": "Сценарное дело",
+  "requests.person_production": "Продюсирование",
+  "requests.person_biography": "Биография",
+  "requests.person_not_found": "В TMDB нет данных об этом человеке."
+}

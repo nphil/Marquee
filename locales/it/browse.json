@@ -124,8 +124,8 @@
   "browse.person.library_one": "{titles} in questa libreria",
   "browse.person.library_both": "{films} e {shows} in questa libreria",
   "browse.person.credits": {
-    "one": "{count} riconoscimento · Dal più recente.",
-    "many": "{count} riconoscimenti · Dal più recente.",
+    "one": "{count} riconoscimento · Prima la tua libreria, poi i più recenti.",
+    "many": "{count} riconoscimenti · Prima la tua libreria, poi i più recenti.",
     "other": "{count} riconoscimenti · Dal più recente."
   },
   "browse.detail.seasons": {
