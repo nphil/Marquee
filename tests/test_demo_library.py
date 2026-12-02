@@ -43,7 +43,7 @@ SCENES = ROOT / "tests" / "screenshots" / "scenes.json"
 CATALOG = ROOT / "tests" / "demo_library" / "catalog.json"
 RUST = ROOT / "rust-modules" / "src"
 # Armed by tools/screenshots.py, not by a scene's trigger map.
-DRIVER_TRIGGERS = {"token", "plextv", "discover", "stillclock", "reqlink"}
+DRIVER_TRIGGERS = {"token", "plextv", "discover", "stillclock", "reqlink", "mdblist"}
 
 HAVE_CACHE = (mock_pms.demo_cache_dir() / "derived").is_dir() and shutil.which("ffmpeg") and shutil.which("ffprobe")
 

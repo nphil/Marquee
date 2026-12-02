@@ -8,7 +8,8 @@ the published `scenes`; `review_scenes` require explicit `--only` and `--out`. F
      free loopback port, in this process;
   2. makes a fresh instance root and arms the scene's triggers. The driver sets `token` (mock
      placeholder), `plextv` and `discover` (both go to the mock), and `stillclock` (freezes
-     animation). For `requests_link` it also sets `reqlink` to the same loopback mock;
+     animation). For `requests_link` it also sets `reqlink` to the same loopback mock, and for
+     `mdblist_link` the `mdblist` trigger, which points MDBList at it too;
   3. runs the simulator with `PLXNATIVE_SHOT_SETTLE`: the app itself writes one PNG once its
      screen has been at rest for the scene's settle time, and exits. The driver waits on that
      process — an artifact, never a sleep — under a ceiling timeout;
@@ -282,6 +283,9 @@ def capture(binary, scene, defaults, hero, keep, *, prepare=None, assets=None):
             # The simulator-only link to the mock's Seerr, Radarr and Sonarr: the harness's own loopback
             # address and nothing else (the app supplies fixed demo keys; see session/sim_link.rs).
             triggers["reqlink"] = f"http://127.0.0.1:{port}"
+        if scene.get("mdblist_link"):
+            # The simulator-only MDBList key and list: the same loopback mock, which answers for MDBList too.
+            triggers["mdblist"] = "on"
         for name, value in triggers.items():
             (rt / f"plxnative-{name}").write_text(value)
         shot = rt / "shot.png"

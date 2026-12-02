@@ -179,6 +179,17 @@
       "outputs": [{"file": "ux-discover-refine.jpg", "size": "1920x1080"}]
     },
     {
+      "name": "discover-refine-scores",
+      "state": "The Refine sheet's main list with MDBList on: the IMDb, Rotten Tomatoes and Metacritic score rows after Length.",
+      "requests_link": true,
+      "mdblist_link": true,
+      "triggers": {"focus": "", "heropin": "0"},
+      "virtual": {"preroll": 400, "press": ["up", "right", "right", "right", "ok", "right", "ok"]},
+      "expect_focus": {"route": "requests", "layer": "Sheet:main", "elem": "536870912"},
+      "expect_http": [{"path": "/api/v1/request"}],
+      "outputs": [{"file": "ux-discover-refine-scores.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "discover-refine-themes",
       "state": "The Themes page of the Refine sheet: Find a theme, then the families of themes.",
       "requests_link": true,
