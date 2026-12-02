@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.14.0
 
 - A Discover title and a library title now share one page. Titles the library lacks get the library's layout (hero, cast, About, Themes) with a Download button that fills as it downloads and an info segment that opens the details sheet; a series asks which seasons first when the server takes some. Titles the library holds open their own page directly. The About card's paged plot on Discover pages is replaced by the library's About panel. Not yet checked on the TV.
 - OK on a cast or crew bubble of a Discover title opens that person's page: photo, name, born and known-for facts, biography, then the titles in the library, then the films and shows to request. Library titles open their library page, the others their Discover page, and Back returns to the same bubble. The library's own filmography page now lists library titles first, each group newest first, and its other titles open on Discover. Not yet checked on the TV.
