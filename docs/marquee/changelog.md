@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.14.1
 
 - The one-shot import file door (the one Bazarr, Radarr, Sonarr and NZBGet use) also takes MDBList: `marquee-mdblist-import.json` holding `{"api_key": "…"}`. The key is held to the same rule as a typed one and stored in the same sealed record; importing it also switches MDBList on. Not yet checked on the TV.
 
