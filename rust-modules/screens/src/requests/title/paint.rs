@@ -70,7 +70,7 @@ pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: 
             // The same scrim and fade over a trailer as over the art, stronger while it plays so the
             // title stays readable on moving picture.
             if tex != 0 || look.picture {
-                let ink = theme::scrim((theme::SCRIM_TEXT_A * look.field).min(TRAILER_SCRIM_MAX));
+                let ink = theme::scrim((theme::SCRIM_TEXT_A * look.field).clamp(0.0, TRAILER_SCRIM_MAX));
                 let clear = theme::scrim(0.0);
                 p.grad4(r, [ink, clear, clear, ink]);
                 let fade = Rect::new(0.0, top + HERO_H * 0.42, SCR_W, HERO_H * 0.58);
