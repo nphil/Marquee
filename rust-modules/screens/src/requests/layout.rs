@@ -4,25 +4,28 @@ use plx_ui::cards::RowStyle;
 use plx_ui::consts::{CARD_H, CARD_W, MARGIN_X, MARGIN_Y, SCR_H, SCR_W};
 use plx_ui::icons::Icon;
 use plx_ui::theme::{size, space};
-use plx_ui::widgets::{Button, StatusOverlay, TOP_BAR_BOTTOM};
+use plx_ui::widgets::{Button, StatusOverlay};
 use plx_ui::Rect;
 use std::ffi::CStr;
 
 /// A pill's height in the header: the glass control plus the air its focus pop needs.
 pub(super) const HEIGHT: f32 = StatusOverlay::CTRL_H + space::SM;
-/// The search pill in the page's header: a button-height capsule at the left margin.
+/// The search button at rest: a round, icon-only control at the left margin.
+pub(super) const ICON: Rect = Rect { x: MARGIN_X, y: 160.0, w: HEIGHT, h: HEIGHT };
+/// The search field once it opens (focused, typed in or holding a query): the same control grown
+/// to the right.
 pub(super) const FIELD: Rect = Rect { x: MARGIN_X, y: 160.0, w: 560.0, h: HEIGHT };
 /// How far the header rises on a page pushed over a title: with no strip above it, the pills stand
 /// at the top margin, where the strip's own band begins.
 pub(super) const PUSHED_LIFT: f32 = FIELD.y - MARGIN_Y;
-/// The head: the search pill's band.
-pub(super) const HEAD_H: f32 = 252.0;
+/// The head: the search row's band.
+pub(super) const HEAD_H: f32 = 244.0;
 /// The Films page's status line, under the search row.
-pub(super) const STATUS_H: f32 = 56.0;
+/// Tall enough that the focused first-row poster's pop (about 12 px) stays under the line.
+pub(super) const STATUS_H: f32 = 64.0;
 pub(super) const FILMS_HEAD_H: f32 = HEAD_H + STATUS_H;
 /// A typed search keeps only the pill and its results row.
 pub(super) const SEARCH_HEAD_H: f32 = HEAD_H + StatusOverlay::CTRL_H + space::MD;
-pub(super) const GRID_EDGE: f32 = TOP_BAR_BOTTOM + space::MD;
 pub(super) const HEAD_TO_ROW: f32 = 60.0;
 /// The read-out under the head while a page has nothing to show.
 pub(super) const NOTE_H: f32 = 220.0;
@@ -48,7 +51,8 @@ const GRID_W: f32 = 196.0;
 const GRID_H: f32 = 294.0;
 const GRID_GAP: f32 = (SCR_W - 2.0 * MARGIN_X - COLS as f32 * GRID_W) / (COLS as f32 - 1.0);
 pub(super) const GRID_STYLE: RowStyle = RowStyle { w: GRID_W, h: GRID_H, gap: GRID_GAP, ..RowStyle::HOME };
-pub(super) const GRID_TOP: f32 = FILMS_HEAD_H + space::XS;
+/// The first row of posters, which is also the line a focused row snaps to.
+pub(super) const GRID_TOP: f32 = FILMS_HEAD_H;
 
 /// The Refine sheet: a side panel at the right margin, from under the strip to the bottom margin.
 pub(super) const SHEET_W: f32 = 860.0;
@@ -68,7 +72,7 @@ pub(super) struct Head {
     pub(super) words: Rect,
 }
 
-/// Lay out the header's pills from their labels: Refine after the search pill, Undo and Sort at
+/// Lay out the header's pills from their labels: Refine after the search button, Undo and Sort at
 /// the right margin. A pill that is absent takes no room.
 pub(super) fn head(measure: &dyn Measure, refine: Option<&CStr>, undo: Option<&CStr>, sort: Option<&CStr>) -> Head {
     let pill = |label: &CStr, trailing: Option<Icon>| Button::pill_w_measured(label, size::BODY, false, trailing, measure);
@@ -86,7 +90,7 @@ pub(super) fn head(measure: &dyn Measure, refine: Option<&CStr>, undo: Option<&C
         right -= w;
         Rect::new(right, FIELD.y, w, HEIGHT)
     });
-    let left = FIELD.x + FIELD.w + space::MD;
+    let left = ICON.x + ICON.w + space::MD;
     let refine = refine.map(|label| Rect::new(left, FIELD.y, pill(label, None), HEIGHT));
     let words_x = refine.map_or(left, |r| r.x + r.w + space::MD);
     let words_end = if sort.is_some() || undo.is_some() { right - space::MD } else { right };
@@ -110,16 +114,18 @@ mod tests {
     use plx_ui::fixture::FixtureMeasure;
 
     #[test]
-    fn the_search_pill_stays_within_the_margins() {
+    fn the_search_field_stays_within_the_margins_and_the_button_is_round() {
         assert!(FIELD.x >= MARGIN_X);
         assert!(FIELD.x + FIELD.w <= SCR_W - MARGIN_X);
+        assert_eq!(ICON.w, ICON.h);
+        assert_eq!((ICON.x, ICON.y), (FIELD.x, FIELD.y));
     }
 
     #[test]
     fn the_header_pills_fit_between_the_margins_without_overlap() {
         let head = head(&FixtureMeasure, Some(c"Refine · 6"), Some(c"Undo watched"), Some(c"Most voted"));
         let (refine, undo, sort) = (head.refine.unwrap(), head.undo.unwrap(), head.sort.unwrap());
-        assert!(refine.x >= FIELD.x + FIELD.w);
+        assert!(refine.x >= ICON.x + ICON.w);
         assert!(refine.x + refine.w <= head.words.x);
         assert!(head.words.x + head.words.w <= undo.x);
         assert!(undo.x + undo.w <= sort.x);

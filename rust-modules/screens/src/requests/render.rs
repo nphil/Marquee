@@ -124,18 +124,20 @@ fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
     }
     let measure = f.cx.measure;
     let focus = focus_elem(screen, f);
-    field(screen, f, p);
+    let open = screen.field_open(focus);
+    field(screen, f, p, open);
     let head = screen.head_layout(measure);
-    if let Some(rect) = head.refine {
+    // The open field stands over Refine and the filter words; they come back when focus leaves it.
+    if let Some(rect) = head.refine.filter(|_| !open) {
         let pill = Pill { label: &screen.refine_label, icon: None, trailing: None, selected: screen.is_filtered(), focused: focus == Some(REFINE) };
         control(p, measure, shift(rect, at), &pill);
         stop(screen, f, p, REFINE);
     }
-    if mode == Mode::Films && head.words.w > 0.0 && !screen.words.as_bytes().is_empty() {
+    if mode == Mode::Films && !open && head.words.w > 0.0 && !screen.words.as_bytes().is_empty() {
         let rect = shift(head.words, at);
         let mut slot = None;
         let text = fit_in(measure, &screen.words, rect.w, theme::size::BODY, false, &mut slot);
-        Label::new(text.as_ptr(), theme::size::BODY, theme::TEXT_SECONDARY).draw(p, rect);
+        Label::new(text.as_ptr(), theme::size::CAPTION, theme::TEXT_TERTIARY).draw(p, rect);
     }
     if let (Some(rect), Some(label)) = (head.undo, screen.undo_label.as_deref()) {
         control(p, measure, shift(rect, at), &Pill { label, icon: None, trailing: None, selected: false, focused: focus == Some(UNDO) });
@@ -148,20 +150,20 @@ fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
     }
 }
 
-fn field<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
-    let rect = Rect::new(layout::FIELD.x, layout::FIELD.y - screen.lift() - screen.stack.scroll(), layout::FIELD.w, layout::FIELD.h);
+fn field<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter, open: bool) {
+    let base = if open { layout::FIELD } else { layout::ICON };
+    let rect = Rect::new(base.x, base.y - screen.lift() - screen.stack.scroll(), base.w, base.h);
     let editing = screen.editing && !screen.theme_editing();
     let hot = editing || f.cx.focus.current == Some(screen.key(FIELD));
-    if let Some(run) = &screen.render.run {
-        let face = if hot { focus_pill(rect) } else { rect };
-        Button::new(run.as_ptr(), theme::size::BODY, face)
-            .style(ControlStyle::Glass { selected: false })
-            .icon(Icon::Search)
-            .focused(hot)
-            .draw(&Env::inert(), p);
-        if editing && screen.blink_us < BLINK_US {
-            caret(p, rect, screen.render.caret_dx);
-        }
+    let face = if hot { focus_pill(rect) } else { rect };
+    let run = screen.render.run.as_ref().filter(|_| open);
+    let button = Button::new(run.map_or(c"".as_ptr(), |run| run.as_ptr()), theme::size::BODY, face)
+        .style(ControlStyle::Glass { selected: false })
+        .icon(Icon::Search)
+        .focused(hot);
+    button.draw(&Env::inert(), p);
+    if editing && screen.blink_us < BLINK_US && run.is_some() {
+        caret(p, rect, screen.render.caret_dx);
     }
     stop(screen, f, p, FIELD);
 }
@@ -225,20 +227,22 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
     let line = Rect::new(MARGIN_X, layout::HEAD_H - screen.lift() - scroll, SCR_W - 2.0 * MARGIN_X, layout::STATUS_H);
     if plx_ui::on_axis(line.y, line.h, SCR_H, 0.0) {
         let measure = f.cx.measure;
-        let size = theme::size::BODY;
-        // The page read-out hugs the right margin with the count to its left; a long list asks to be
-        // narrowed at the left margin, in whatever room the count leaves.
-        let status = screen.status_text.as_c_str();
-        Label::new(status.as_ptr(), size, theme::TEXT_SECONDARY).h(HAlign::Right).draw(p, line);
+        let size = theme::size::CAPTION;
+        // One quiet line at the left margin: the count, then which page of how many. A long list
+        // asks to be narrowed at the right margin.
         let count = screen.count_text.as_c_str();
-        let reach = measure.width(status, size, false) + theme::space::LG;
-        let counted = Rect::new(line.x, line.y, (line.w - reach).max(0.0), line.h);
-        Label::new(count.as_ptr(), size, theme::TEXT_PRIMARY).bold().h(HAlign::Right).draw(p, counted);
-        let room = counted.w - measure.width(count, size, true) - theme::space::LG;
+        let status = screen.status_text.as_c_str();
+        let ink = theme::TEXT_TERTIARY;
+        Label::new(count.as_ptr(), size, ink).draw(p, line);
+        let after = measure.width(count, size, false) + theme::space::LG;
+        let rest = Rect::new(line.x + after, line.y, (line.w - after).max(0.0), line.h);
+        Label::new(status.as_ptr(), size, ink).draw(p, rest);
+        let reach = after + measure.width(status, size, false) + theme::space::LG;
+        let room = line.w - reach;
         if screen.films.pages() > films::NARROW_PAGES && room > 0.0 {
             let mut slot = None;
             let nudge = fit_in(measure, msg::requests_narrow_c(), room, size, false, &mut slot);
-            Label::new(nudge.as_ptr(), size, theme::TEXT_SECONDARY).draw(p, line);
+            Label::new(nudge.as_ptr(), size, ink).h(HAlign::Right).draw(p, line);
         }
     }
     grid.draw(f, p, &src);
@@ -277,7 +281,7 @@ fn landing_status(screen: &RequestsScreen, p: Painter) {
         }
         (Phase::Failed, None) => StatusOverlay::new(rect, msg::requests_failed_c(), StatusKind::Failed).draw(&env, p),
         // placeholder-exempt: counted where drawn (StatusOverlay::draw_geometry, Working)
-        _ if !screen.settled() || screen.taste.waiting() => {
+        _ if !screen.settled() => {
             StatusOverlay::new(rect, msg::requests_loading_c(), StatusKind::Working).draw(&env, p)
         }
         _ => StatusOverlay::new(rect, msg::requests_empty_c(), StatusKind::Empty).draw(&env, p),

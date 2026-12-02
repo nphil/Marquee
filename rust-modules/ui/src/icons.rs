@@ -190,6 +190,12 @@ pub enum Icon {
     /// It negates by DRAINING to [`theme::RATING_MUTED`] rather than going hollow: a single fruit
     /// can carry an outline, but outlining every shape in a crowd is a tangle of strokes at 30px.
     Crowd,
+    /// A filled star: the mark of a general audience score on a one-source line (IMDb's 7.8).
+    /// Our own drawing, not the provider's logotype; the source is the glyph's job only where the
+    /// line has no room for its name. One `<path>`, clockwise.
+    ScoreStar,
+    /// A ring with a play triangle, stroked at the Search weight: a film database's score (TMDB's 76%).
+    ScoreReel,
     // ---- read-out glyphs (the 112px mark `StatusOverlay::page` draws above a page-filling
     // `Failed` verdict — spec "1A") ----
     //
@@ -308,10 +314,15 @@ pub const fn band(id: Icon) -> f32 {
 /// where the board's disc is 15 px in a 20 px box (75%): a tomato handed a 20 px box is enlarged by
 /// 0.75 / 0.585 so its body is the board's 15 px, the stem rising past the box. The art itself is
 /// unchanged; every layer of one mark takes the same zoom (they share a viewBox and register).
+/// The star, the crowd and the reel are drawn a little past their box for the same reason: their ink
+/// is lighter than the tomato's disc, and at the box's own size they read as part of the number.
 /// 1.0 for every other glyph.
 pub const fn mark_zoom(id: Icon) -> f32 {
     match id {
         Icon::Tomato | Icon::TomatoCalyx | Icon::TomatoHollow => (15.0 / 20.0) / (15.2 / 26.0),
+        Icon::ScoreStar => 1.2,
+        Icon::Crowd => 1.15,
+        Icon::ScoreReel => 1.1,
         _ => 1.0,
     }
 }
@@ -352,6 +363,8 @@ fn src(id: Icon) -> &'static str {
         Icon::TomatoCalyx => include_str!("../../../assets/icons/tomato-calyx.svg"),
         Icon::TomatoHollow => include_str!("../../../assets/icons/tomato-hollow.svg"),
         Icon::Crowd => include_str!("../../../assets/icons/crowd.svg"),
+        Icon::ScoreStar => include_str!("../../../assets/icons/score-star.svg"),
+        Icon::ScoreReel => include_str!("../../../assets/icons/score-reel.svg"),
         Icon::ClockBadgeAlert => include_str!("../../../assets/icons/clock-badge-alert.svg"),
         Icon::CloudBadgeAlert => include_str!("../../../assets/icons/cloud-badge-alert.svg"),
         Icon::GlobeBadgeMinus => include_str!("../../../assets/icons/globe-badge-minus.svg"),
@@ -832,7 +845,7 @@ mod ink_tests {
             let body = 20.0 * mark_zoom(id) * (2.0 * r) / view[2];
             assert!((body - 15.0).abs() < 0.05, "{id:?}: the body of a 20 px tomato box is {body} px");
         }
-        assert_eq!(mark_zoom(Icon::Crowd), 1.0);
+        assert!(mark_zoom(Icon::Crowd) > 1.0 && mark_zoom(Icon::ScoreStar) > 1.0, "the lighter marks are drawn past their box");
     }
 
     /// The Watchlist marks' `ink_x` and `band` entries are the bounds of their own assets, not

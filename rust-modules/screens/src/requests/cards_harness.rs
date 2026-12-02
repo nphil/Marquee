@@ -181,7 +181,6 @@ impl Harness {
 
     fn settle(&mut self) {
         self.step(ScreenEvent::Mount);
-        // The rows wait for the watch history, so that a watched title is never shown and then taken away.
         self.screen.receive(RequestsReply::Watched(Some(Arc::new(WatchedSet::new()))));
         self.screen.receive(trending(&self.ids));
     }

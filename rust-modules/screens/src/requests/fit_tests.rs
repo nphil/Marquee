@@ -100,7 +100,7 @@ fn the_head_controls_fit_between_the_margins_in_every_language() {
                 let (undo, sort) = (c(undo), c(refine::sort_label(sort)));
                 let head = layout::head(&ShippedMeasure, Some(refine.as_c_str()), Some(undo.as_c_str()), Some(sort.as_c_str()));
                 let (refine, undo, sort) = (head.refine.unwrap(), head.undo.unwrap(), head.sort.unwrap());
-                let after_field = refine.x >= layout::FIELD.x + layout::FIELD.w;
+                let after_field = refine.x >= layout::ICON.x + layout::ICON.w;
                 let apart = refine.x + refine.w <= head.words.x && head.words.x + head.words.w <= undo.x && undo.x + undo.w <= sort.x;
                 assert!(after_field && apart && sort.x + sort.w <= right, "{tag}: the head controls overlap or leave the margins");
             }

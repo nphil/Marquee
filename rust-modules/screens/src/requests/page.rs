@@ -69,11 +69,23 @@ impl RequestsScreen {
         head
     }
 
-    /// Header control `elem`'s rectangle, for a page whose top stands at `top` on the screen.
-    pub(super) fn head_rect(&self, measure: &dyn Measure, elem: u32, top: f32) -> Option<Rect> {
+    /// Whether the search field is open: focused, being typed in, or holding a query. Otherwise it
+    /// is the round icon button.
+    pub(super) fn field_open(&self, focus: Option<u32>) -> bool {
+        (self.editing && !self.theme_editing()) || focus == Some(FIELD) || !self.query.text().trim().is_empty()
+    }
+
+    /// The element of this page that holds focus.
+    pub(super) fn focused_elem<H: ContentLike>(&self, cx: &Cx<'_, H>) -> Option<u32> {
+        cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem)
+    }
+
+    /// Header control `elem`'s rectangle, for a page whose top stands at `top` on the screen;
+    /// `open` is [`field_open`](Self::field_open).
+    pub(super) fn head_rect(&self, measure: &dyn Measure, elem: u32, top: f32, open: bool) -> Option<Rect> {
         let at = |r: Rect| Rect::new(r.x, r.y + top - self.lift(), r.w, r.h);
         match elem {
-            FIELD => Some(at(layout::FIELD)),
+            FIELD => Some(at(if open { layout::FIELD } else { layout::ICON })),
             REFINE => self.head_layout(measure).refine.map(at),
             UNDO => self.head_layout(measure).undo.map(at),
             SORT => self.head_layout(measure).sort.map(at),
@@ -156,7 +168,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
             }
             Mode::Films => {
                 let lift = self.lift();
-                let spec = GridSpec::new(layout::GRID_TOP - lift, layout::GRID_EDGE - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X);
+                let spec = GridSpec::new(layout::GRID_TOP - lift, layout::GRID_TOP - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X);
                 out.push(SectionSpec::new(Sec::Grid(self.grid_gen), Shape::Grid { spec }, Lane::Films.group()).of_kind(ElemKind::Card));
             }
             Mode::Search => out.extend(self.shown().map(|row| self.row_section(row.lane))),
@@ -220,7 +232,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
 
     fn focus_rect(&self, cx: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
         match k {
-            Sec::Head => self.head_rect(cx.measure, FIELD, section.y).unwrap_or_default(),
+            Sec::Head => self.head_rect(cx.measure, FIELD, section.y, self.field_open(self.focused_elem(cx))).unwrap_or_default(),
             Sec::Moods => Rect::new(MARGIN_X, section.y + layout::MOODS_ROW, SCR_W - 2.0 * MARGIN_X, layout::MOOD_H),
             Sec::Note => self.retry_rect(cx.measure, section.y),
             Sec::Layer | Sec::Grid(_) | Sec::Row(..) => section,
@@ -231,7 +243,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         match k {
             Sec::Head => {
                 let elem = <Self as StackPage<H>>::plain_elem(self, k, n).unwrap_or(FIELD);
-                self.head_rect(cx.measure, elem, section.y).unwrap_or_default()
+                self.head_rect(cx.measure, elem, section.y, self.field_open(self.focused_elem(cx))).unwrap_or_default()
             }
             Sec::Moods => moods::rect(n, self.mood_scroll.pos, section.y),
             Sec::Layer => match self.layer.as_ref().and_then(|l| Some((l, *l.rows.get(n)?))) {

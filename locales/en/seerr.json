@@ -1,87 +1,87 @@
 {
   "seerr.title": {
-    "value": "Requests",
-    "description": "Settings > Integrations > Requests page. Row label on the Settings root and page title. Also the title of the Requests area."
+    "value": "Discover",
+    "description": "Settings > Integrations > Discover page. Row label on the Settings root and page title. Also the title of the Discover area."
   },
   "seerr.root_detail": {
     "value": "Ask for movies and shows.",
-    "description": "Settings > Integrations > Requests page. Detail line under the Requests row on the Settings root. One short sentence."
+    "description": "Settings > Integrations > Discover page. Detail line under the Discover row on the Settings root. One short sentence."
   },
   "seerr.copy": {
-    "value": "Requests uses Seerr to ask for movies and shows that are not in the library yet. Enter the Seerr address and turn Requests on.",
-    "description": "Settings > Integrations > Requests page. Narrative copy beside the page. Seerr is a product name; keep it."
+    "value": "Discover uses Seerr to ask for movies and shows that are not in the library yet. Enter the Seerr address and turn Discover on.",
+    "description": "Settings > Integrations > Discover page. Narrative copy beside the page. Seerr is a product name; keep it."
   },
   "seerr.enabled": {
-    "value": "Show Requests",
-    "description": "Settings > Integrations > Requests page. Switch row label: turns the Requests area on."
+    "value": "Show Discover",
+    "description": "Settings > Integrations > Discover page. Switch row label: turns the Discover area on."
   },
   "seerr.enabled_detail": {
-    "value": "Adds Requests to the top bar",
-    "description": "Settings > Integrations > Requests page. Line under the switch row."
+    "value": "Adds Discover to the top bar",
+    "description": "Settings > Integrations > Discover page. Line under the switch row."
   },
   "seerr.address": {
     "value": "Address",
-    "description": "Settings > Integrations > Requests page. Row label: where Seerr runs (its web address)."
+    "description": "Settings > Integrations > Discover page. Row label: where Seerr runs (its web address)."
   },
   "seerr.address_detail": {
     "value": "https:// or http://",
-    "description": "Settings > Integrations > Requests page. Line under the Address row: how the address starts. Keep https:// and http:// as they are."
+    "description": "Settings > Integrations > Discover page. Line under the Address row: how the address starts. Keep https:// and http:// as they are."
   },
   "seerr.test": {
     "value": "Test connection",
-    "description": "Settings > Integrations > Requests page. Action row: ask Seerr whether the address works and sign in."
+    "description": "Settings > Integrations > Discover page. Action row: ask Seerr whether the address works and sign in."
   },
   "seerr.forget": {
     "value": "Forget this link",
-    "description": "Settings > Integrations > Requests page. Action row: remove the stored address and sign-in."
+    "description": "Settings > Integrations > Discover page. Action row: remove the stored address and sign-in."
   },
   "seerr.forget_detail": {
     "value": "Removes the address and the sign-in",
-    "description": "Settings > Integrations > Requests page. Line under the Forget row."
+    "description": "Settings > Integrations > Discover page. Line under the Forget row."
   },
   "seerr.forget_sure": {
     "value": "Press OK again",
-    "description": "Settings > Integrations > Requests page. Value on the Forget row after the first OK: press again to confirm."
+    "description": "Settings > Integrations > Discover page. Value on the Forget row after the first OK: press again to confirm."
   },
   "seerr.not_set": {
     "value": "Not set",
-    "description": "Settings > Integrations > Requests page. Address row value when no address is stored."
+    "description": "Settings > Integrations > Discover page. Address row value when no address is stored."
   },
   "seerr.summary_off": {
     "value": "Off",
-    "description": "Settings root. Value of the Requests row while Requests is off."
+    "description": "Settings root. Value of the Discover row while Discover is off."
   },
   "seerr.problem_scheme": {
     "value": "The address must start with https:// or http://.",
-    "description": "Settings > Integrations > Requests page. Status when the typed address has no https:// or http://."
+    "description": "Settings > Integrations > Discover page. Status when the typed address has no https:// or http://."
   },
   "seerr.problem_plaintext": {
     "value": "Plain http:// is only for addresses on your home network. Use https:// for any other.",
-    "description": "Settings > Integrations > Requests page. Status when http:// is typed for an address that is not on the home network."
+    "description": "Settings > Integrations > Discover page. Status when http:// is typed for an address that is not on the home network."
   },
   "seerr.problem_host": {
     "value": "That is not a valid address.",
-    "description": "Settings > Integrations > Requests page. Status when the typed address cannot be used."
+    "description": "Settings > Integrations > Discover page. Status when the typed address cannot be used."
   },
   "seerr.status_off": {
-    "value": "Requests is off. Turn it on to see Requests in the top bar.",
-    "description": "Settings > Integrations > Requests page. Status line while the switch is off."
+    "value": "Discover is off. Turn it on to see Discover in the top bar.",
+    "description": "Settings > Integrations > Discover page. Status line while the switch is off."
   },
   "seerr.status_unset": {
     "value": "Not set up. Add the address of your Seerr, then test.",
-    "description": "Settings > Integrations > Requests page. Status line while no address is stored."
+    "description": "Settings > Integrations > Discover page. Status line while no address is stored."
   },
   "seerr.status_untested": {
     "value": "Not tested yet. Choose Test connection to check the address.",
-    "description": "Settings > Integrations > Requests page. Status line when an address is stored but not tried."
+    "description": "Settings > Integrations > Discover page. Status line when an address is stored but not tried."
   },
   "seerr.status_testing": {
     "value": "Checking… Signing in to Seerr.",
-    "description": "Settings > Integrations > Requests page. Status line while the test runs."
+    "description": "Settings > Integrations > Discover page. Status line while the test runs."
   },
   "seerr.status_connected": {
     "value": "Connected · Seerr {version}, signed in as {name}.",
-    "description": "Settings > Integrations > Requests page. Status line after a good test. {version} is Seerr's version number, {name} the viewer's name.",
+    "description": "Settings > Integrations > Discover page. Status line after a good test. {version} is Seerr's version number, {name} the viewer's name.",
     "args": {
       "name": "str",
       "version": "str"
@@ -89,260 +89,260 @@
   },
   "seerr.status_unreachable": {
     "value": "Can't reach Seerr. No answer from that address. Check it and that this TV is on the same network.",
-    "description": "Settings > Integrations > Requests page, and the Requests area. Seerr did not answer."
+    "description": "Settings > Integrations > Discover page, and the Discover area. Seerr did not answer."
   },
   "seerr.status_not_seerr": {
     "value": "That is not Seerr. The address answers, but not like Seerr. Check the address.",
-    "description": "Settings > Integrations > Requests page, and the Requests area. The address answered but is not Seerr."
+    "description": "Settings > Integrations > Discover page, and the Discover area. The address answered but is not Seerr."
   },
   "seerr.status_no_plex": {
     "value": "Seerr needs the Plex account that is signed in on this TV. Sign in to Plex first.",
-    "description": "Settings > Integrations > Requests page, and the Requests area. No Plex account is signed in."
+    "description": "Settings > Integrations > Discover page, and the Discover area. No Plex account is signed in."
   },
   "seerr.status_refused": {
     "value": "Seerr refused the sign-in. This Plex account may not have access to Seerr.",
-    "description": "Settings > Integrations > Requests page, and the Requests area. Seerr did not accept the Plex sign-in."
+    "description": "Settings > Integrations > Discover page, and the Discover area. Seerr did not accept the Plex sign-in."
   },
   "seerr.status_rate": {
     "value": "Seerr says too many tries. Wait a minute and try again.",
-    "description": "Settings > Integrations > Requests page, and the Requests area. Seerr is limiting the number of sign-ins."
+    "description": "Settings > Integrations > Discover page, and the Discover area. Seerr is limiting the number of sign-ins."
   },
   "seerr.status_forbidden": {
     "value": "Seerr does not let this account ask for titles.",
-    "description": "Settings > Integrations > Requests page, and the Requests area. The account has no permission to request."
+    "description": "Settings > Integrations > Discover page, and the Discover area. The account has no permission to request."
   },
   "seerr.status_already": {
     "value": "Already requested.",
-    "description": "The Requests area. A request for this title is already in."
+    "description": "The Discover area. A request for this title is already in."
   },
   "seerr.status_failed": {
     "value": "Seerr could not do that. Try again later.",
-    "description": "The Requests area. Seerr answered with an error."
+    "description": "The Discover area. Seerr answered with an error."
   },
   "requests.title": {
-    "value": "Requests",
-    "description": "Requests area. Page title and the crumb above a title's page."
+    "value": "Discover",
+    "description": "Discover area. Page title and the crumb above a title's page."
   },
   "requests.tab": {
-    "value": "Requests",
-    "description": "Requests area. Label of the top bar pill. One word."
+    "value": "Discover",
+    "description": "Discover area. Label of the top bar pill. One word."
   },
   "requests.placeholder": {
     "value": "Search",
-    "description": "Requests area. Label of the search pill in the page header; the same word as the top bar's Search."
+    "description": "Discover area. Placeholder of the search field in the page header, which opens from a round search button; the same word as the top bar's Search."
   },
   "requests.mine": {
     "value": "My requests",
-    "description": "Requests area. Row heading: the titles the viewer asked for."
+    "description": "Discover area. Row heading: the titles the viewer asked for."
   },
   "requests.trending": {
     "value": "Trending",
-    "description": "Requests area. Row heading: titles many people watch now."
+    "description": "Discover area. Row heading: titles many people watch now."
   },
   "requests.movies": {
     "value": "Popular movies",
-    "description": "Requests area. Row heading."
+    "description": "Discover area. Row heading."
   },
   "requests.shows": {
     "value": "Popular shows",
-    "description": "Requests area. Row heading."
+    "description": "Discover area. Row heading."
   },
   "requests.upcoming": {
     "value": "Coming soon",
-    "description": "Requests area. Row heading: movies not out yet."
+    "description": "Discover area. Row heading: movies not out yet."
   },
   "requests.results": {
     "value": "Results",
-    "description": "Requests area. Row heading over search results."
+    "description": "Discover area. Row heading over search results."
   },
   "requests.loading": {
     "value": "Loading…",
-    "description": "Requests area. Shown while the first rows load."
+    "description": "Discover area. Shown while the first rows load."
   },
   "requests.searching": {
     "value": "Searching…",
-    "description": "Requests area. Shown while a search runs."
+    "description": "Discover area. Shown while a search runs."
   },
   "requests.empty": {
     "value": "Nothing to show yet",
-    "description": "Requests area. Shown when no row has any title."
+    "description": "Discover area. Shown when no row has any title."
   },
   "requests.failed": {
-    "value": "Requests can't be reached",
-    "description": "Requests area. Heading shown when Seerr did not answer; the reason follows below it."
+    "value": "Discover can't be reached",
+    "description": "Discover area. Heading shown when Seerr did not answer; the reason follows below it."
   },
   "requests.no_results": {
     "value": "No results for “{query}”",
-    "description": "Requests area. Shown when a search found nothing. {query} is what was typed.",
+    "description": "Discover area. Shown when a search found nothing. {query} is what was typed.",
     "args": {
       "query": "str"
     }
   },
   "requests.badge_requested": {
     "value": "Requested",
-    "description": "Requests area. Badge on a poster: asked for, waiting for approval. One short word."
+    "description": "Discover area. Badge on a poster: asked for, waiting for approval. One short word."
   },
   "requests.badge_approved": {
     "value": "Approved",
-    "description": "Requests area. Badge on a poster: approved, not downloading yet."
+    "description": "Discover area. Badge on a poster: approved, not downloading yet."
   },
   "requests.badge_downloading": {
     "value": "Downloading",
-    "description": "Requests area. Badge on a poster: on its way."
+    "description": "Discover area. Badge on a poster: on its way."
   },
   "requests.badge_partly": {
     "value": "Partly there",
-    "description": "Requests area. Badge on a poster: some of a series is in the library."
+    "description": "Discover area. Badge on a poster: some of a series is in the library."
   },
   "requests.badge_available": {
     "value": "Available",
-    "description": "Requests area. Badge on a poster: in the library."
+    "description": "Discover area. Badge on a poster: in the library."
   },
   "requests.badge_blocked": {
     "value": "Blocked",
-    "description": "Requests area. Badge on a poster: Seerr does not allow requests for it."
+    "description": "Discover area. Badge on a poster: Seerr does not allow requests for it."
   },
   "requests.badge_declined": {
     "value": "Declined",
-    "description": "Requests area. Badge on a poster: the request was turned down."
+    "description": "Discover area. Badge on a poster: the request was turned down."
   },
   "requests.badge_failed": {
     "value": "Failed",
-    "description": "Requests area. Badge on a poster: the request could not be completed."
+    "description": "Discover area. Badge on a poster: the request could not be completed."
   },
   "requests.play": {
     "value": "Play",
-    "description": "Requests area, a title's page. Action row: play the title from the Plex library."
+    "description": "Discover area, a title's page. Action row: play the title from the Plex library."
   },
   "requests.play_detail": {
     "value": "It is in your library",
-    "description": "Requests area, a title's page. Line under Play."
+    "description": "Discover area, a title's page. Line under Play."
   },
   "requests.request": {
     "value": "Request",
-    "description": "Requests area, a title's page. Action row: ask Seerr for the title."
+    "description": "Discover area, a title's page. Action row: ask Seerr for the title."
   },
   "requests.already": {
     "value": "Already requested",
-    "description": "Requests area, a title's page. Shown instead of Request when Seerr already has a request for the title."
+    "description": "Discover area, a title's page. Shown instead of Request when Seerr already has a request for the title."
   },
   "requests.available": {
     "value": "Already available",
-    "description": "Requests area, a title's page. Shown instead of Request when the title is already in the library."
+    "description": "Discover area, a title's page. Shown instead of Request when the title is already in the library."
   },
   "requests.unavailable": {
     "value": "Can't be requested",
-    "description": "Requests area, a title's page. Shown instead of Request when Seerr does not allow it."
+    "description": "Discover area, a title's page. Shown instead of Request when Seerr does not allow it."
   },
   "requests.not_yet": {
     "value": "Not out yet",
-    "description": "Requests area, a title's page. Shown instead of Request when the title has not been released."
+    "description": "Discover area, a title's page. Shown instead of Request when the title has not been released."
   },
   "requests.seasons": {
     "value": "Seasons",
-    "description": "Requests area, a title's page. Section heading over the season choices of a series."
+    "description": "Discover area, a title's page. Section heading over the season choices of a series."
   },
   "requests.season": {
     "value": "Season {number}",
-    "description": "Requests area, a title's page. Row label for one season. {number} is the season number.",
+    "description": "Discover area, a title's page. Row label for one season. {number} is the season number.",
     "args": {
       "number": "i64"
     }
   },
   "requests.specials": {
     "value": "Specials",
-    "description": "Requests area, a title's page. Row label for the extra episodes of a series (season zero)."
+    "description": "Discover area, a title's page. Row label for the extra episodes of a series (season zero)."
   },
   "requests.sending": {
     "value": "Sending the request…",
-    "description": "Requests area, a title's page. Status line while the request is on its way."
+    "description": "Discover area, a title's page. Status line while the request is on its way."
   },
   "requests.sent": {
     "value": "Requested. It will show up here when it is ready.",
-    "description": "Requests area, a title's page. Status line after a request went through."
+    "description": "Discover area, a title's page. Status line after a request went through."
   },
   "requests.videos": {
     "value": "Videos",
-    "description": "Requests area, a title's page. Heading over the row of trailers, teasers and clips from YouTube."
+    "description": "Discover area, a title's page. Heading over the row of trailers, teasers and clips from YouTube."
   },
   "requests.episodes": {
     "value": "Episodes",
-    "description": "Requests area, a title's page. Heading over the row of episode pictures of a series."
+    "description": "Discover area, a title's page. Heading over the row of episode pictures of a series."
   },
   "requests.director": {
     "value": "Director",
-    "description": "Requests area, a title's page. Label of the film's director in the facts, and the line under the director's picture. One word."
+    "description": "Discover area, a title's page. Label of the film's director in the facts, and the line under the director's picture. One word."
   },
   "requests.writer": {
     "value": "Writer",
-    "description": "Requests area, a title's page. Label of the film's writers in the facts. One word."
+    "description": "Discover area, a title's page. Label of the film's writers in the facts. One word."
   },
   "requests.creator": {
     "value": "Creator",
-    "description": "Requests area, a title's page. Label of a series' creators in the facts, and the line under the creator's picture. One word."
+    "description": "Discover area, a title's page. Label of a series' creators in the facts, and the line under the creator's picture. One word."
   },
   "requests.studio": {
     "value": "Studio",
-    "description": "Requests area, a title's page. Label of the production companies of a film in the facts. One word."
+    "description": "Discover area, a title's page. Label of the production companies of a film in the facts. One word."
   },
   "requests.network": {
     "value": "Network",
-    "description": "Requests area, a title's page. Label of the TV network or streaming service a series is on, in the facts. One word."
+    "description": "Discover area, a title's page. Label of the TV network or streaming service a series is on, in the facts. One word."
   },
   "requests.budget": {
     "value": "Budget",
-    "description": "Requests area, a title's page. Label of what a film cost to make, in the facts. One word."
+    "description": "Discover area, a title's page. Label of what a film cost to make, in the facts. One word."
   },
   "requests.revenue": {
     "value": "Revenue",
-    "description": "Requests area, a title's page. Label of what a film earned at the box office, in the facts. One word."
+    "description": "Discover area, a title's page. Label of what a film earned at the box office, in the facts. One word."
   },
   "requests.status": {
     "value": "Status",
-    "description": "Requests area, a title's page. Label of where a title stands (released, ended, in production), in the facts. One word."
+    "description": "Discover area, a title's page. Label of where a title stands (released, ended, in production), in the facts. One word."
   },
   "requests.life_released": {
     "value": "Released",
-    "description": "Requests area, a title's page. Status value: the film is out."
+    "description": "Discover area, a title's page. Status value: the film is out."
   },
   "requests.life_returning": {
     "value": "Returning",
-    "description": "Requests area, a title's page. Status value: the series is still running and has more to come."
+    "description": "Discover area, a title's page. Status value: the series is still running and has more to come."
   },
   "requests.life_ended": {
     "value": "Ended",
-    "description": "Requests area, a title's page. Status value: the series has finished."
+    "description": "Discover area, a title's page. Status value: the series has finished."
   },
   "requests.life_canceled": {
     "value": "Canceled",
-    "description": "Requests area, a title's page. Status value: the title was canceled before it finished."
+    "description": "Discover area, a title's page. Status value: the title was canceled before it finished."
   },
   "requests.life_in_production": {
     "value": "In production",
-    "description": "Requests area, a title's page. Status value: the title is being made."
+    "description": "Discover area, a title's page. Status value: the title is being made."
   },
   "requests.life_planned": {
     "value": "Planned",
-    "description": "Requests area, a title's page. Status value: the title is announced and not yet being made."
+    "description": "Discover area, a title's page. Status value: the title is announced and not yet being made."
   },
   "requests.video_teaser": {
     "value": "Teaser",
-    "description": "Requests area, a title's page. Line under a video tile: a very short preview."
+    "description": "Discover area, a title's page. Line under a video tile: a very short preview."
   },
   "requests.video_clip": {
     "value": "Clip",
-    "description": "Requests area, a title's page. Line under a video tile: a scene from the title."
+    "description": "Discover area, a title's page. Line under a video tile: a scene from the title."
   },
   "requests.video_featurette": {
     "value": "Featurette",
-    "description": "Requests area, a title's page. Line under a video tile: a short behind-the-scenes piece."
+    "description": "Discover area, a title's page. Line under a video tile: a short behind-the-scenes piece."
   },
   "requests.video_extra": {
     "value": "Video",
-    "description": "Requests area, a title's page. Line under a video tile for any other kind of video."
+    "description": "Discover area, a title's page. Line under a video tile for any other kind of video."
   },
   "requests.trailer_failed": {
     "value": "Could not open YouTube.",
-    "description": "Requests area, a title's page. Status line when the TV would not open the YouTube app for a trailer or video."
+    "description": "Discover area, a title's page. Status line when the TV would not open the YouTube app for a trailer or video."
   }
 }

@@ -150,7 +150,7 @@
   "review_scenes": [
     {
       "name": "discover-landing",
-      "state": "Requests at rest: the search pill and Refine above the Moods rail, with the browse rows beneath it.",
+      "state": "Discover at rest: the round search button and Refine above the Moods rail, with the browse rows beneath it.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
       "virtual": {"preroll": 330, "press": ["up", "right", "right", "right", "ok"]},
@@ -201,11 +201,11 @@
     },
     {
       "name": "discover-films-page2",
-      "state": "Films rated 6.0 and up, 23 in all: the second of two pages, with a poster of its second row focused.",
+      "state": "Films rated 6.0 and up, 23 in all: the second of two pages, reached with Right past the last column, with a poster of its second row focused.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
       "timeout_s": 240,
-      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "down", "down", "down"]},
+      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "right", "right", "right", "right", "right", "right", "right", "down"]},
       "expect_focus": {"route": "requests", "films": "true", "page": "2", "total": "23"},
       "expect_http": [{"path": "/api/v1/request"},
                       {"path": "/api/v1/discover/movies", "query": {"page": "2"}}],
@@ -243,7 +243,7 @@
     },
     {
       "name": "discover-search",
-      "state": "\"the\" typed into the search pill: the matching titles in a row of results.",
+      "state": "\"the\" typed into the search field: the matching titles in a row of results.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
       "virtual": {"preroll": 450, "text": "258:the", "press": ["up", "right", "right", "right", "ok", "ok", "ok"]},

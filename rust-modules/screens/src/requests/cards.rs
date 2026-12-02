@@ -21,6 +21,17 @@ pub(super) fn badge_word(badge: Badge) -> &'static str {
     }
 }
 
+/// The glyph a calm state wears in place of its chip: a clock while the request is approved and
+/// on its way, a ring-and-tick once the title is available.
+fn quiet_mark(badge: Badge) -> Option<plx_ui::icons::Icon> {
+    use plx_ui::icons::Icon;
+    match badge {
+        Badge::Approved => Some(Icon::Clock),
+        Badge::Available => Some(Icon::CheckCircleFill),
+        _ => None,
+    }
+}
+
 /// A chip's side padding (2 x 12) in `widgets::badge_w`, which the label's room leaves out.
 const BADGE_CHROME: f32 = 24.0;
 
@@ -75,7 +86,8 @@ impl<H: ContentLike> CardSource<H> for RowCards<'_> {
     }
     fn label(&self, i: usize) -> TileLabel {
         match self.row.cards.get(i) {
-            Some(card) => TileLabel::titled(&card.name, &taste::caption(&card.year, self.scores.get(card.kind, card.tmdb))),
+            Some(card) => TileLabel::scored(&card.name, &card.year,
+                self.scores.get(card.kind, card.tmdb).map(taste::chips).unwrap_or_default()),
             None => TileLabel::default(),
         }
     }
@@ -87,10 +99,16 @@ impl<H: ContentLike> CardSource<H> for RowCards<'_> {
     }
     fn overlay(&self, p: Painter, i: usize, tile: &Tile, measure: &dyn Measure) {
         let Some(card) = self.row.cards.get(i) else { return };
+        let word = self.chip_word(card);
+        // The two calm states are a corner mark, the tick's own slot, rather than a worded chip; a
+        // watched poster keeps the tick, and a state with live progress keeps its words.
+        let quiet = card.badge.filter(|b| word == Some(badge_word(*b))).and_then(quiet_mark);
         if card.watched {
             plx_ui::widgets::watched_mark(p, tile.rect, tile.radius);
+        } else if let Some(icon) = quiet {
+            plx_ui::widgets::corner_mark(p, tile.rect, tile.radius, icon);
         }
-        if let Some(word) = self.chip_word(card) {
+        if let Some(word) = word.filter(|_| quiet.is_none()) {
             let inset = plx_ui::theme::space::SM;
             let room = (tile.rect.w - 2.0 * inset - BADGE_CHROME).max(0.0);
             let fit = measure.fit_line(word, room, plx_ui::theme::size::CAPTION, true);

@@ -76,8 +76,9 @@ pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: 
         line(p, note, size::CAPTION, theme::TEXT_PRIMARY, Rect::new(MARGIN_X, y, hero::TEXT_W, about::LEAD), measure);
     }
     if !ready.scores.is_empty() {
-        y -= about::LEAD;
-        line(p, &ready.scores, size::CAPTION, theme::TEXT_SECONDARY, Rect::new(MARGIN_X, y, hero::TEXT_W, about::LEAD), measure);
+        y -= about::LEAD + space::XS;
+        let n = widgets::score_chips_fit(&ready.scores, hero::TEXT_W, size::CAPTION, measure);
+        widgets::score_chips(p, MARGIN_X, y + about::LEAD * 0.5, y, &ready.scores, n, size::CAPTION, theme::TEXT_SECONDARY, true, measure);
     }
     if !title.year.is_empty() || !ready.length.is_empty() || !ready.stage.is_empty() {
         y -= hero::FACTS_H + space::SM;

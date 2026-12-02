@@ -113,6 +113,12 @@ impl Films {
         self.build_page();
     }
 
+    /// The titles listed from the first to the end of the page shown.
+    pub(super) fn listed_through_page(&self) -> Vec<&Card> {
+        let to = (self.page * PAGE).min(self.shown.len());
+        self.shown[..to].iter().map(|&i| &self.row.held[i]).collect()
+    }
+
     pub(super) fn note(&self) -> Option<Note> {
         if !self.open || !self.row.cards.is_empty() {
             return None;
@@ -166,7 +172,7 @@ impl RequestsScreen {
 
     /// Read the next page of Seerr's list when the page shown (or the one after it) is short.
     pub(super) fn fill_films<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
-        if self.taste.waiting() || !self.films.wants_more() {
+        if !self.films.wants_more() {
             return;
         }
         self.browse_gen = self.browse_gen.wrapping_add(1);
@@ -247,18 +253,18 @@ impl RequestsScreen {
         self.fill_films(fx);
     }
 
-    /// The paging keys of the grid: Right past the last column or poster and Down from the last row
-    /// turn to the next page, Left from the first column and Up from the first row to the one before.
-    /// Returns whether the key was taken.
+    /// The paging keys of the grid, horizontal only: Right past the last column or poster turns to
+    /// the next page, Left from the first column to the one before, each landing on the same row.
+    /// Up and Down never turn a page (Down from the last row stops; Up from the first row leaves for
+    /// the header). Returns whether the key was taken.
     pub(super) fn films_key<H: ContentLike>(&mut self, key: Key, elem: u32, fx: &mut Effects<'_, H>) -> bool {
         let Some(idx) = self.films.row.cards.iter().position(|c| c.elem == elem) else { return false };
         let n = self.films.row.cards.len();
         let (row, col) = Films::cell(idx);
-        let (last_row, page) = ((n - 1) / COLS, self.films.page);
-        let forward = (key == Key::Right && (col == COLS - 1 || idx == n - 1)) || (key == Key::Down && row == last_row);
-        if forward {
+        let page = self.films.page;
+        if key == Key::Right && (col == COLS - 1 || idx == n - 1) {
             if self.films.has_next() {
-                self.turn(page + 1, if key == Key::Right { (row, 0) } else { (0, col) }, fx);
+                self.turn(page + 1, (row, 0), fx);
                 return true;
             }
             if !self.films.done {
@@ -271,7 +277,6 @@ impl RequestsScreen {
         }
         match key {
             Key::Left if col == 0 && page > 1 => self.turn(page - 1, (row, COLS - 1), fx),
-            Key::Up if row == 0 && page > 1 => self.turn(page - 1, (PAGE / COLS - 1, col), fx),
             _ => return false,
         }
         true

@@ -177,17 +177,12 @@ impl Row {
         }
     }
 
-    /// List what shows from what is held. While the watch history is still coming, a row that
-    /// hides titles shows nothing: what it hides is not known yet.
+    /// List what shows from what is held: what the viewer has hidden, as far as it is known, is left off.
     fn relist(&mut self, taste: &taste::Taste, hides: bool) {
         for card in &mut self.held {
             taste.mark(card);
         }
-        let cards: Vec<Card> = if hides && taste.waiting() {
-            Vec::new()
-        } else {
-            self.held.iter().filter(|c| !(hides && taste.hidden(c))).cloned().collect()
-        };
+        let cards: Vec<Card> = self.held.iter().filter(|c| !(hides && taste.hidden(c))).cloned().collect();
         if cards != self.cards {
             self.cards = cards;
             self.epoch = self.epoch.wrapping_add(1);
@@ -275,7 +270,8 @@ pub struct RequestsScreen {
     undo: Option<taste::Undo>,
     /// The tick clock.
     now_ms: u32,
-    history_since: u32,
+    /// The poster focus rested on at the last frame: what a history that lands now must not move.
+    seen_focus: Option<u32>,
     scores: taste::ScoreBook,
     /// The poster focus rested on, and when.
     score_wait: Option<(u32, u32)>,
@@ -337,7 +333,7 @@ impl RequestsScreen {
             adopted: false,
             undo: None,
             now_ms: 0,
-            history_since: 0,
+            seen_focus: None,
             scores: Default::default(),
             score_wait: None,
             films: films::Films::new(Sort::Popular),

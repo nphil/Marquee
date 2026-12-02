@@ -598,7 +598,7 @@
     }
   },
   "settings.about.tmdb": {
-    "value": "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Movie and show data and images on the Requests page come from The Movie Database (themoviedb.org).",
+    "value": "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Movie and show data and images on the Discover page come from The Movie Database (themoviedb.org).",
     "translate": false,
     "description": "About page, under the TMDB logo. TMDB's API terms require the first two sentences exactly as published at themoviedb.org/api-terms-of-use and developer.themoviedb.org/docs/faq, so they stay in English in every language."
   },

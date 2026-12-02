@@ -8986,7 +8986,8 @@ impl<'a> Button<'a> {
         [
             if icon { HItem::new(box_w) } else { HItem::absent() },
             if rail { HItem::new(BTN_RAIL_W) } else { HItem::absent() },
-            HItem::new(advance),
+            // An icon-only button has no label run, so no gap after the icon either.
+            if advance > 0.0 || !icon { HItem::new(advance) } else { HItem::absent() },
             trailing.map_or_else(HItem::absent, |acc| HItem::glyph(acc, box_w)),
         ]
     }
@@ -9210,9 +9211,11 @@ impl View for Button<'_> {
                         p.rrect(Rect::new(rail.x, rail.y, w, rail.h), rad, rad, fill);
                     }
                 }
-                2 => {
-                    p.text(self.label, span.x, ty, self.sz, ink, 0, 1); // left-aligned after the icon
+                // left-aligned after the icon; an icon-only button has no label to rasterize
+                2 if tw > 0.0 => {
+                    p.text(self.label, span.x, ty, self.sz, ink, 0, 1);
                 }
+                2 => {}
                 _ => {
                     if let Some(acc) = self.trailing {
                         crate::icons::draw(p, acc, Rect::new(span.box_x, r.y + (r.h - isz) * 0.5, isz, isz), ink);
@@ -9497,6 +9500,63 @@ const RATING_CAPTION_GAP: f32 = 12.0;
 const RATING_PAIR_GAP: f32 = 14.0;
 /// One provider's group → the next provider's, on a row of groups (the Detail hero's ratings line).
 pub const RATING_GROUP_GAP: f32 = 32.0;
+
+/// One score on a caption or title line: the source's mark, then its value ("7.8", "98%"). The
+/// line is a list of these so a new source is one more entry, never another layout.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScoreChip {
+    pub mark: &'static [MarkLayer],
+    pub value: String,
+}
+
+/// A score's mark box (px): the Library board's rating mark size, so the glyphs read as the same ones.
+pub const SCORE_MARK_D: f32 = 20.0;
+/// Mark → its value.
+const SCORE_MARK_GAP: f32 = 6.0;
+/// One chip → the next.
+pub const SCORE_CHIP_GAP: f32 = 16.0;
+
+fn score_value(value: &str, sz: c_int, measure: &dyn plx_machine::machine::Measure) -> (std::rc::Rc<std::ffi::CStr>, f32) {
+    measure.fit_line_measured(value, f32::INFINITY, sz, false)
+}
+
+/// The width of the first `n` chips set at type size `sz`, [`SCORE_CHIP_GAP`] apart.
+pub fn score_chips_w(chips: &[ScoreChip], n: usize, sz: c_int, measure: &dyn plx_machine::machine::Measure) -> f32 {
+    let n = n.min(chips.len());
+    let sum: f32 = chips[..n].iter().map(|c| {
+        let mark = if c.mark.is_empty() { 0.0 } else { SCORE_MARK_D + SCORE_MARK_GAP };
+        mark + score_value(&c.value, sz, measure).1
+    }).sum();
+    sum + SCORE_CHIP_GAP * n.saturating_sub(1) as f32
+}
+
+/// How many of `chips`, in order, fit `room` px.
+pub fn score_chips_fit(chips: &[ScoreChip], room: f32, sz: c_int, measure: &dyn plx_machine::machine::Measure) -> usize {
+    (0..=chips.len()).rev().find(|&n| score_chips_w(chips, n, sz, measure) <= room).unwrap_or(0)
+}
+
+/// Draw the first `n` chips from `x`: the mark centred on `cy`, the value with its top at `text_y`.
+/// `marks` off draws the values alone (a text shadow's pass).
+pub fn score_chips(
+    p: Painter, x: f32, cy: f32, text_y: f32, chips: &[ScoreChip], n: usize, sz: c_int, ink: [f32; 4], marks: bool,
+    measure: &dyn plx_machine::machine::Measure,
+) {
+    let mut x = x;
+    for c in &chips[..n.min(chips.len())] {
+        if !c.mark.is_empty() {
+            let r = Rect::new(x, cy - SCORE_MARK_D * 0.5, SCORE_MARK_D, SCORE_MARK_D);
+            if marks {
+                for (mask, tint) in c.mark {
+                    crate::icons::draw(p, *mask, r.scaled(crate::icons::mark_zoom(*mask)), *tint);
+                }
+            }
+            x += SCORE_MARK_D + SCORE_MARK_GAP;
+        }
+        let (run, w) = score_value(&c.value, sz, measure);
+        p.text(run.as_ptr(), x, text_y, sz, ink, 0, 0);
+        x += w + SCORE_CHIP_GAP;
+    }
+}
 
 /// One colour layer of a rating mark — a mask and the tint it is painted in. Marks are two-tone
 /// (body + calyx), and the rasterizer renders a MASK, so a mark is a slice rather than one icon.

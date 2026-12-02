@@ -45,5 +45,5 @@ Where their names appear in the application, they identify whose service or revi
 shown, and nothing more.
 
 The unmodified TMDB logo in About credits [The Movie Database](https://www.themoviedb.org/about/logos-attribution)
-for metadata and artwork on the Requests page. It is TMDB's mark, not covered by the project's GPL
+for metadata and artwork on the Discover page. It is TMDB's mark, not covered by the project's GPL
 licence, and does not imply endorsement.

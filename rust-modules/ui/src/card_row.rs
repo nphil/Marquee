@@ -1088,6 +1088,9 @@ pub struct TileLabel {
     /// ONE line such a grid draws under every poster, in place of the title and details block
     /// ([`draw_sort_value`]). `None` for every other label.
     pub value: Option<SortValue>,
+    /// Review scores set after the caption text, each a source's mark and value; the ones the
+    /// block has no room for are left off, last first. Needs a caption (an empty one will do).
+    pub scores: Vec<crate::widgets::ScoreChip>,
     /// lead the FIRST line drawn with the amber play triangle (Continue Watching's tile has no play
     /// disc): the title when the block has one, else the details line. The mark hangs to the left of
     /// the line, which is centred as if it were not there. Set only while a press on the tile plays
@@ -1208,6 +1211,15 @@ impl TileLabel {
         TileLabel {
             title: std::ffi::CString::new(t).ok(),
             ..Default::default()
+        }
+    }
+    /// Title, a details line and scores after it; the line exists when either has content.
+    pub fn scored(t: &str, caption: &str, scores: Vec<crate::widgets::ScoreChip>) -> Self {
+        let line = !caption.is_empty() || !scores.is_empty();
+        TileLabel {
+            caption: std::ffi::CString::new(caption).ok().filter(|_| line),
+            scores,
+            ..Self::title(t)
         }
     }
     /// Title + a caption line; an empty caption is simply absent (never a blank row).
@@ -2123,7 +2135,12 @@ fn draw_label_block(
     let title_run = title_w_val.map_or(0.0, |w| (w + 2.0 * lead).min(full));
     let caption_str = label.caption.as_ref().map(|c| c.to_string_lossy());
     let caption_w = caption_str.as_ref().map_or(0.0, |s| measure.fit_line_measured(s, f32::INFINITY, csz, false).1);
-    let caption_run = caption_w + 2.0 * caption_lead;
+    // Scores follow the text after a gap; the ones the widest block cannot hold are dropped here
+    // and the rest once the block is placed.
+    let chips_gap = if caption_w > 0.0 && !label.scores.is_empty() { crate::widgets::SCORE_CHIP_GAP } else { 0.0 };
+    let chips_n = crate::widgets::score_chips_fit(&label.scores, full - caption_w - chips_gap - 2.0 * caption_lead, csz, measure);
+    let chips_w = crate::widgets::score_chips_w(&label.scores, chips_n, csz, measure);
+    let caption_run = caption_w + if chips_n > 0 { chips_gap + chips_w } else { 0.0 } + 2.0 * caption_lead;
     // …and the UNCAPPED widest run, which only a block that reaches left of its card may use
     // ([`anchor_label`]).
     let want = title_w_val.map_or(0.0, |w| w + 2.0 * lead).max(caption_run);
@@ -2143,6 +2160,11 @@ fn draw_label_block(
     // later starts from its rest beat rather than resuming mid-glide.
     let title_over = title_w_val.is_some_and(|w| w > (at.w - lead).max(0.0));
     let caption_over = caption_w > (at.w - caption_lead).max(0.0);
+    let chips_n = if caption_over { 0 } else {
+        crate::widgets::score_chips_fit(&label.scores, at.w - caption_lead - caption_w - chips_gap, csz, measure).min(chips_n)
+    };
+    let chips_w = crate::widgets::score_chips_w(&label.scores, chips_n, csz, measure);
+    let chips_gap = if chips_n > 0 { chips_gap } else { 0.0 };
     let title_text = label.title.as_ref().map_or(std::borrow::Cow::Borrowed(""), |t| t.to_string_lossy());
     let block = marquee::Block::of(
         (&title_text, title_over.then_some(title_w_val.unwrap_or(0.0))),
@@ -2191,7 +2213,7 @@ fn draw_label_block(
                 )
             });
         } else {
-            let tx = at.run_x(caption_w).max(at.x + caption_lead);
+            let tx = at.run_x(caption_w + chips_gap + chips_w).max(at.x + caption_lead);
             if caption_mark {
                 draw_play_mark(p, tx - caption_lead, y, csz, 0);
             }
@@ -2200,6 +2222,14 @@ fn draw_label_block(
                     crate::caption_policy::CAPTION_SHADOW, 0, 0);
             }
             p.text(tc.as_ptr(), tx, y, csz, theme::CAPTION_DETAIL_INK, 0, 0);
+            if chips_n > 0 {
+                let (cx, cy) = (tx + caption_w + chips_gap, y + UNDER_CAPTION_H * 0.5);
+                if label.shadowed {
+                    crate::widgets::score_chips(p, cx, cy, y + crate::caption_policy::CAPTION_SHADOW_DY, &label.scores, chips_n, csz,
+                        crate::caption_policy::CAPTION_SHADOW, false, measure);
+                }
+                crate::widgets::score_chips(p, cx, cy, y, &label.scores, chips_n, csz, theme::CAPTION_DETAIL_INK, true, measure);
+            }
         }
     }
 }

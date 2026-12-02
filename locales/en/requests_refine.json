@@ -237,34 +237,6 @@
     "value": "Most voted",
     "description": "Requests area, sort choices. Orders movies by how many people rated them."
   },
-  "requests.score_imdb": {
-    "value": "IMDb {score}",
-    "description": "Requests area, under a poster. The IMDb audience score out of 10, such as IMDb 7.8. Keep IMDb.",
-    "args": {
-      "score": "str"
-    }
-  },
-  "requests.score_rt": {
-    "value": "RT {score}%",
-    "description": "Requests area, under a poster. The Rotten Tomatoes critics score as a percentage, such as RT 98%. RT is short for Rotten Tomatoes.",
-    "args": {
-      "score": "str"
-    }
-  },
-  "requests.score_imdb_long": {
-    "value": "IMDb {score}/10",
-    "description": "Requests area, title page. The IMDb audience score out of 10, such as IMDb 7.1/10. Keep IMDb.",
-    "args": {
-      "score": "str"
-    }
-  },
-  "requests.score_rt_long": {
-    "value": "Rotten Tomatoes {score}%",
-    "description": "Requests area, title page. The Rotten Tomatoes critics score as a percentage, such as Rotten Tomatoes 79%. Keep the name Rotten Tomatoes.",
-    "args": {
-      "score": "str"
-    }
-  },
   "requests.open_title": {
     "value": "Open",
     "description": "Requests area, poster menu. Opens the title page of the movie or show."

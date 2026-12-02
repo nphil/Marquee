@@ -105,7 +105,7 @@ impl RequestsScreen {
             }
             SORT => {
                 let top = -self.stack.scroll();
-                let anchor = self.head_rect(cx.measure, SORT, top).unwrap_or_default();
+                let anchor = self.head_rect(cx.measure, SORT, top, false).unwrap_or_default();
                 self.open_sort(anchor, fx);
                 return Handled::Yes;
             }
@@ -142,6 +142,7 @@ impl RequestsScreen {
     fn tick<H: ContentLike>(&mut self, tick: Tick, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         self.now_ms = tick.ms;
         self.progress.set_now(tick.ms);
+        self.seen_focus = self.focused_elem(cx);
         let mut changed = false;
         while let Ok(reply) = self.inbox.try_recv() {
             changed |= self.receive(reply);
@@ -150,12 +151,7 @@ impl RequestsScreen {
             self.rev = self.rev.wrapping_add(1);
             changed = true;
         }
-        // The lists wait for the watch history so that they do not show what it would hide; they do
-        // not wait for ever.
-        if matches!(self.taste.history, History::Loading) && tick.ms.wrapping_sub(self.history_since) >= taste::HISTORY_MS {
-            self.land_history(None);
-            changed = true;
-        }
+        changed |= self.release_kept();
         if self.undo.as_ref().is_some_and(|u| tick.ms.wrapping_sub(u.since) >= taste::UNDO_MS) {
             self.undo = None;
             self.relabel();
@@ -199,7 +195,7 @@ impl RequestsScreen {
     /// A row that leaves out what the viewer hides can come up short of a screenful: it reads on
     /// until it has one. (An empty row has no shelf to ask with, so the page asks for it.)
     fn read_ahead<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
-        if self.mode() != Mode::Landing || self.taste.waiting() {
+        if self.mode() != Mode::Landing {
             return;
         }
         for lane in Lane::BROWSE {

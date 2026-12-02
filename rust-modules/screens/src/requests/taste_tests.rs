@@ -1,7 +1,7 @@
 //! What the viewer tells the page about a poster: the hold menu's marks, the Undo pill that takes
 //! the last one back, the scores read for the poster focus rests on, and the record the profile
 //! hands over when the page opens.
-use super::cards_harness::{app, browses, feedback, seats, sent, title, trending, watched, with_fx, Harness, ReqHost};
+use super::cards_harness::{app, feedback, seats, sent, title, trending, watched, with_fx, Harness, ReqHost};
 use super::layer::Value;
 use super::layout::PAGE;
 use super::taste::{Hold, UNDO_MS};
@@ -185,10 +185,12 @@ fn resting_on_a_poster_asks_for_its_scores_once_and_the_caption_shows_them() {
     let scores = Scores { imdb: Some(78), rt_critic: Some(91), ..Scores::default() };
     h.screen.receive(RequestsReply::Scores { kind: Kind::Movie, tmdb: 1, scores });
     let cards = h.screen.cards_of(h.screen.sec(Lane::Trending)).unwrap();
-    let caption = CardSource::<ReqHost>::label(&cards, 0).caption;
-    assert_eq!(caption.as_ref().map(|c| c.to_str().unwrap()), Some(taste::caption("2000", Some(&scores)).as_str()));
-    let caption = CardSource::<ReqHost>::label(&cards, 1).caption;
-    assert_eq!(caption.as_ref().map(|c| c.to_str().unwrap()), Some("2000"), "a poster without scores shows its year");
+    let label = CardSource::<ReqHost>::label(&cards, 0);
+    assert_eq!(label.caption.as_ref().map(|c| c.to_str().unwrap()), Some("2000"));
+    assert_eq!(label.scores, taste::chips(&scores));
+    let label = CardSource::<ReqHost>::label(&cards, 1);
+    assert_eq!(label.caption.as_ref().map(|c| c.to_str().unwrap()), Some("2000"), "a poster without scores shows its year");
+    assert!(label.scores.is_empty());
 }
 
 #[test]
@@ -216,20 +218,3 @@ fn a_change_made_before_the_profile_record_arrives_is_still_sent() {
     assert_eq!(feedback(&out), [FeedbackChange::Record { kind: Kind::Movie, tmdb: 5, signal: Signal::Opened }]);
 }
 
-#[test]
-fn the_wait_for_the_watch_history_starts_at_the_clock_the_page_mounts_on() {
-    const START: u32 = 1_000_000;
-    let mut h = Harness::bare();
-    // The app has run for a while when the page opens, and no tick has reached the page yet.
-    h.tick_at(START);
-    h.screen.now_ms = 0;
-    h.step(ScreenEvent::Mount);
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
-    assert!(browses(&out).is_empty());
-
-    assert!(browses(&h.tick_at(START + taste::HISTORY_MS - 1)).is_empty());
-    assert!(matches!(h.screen.taste.history, taste::History::Loading));
-    assert_eq!(h.screen.films.note(), Some(films::Note::Working));
-    h.tick_at(START + taste::HISTORY_MS);
-    assert!(matches!(h.screen.taste.history, taste::History::Unavailable));
-}

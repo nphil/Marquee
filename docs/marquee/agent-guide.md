@@ -155,7 +155,7 @@ his profile.
   record cleared. No release is blocklisted, so a deliberate re-add or request still works. Each step
   reports alone; only `failed` is retryable, through Settings > Integrations > Finish clean-up, which
   never repeats the Plex delete. A partial episode or season delete leaves the apps alone.
-- **Request progress** (`plex/src/plex/progress.rs`). Requests reads Seerr and, when linked in
+- **Request progress** (`plex/src/plex/progress.rs`). Discover reads Seerr and, when linked in
   Settings > Integrations, the Radarr or Sonarr queue using exact TMDB or TVDB IDs. The My requests
   strip reads the first 100 queue records; on Sonarr it needs v4 to match TMDB IDs. Download clients
   such as NZBGet are reported through those queues, not contacted directly. A download shared by

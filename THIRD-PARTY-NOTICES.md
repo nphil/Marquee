@@ -611,9 +611,11 @@ other trademarks are the property of their respective owners. Where those names 
 application, they identify whose review score is being shown and nothing more.
 
 **Review scores.** Scores fetched from the viewer's Plex Media Server use ordinary text to name
-the source. The tomato and group-of-people glyphs indicate the verdict, not the vendor.
+the source. The tomato and group-of-people glyphs indicate the verdict, not the vendor. Discover marks IMDb
+and TMDB scores with a plain star and a ring with a play triangle, the project's own shapes and not
+those sources' logos.
 
-**The Movie Database (TMDB).** Requests uses TMDB metadata through Seerr and displays TMDB
+**The Movie Database (TMDB).** Discover uses TMDB metadata through Seerr and displays TMDB
 artwork. The [official attribution logo](https://www.themoviedb.org/about/logos-attribution) in
 About is the unmodified blue long logo (`assets/brand/tmdb-blue-long.svg`, SHA-256
 `9665a76b1ae401a510ec1e0ca40ddcb3b0cfe45f1d51b77a308fea0845885648`). It remains TMDB's mark

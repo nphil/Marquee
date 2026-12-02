@@ -134,7 +134,7 @@ fn a_page_of_mostly_watched_films_is_read_five_seerr_pages_at_a_time() {
 }
 
 #[test]
-fn the_arrow_keys_turn_the_page_at_its_edges_and_leave_the_rest_to_focus() {
+fn left_and_right_turn_the_page_at_its_edges_and_up_and_down_never_do() {
     let mut h = Harness::films_read(2);
     assert_eq!((h.screen.films.page, h.screen.films.pages()), (1, 3), "forty films: pages of 14, 14 and 12");
 
@@ -143,8 +143,6 @@ fn the_arrow_keys_turn_the_page_at_its_edges_and_leave_the_rest_to_focus() {
         (Key::Right, 6, 2, 0),  // the end of a row: the next page, the same row
         (Key::Right, 13, 3, 7), // page 3 is shorter, so the last column falls back to the first
         (Key::Left, 7, 2, 13),  // the first column: the page before, the same row, its last column
-        (Key::Up, 3, 1, 10),    // the first row: the page before, its last row, the same column
-        (Key::Down, 9, 2, 2),   // the last row: the next page, its first row, the same column
         (Key::Left, 0, 1, 6),
     ];
     for (k, on, page, lands) in turns {
@@ -155,12 +153,20 @@ fn the_arrow_keys_turn_the_page_at_its_edges_and_leave_the_rest_to_focus() {
     }
 
     // With nowhere to turn the key is the focus engine's.
-    for (k, on) in [(Key::Left, 0), (Key::Up, 3), (Key::Right, 2), (Key::Down, 2)] {
+    for (k, on) in [(Key::Left, 0), (Key::Right, 2)] {
         let (taken, out) = h.press_on(h.film(on), k);
         assert_eq!(taken, Handled::No, "{k:?} on poster {on}");
         assert!(out.is_empty(), "{k:?} on poster {on}");
     }
     assert_eq!(h.screen.films.page, 1);
+    // Up from the first row and Down from the last stay on the page, from the middle one too.
+    with_fx(&mut h, |s, fx| s.turn(2, (0, 0), fx));
+    for (k, on) in [(Key::Up, 3), (Key::Down, 9)] {
+        let (taken, out) = h.press_on(h.film(on), k);
+        assert_eq!(taken, Handled::No, "{k:?} on poster {on}");
+        assert!(out.is_empty(), "{k:?} on poster {on}");
+        assert_eq!(h.screen.films.page, 2);
+    }
     with_fx(&mut h, |s, fx| s.turn(3, (0, 0), fx));
     for (k, on) in [(Key::Right, 11), (Key::Down, 8)] {
         let (taken, _) = h.press_on(h.film(on), k);
@@ -252,30 +258,18 @@ fn watched_films_are_left_out_until_the_viewer_asks_for_them() {
 }
 
 #[test]
-fn the_films_page_waits_for_the_watch_history() {
+fn the_films_page_reads_at_once_and_the_history_takes_watched_films_out_when_it_lands() {
     let mut h = Harness::new(Vec::new());
     let out = with_fx(&mut h, |s, fx| s.ask_history(fx));
     assert!(matches!(app(&out).as_slice(), [AppFx::Requests(RequestsCmd::Watched { .. })]));
 
-    // A mood pressed now asks nothing yet and says the page is working.
+    // A mood pressed now does not wait for it.
     let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
-    assert!(browses(&out).is_empty());
-    assert_eq!(h.screen.films.note(), Some(Note::Working));
+    assert_eq!(h.serve(out, 1), 1);
+    assert_eq!(h.screen.films.shown.len(), 20);
 
-    // The history lands and the read goes out on the next frame.
-    h.screen.receive(watched([]));
-    assert_eq!(pages_asked(&h.tick_at(0)), [1]);
-}
-
-#[test]
-fn the_wait_for_the_watch_history_ends_after_six_seconds() {
-    let mut h = Harness::new(Vec::new());
-    with_fx(&mut h, |s, fx| s.ask_history(fx));
-    h.step_fx(ScreenEvent::Activate(moods::elem(2)));
-    assert!(browses(&h.tick_at(taste::HISTORY_MS - 1)).is_empty());
-    let out = h.tick_at(taste::HISTORY_MS);
-    assert!(matches!(h.screen.taste.history, taste::History::Unavailable));
-    assert_eq!(pages_asked(&out), [1], "the read goes out in the frame the wait ends");
+    h.screen.receive(watched([1, 2]));
+    assert_eq!(h.screen.films.shown.len(), 18);
 }
 
 #[test]

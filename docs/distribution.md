@@ -939,7 +939,7 @@ this space target redraws.
 is referential use, or use a neutral house glyph. The scores come from PMS either way, so dropping
 the icons costs no data.
 
-**TMDB attribution.** Requests retrieves catalogue data via Seerr and loads artwork from TMDB.
+**TMDB attribution.** Discover retrieves catalogue data via Seerr and loads artwork from TMDB.
 About uses the official unmodified logo and the two notices in
 [Third-party notices](../THIRD-PARTY-NOTICES.md#4-not-determined-and-matters-outside-licensing).
 The [TMDB API terms](https://www.themoviedb.org/api-terms-of-use) limit retention and require a

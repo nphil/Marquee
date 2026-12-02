@@ -123,13 +123,34 @@ fn a_row_that_failed_is_settled_and_a_failed_open_stops_every_row() {
 }
 
 #[test]
-fn the_rows_wait_for_the_watch_history_so_nothing_shown_is_taken_away() {
+fn the_rows_show_before_the_watch_history_lands_and_it_takes_watched_titles_out_in_place() {
     let mut h = Harness::bare();
     h.step_fx(ScreenEvent::Mount);
     h.screen.receive(trending(&[1, 2]));
-    assert!(names(&h).is_empty(), "the history is not in yet");
+    assert_eq!(names(&h), [(Lane::Trending, vec![1, 2])], "the rows do not wait for plex.tv");
     h.screen.receive(watched([2]));
     assert_eq!(names(&h), [(Lane::Trending, vec![1])]);
+}
+
+#[test]
+fn a_history_landing_leaves_the_focused_lane_as_it_is_until_focus_moves_out_of_it() {
+    let mut h = Harness::bare();
+    h.step_fx(ScreenEvent::Mount);
+    h.screen.receive(trending(&[1, 2, 3]));
+    h.screen.receive(shelf(Discover::Movies, 1, 1, &[7, 8]));
+    let (second, movie) = (row_of(&h, Lane::Trending).cards[1].elem, row_of(&h, Lane::Movies).cards[0].elem);
+    h.rest_on(second);
+    h.tick_at(0);
+    h.screen.receive(watched([1, 2, 7]));
+    let ids = |h: &Harness, lane| row_of(h, lane).cards.iter().map(|c| c.tmdb).collect::<Vec<_>>();
+    assert_eq!(ids(&h, Lane::Trending), [1, 2, 3], "the row under focus keeps its posters, marked");
+    assert!(row_of(&h, Lane::Trending).cards[0].watched);
+    assert_eq!(ids(&h, Lane::Movies), [8], "another row takes them out at once");
+    assert_eq!(h.screen.find_card(second).map(|c| c.tmdb), Some(2), "the poster focus rests on has not moved");
+
+    h.rest_on(movie);
+    h.tick_at(16);
+    assert_eq!(ids(&h, Lane::Trending), [3], "focus left the row, so it takes them out");
 }
 
 /// The pages the landing asks for after the first of Movies, with the `hidden` titles taken off it.
@@ -224,10 +245,10 @@ fn up_from_the_search_field_goes_to_the_strip_unless_the_page_was_pushed_over_a_
 #[test]
 fn a_page_pushed_over_a_title_raises_its_header_to_the_top_margin() {
     let h = Harness::new(vec![1]);
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(layout::FIELD.y));
+    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0, true).map(|r| r.y), Some(layout::FIELD.y));
 
     let h = Harness::themed(Keyword { id: 10051, name: "Heist".into() });
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y));
+    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0, true).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y));
     assert_eq!(h.screen.head_height(), layout::FILMS_HEAD_H - layout::PUSHED_LIFT);
 }
 

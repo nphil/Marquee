@@ -85,8 +85,8 @@ struct Ready {
     videos: Vec<shelves::Card>,
     /// The keywords that fit the Themes row, first to last.
     themes: Vec<themes::Chip>,
-    /// The scores in full words ("IMDb 7.1/10 · Rotten Tomatoes 79%"), once they are known.
-    scores: String,
+    /// The scores with their marks, once they are known.
+    scores: Vec<plx_ui::widgets::ScoreChip>,
 }
 
 impl Ready {
@@ -107,7 +107,7 @@ impl Ready {
             cast: shelves::cast(&page), videos: shelves::videos(&page),
             themes: themes::chips(&page.detail.keywords, measure),
             show_tagline, about_flow,
-            scores: String::new(), page, ask, backdrop, seasons,
+            scores: Vec::new(), page, ask, backdrop, seasons,
         }
     }
 
@@ -147,7 +147,7 @@ pub struct TitleScreen {
     progress: Option<progress_text::Lines>,
     season_progress: Vec<(u32, shelves::SeasonProgress)>,
     visible: bool,
-    scores: String,
+    scores: Vec<plx_ui::widgets::ScoreChip>,
 }
 
 impl TitleScreen {
@@ -160,7 +160,7 @@ impl TitleScreen {
             trailer_pending: false, trailer_failed: false, trailer: hero_trailer::HeroTrailer::new(),
             tracker: Tracker::new(progress::Key { kind, tmdb }, entry.0), progress_at: 0,
             snapshot: None, progress: None, season_progress: Vec::new(),
-            visible: true, scores: String::new(),
+            visible: true, scores: Vec::new(),
         }
     }
 
@@ -276,7 +276,7 @@ impl TitleScreen {
                 true
             }
             RequestsReply::Scores { kind, tmdb, scores } if kind == self.kind && tmdb == self.tmdb => {
-                self.scores = super::taste::scores_line(&scores);
+                self.scores = super::taste::chips(&scores);
                 if let Load::Ready(ready) = &mut self.load {
                     ready.scores.clone_from(&self.scores);
                 }

@@ -4,6 +4,7 @@ use super::layer::{Built, Value};
 use super::*;
 use plx_ui::table::Row as Line;
 use plx_platform::i18n::msg;
+use plx_ui::widgets::{MarkLayer, ScoreChip};
 use plx_plex::plex::discover_titles::WatchedSet;
 use plx_plex::plex::seerr::{Kind, Scores};
 use plx_plex::plex::session::{FeedbackChange, Signal, TitleFeedback};
@@ -21,21 +22,21 @@ pub(super) enum History {
 pub(super) struct Taste {
     pub(super) feedback: TitleFeedback,
     pub(super) history: History,
+    /// Posters the history would hide that stay listed, marked watched, while focus is in their
+    /// lane: taking them out under the viewer would move the poster focus rests on. They go when focus
+    /// leaves the lane.
+    pub(super) kept: Vec<u32>,
+    kept_lane: Option<Lane>,
 }
 
 impl Taste {
     pub(super) fn new() -> Self {
-        Self { feedback: TitleFeedback::default(), history: History::Idle }
+        Self { feedback: TitleFeedback::default(), history: History::Idle, kept: Vec::new(), kept_lane: None }
     }
 
     /// Whether watched titles are left off the lists (the default).
     pub(super) fn hiding(&self) -> bool {
         !self.feedback.show_watched
-    }
-
-    /// Whether the lists wait for the history: what is hidden is not known until it lands.
-    pub(super) fn waiting(&self) -> bool {
-        self.hiding() && matches!(self.history, History::Idle | History::Loading)
     }
 
     fn watched(&self, kind: Kind, tmdb: u32, name: &str, year: &str) -> bool {
@@ -55,7 +56,7 @@ impl Taste {
     }
 
     pub(super) fn hidden(&self, card: &Card) -> bool {
-        card.rejected || (self.hiding() && card.watched)
+        card.rejected || (self.hiding() && card.watched && !self.kept.contains(&card.elem))
     }
 }
 
@@ -96,33 +97,35 @@ fn tenths(score: u16) -> String {
     format!("{}.{}", score / 10, score % 10)
 }
 
-/// The caption under a poster: the year, then the scores that are known ("2017 · IMDb 7.8 · RT 98%").
-pub(super) fn caption(year: &str, scores: Option<&Scores>) -> String {
-    let mut parts: Vec<String> = Vec::with_capacity(3);
-    if !year.is_empty() {
-        parts.push(year.to_owned());
-    }
-    if let Some(scores) = scores {
-        if let Some(imdb) = scores.imdb {
-            parts.push(msg::requests_score_imdb(&tenths(imdb)));
-        }
-        if let Some(rt) = scores.rt_critic.or(scores.rt_audience) {
-            parts.push(msg::requests_score_rt(&rt.to_string()));
-        }
-    }
-    parts.join(" · ")
-}
+/// Rotten Tomatoes' own line: 60% and up is fresh (critics) or upright (audience).
+const RT_FRESH_FROM: u8 = 60;
 
-/// The same scores in full words, for the title page ("IMDb 7.1/10 · Rotten Tomatoes 79%").
-pub(super) fn scores_line(scores: &Scores) -> String {
-    let mut parts: Vec<String> = Vec::with_capacity(2);
+/// The scores a title has, in the order the detail page lists them: IMDb, the critics' tomato, the
+/// audience, TMDB. Each carries its source's mark (the Library board's, or the shared set's own for
+/// the sources the board has none for); a source the title lacks is left out. A further source is one
+/// more entry here.
+pub(super) fn chips(scores: &Scores) -> Vec<ScoreChip> {
+    use plx_data::metadata::RatingArt as Art;
+    use plx_ui::icons::Icon;
+    use plx_ui::theme::{RATING_MUTED, RATING_STAR};
+    static IMDB: &[MarkLayer] = &[(Icon::ScoreStar, RATING_STAR)];
+    static TMDB: &[MarkLayer] = &[(Icon::ScoreReel, RATING_MUTED)];
+    let rt = |art| crate::registry::captions::rating_mark(art);
+    let mut out = Vec::with_capacity(4);
+    let mut add = |mark, value: String| out.push(ScoreChip { mark, value });
     if let Some(imdb) = scores.imdb {
-        parts.push(msg::requests_score_imdb_long(&tenths(imdb)));
+        add(IMDB, tenths(imdb));
     }
-    if let Some(rt) = scores.rt_critic.or(scores.rt_audience) {
-        parts.push(msg::requests_score_rt_long(&rt.to_string()));
+    if let Some(critic) = scores.rt_critic {
+        add(rt(if critic >= RT_FRESH_FROM { Art::TomatoFresh } else { Art::TomatoRotten }), format!("{critic}%"));
     }
-    parts.join(" · ")
+    if let Some(audience) = scores.rt_audience {
+        add(rt(if audience >= RT_FRESH_FROM { Art::PopcornUpright } else { Art::PopcornSpilled }), format!("{audience}%"));
+    }
+    if let Some(tmdb) = scores.tmdb {
+        add(TMDB, format!("{tmdb}%"));
+    }
+    out
 }
 
 /// What a poster's hold menu offers.
@@ -137,8 +140,6 @@ pub(super) enum Hold {
 
 /// How long the Undo pill stays. A bright pill that never left would wear the panel.
 pub(super) const UNDO_MS: u32 = 8000;
-/// How long the lists wait for the watch history before they go on without it.
-pub(super) const HISTORY_MS: u32 = 6000;
 
 /// The last mark the viewer made, which the Undo pill takes back for a few seconds.
 pub(super) struct Undo {
@@ -231,13 +232,42 @@ impl RequestsScreen {
             return;
         }
         self.taste.history = History::Loading;
-        self.history_since = self.now_ms;
         self.ask(RequestsCmd::Watched { reply: self.tx.clone() }, fx);
     }
 
+    /// The history is in. The lists show before it comes, so it takes watched titles out in place:
+    /// the lane focus is in keeps what it shows, marked, until focus leaves it ([`Self::release_kept`]).
     pub(super) fn land_history(&mut self, set: Option<Arc<WatchedSet>>) {
+        self.taste.kept.clear();
+        self.taste.kept_lane = None;
         self.taste.history = set.map_or(History::Unavailable, History::Ready);
+        if self.taste.hiding() {
+            if let Some((lane, _)) = self.seen_focus.and_then(|elem| self.spot_of(elem)).filter(|(lane, _)| lane.hides()) {
+                let taste = &self.taste;
+                let shown: Vec<&Card> = if lane == Lane::Films { self.films.listed_through_page() } else { self.cards_in(lane).iter().collect() };
+                let kept: Vec<u32> = shown.into_iter().filter_map(|c| {
+                    let mut c = c.clone();
+                    taste.mark(&mut c);
+                    taste.hidden(&c).then_some(c.elem)
+                }).collect();
+                self.taste.kept_lane = (!kept.is_empty()).then_some(lane);
+                self.taste.kept = kept;
+            }
+        }
         self.relist_quiet();
+    }
+
+    /// Take out the posters the history left in place once focus is no longer in their lane.
+    pub(super) fn release_kept(&mut self) -> bool {
+        let Some(lane) = self.taste.kept_lane else { return false };
+        let focus_lane = self.seen_focus.and_then(|elem| self.keys.iter().find(|k| k.3 == elem)).map(|k| k.0);
+        if focus_lane == Some(lane) {
+            return false;
+        }
+        self.taste.kept.clear();
+        self.taste.kept_lane = None;
+        self.relist_quiet();
+        true
     }
 
     /// Hide watched titles, or list them with a mark.
@@ -374,24 +404,17 @@ mod tests {
     }
 
     #[test]
-    fn the_lists_wait_for_a_history_that_is_still_coming() {
-        let mut taste = Taste::new();
-        assert!(taste.waiting());
-        taste.history = History::Unavailable;
-        assert!(!taste.waiting());
-        taste.history = History::Loading;
-        taste.feedback.show_watched = true;
-        assert!(!taste.waiting());
-    }
-
-    #[test]
-    fn the_caption_names_the_year_then_the_scores_it_has() {
-        let scores = Scores { imdb: Some(78), rt_critic: None, rt_audience: Some(91), tmdb: None };
-        assert_eq!(caption("2017", Some(&scores)), "2017 · IMDb 7.8 · RT 91%");
-        assert_eq!(caption("2017", Some(&Scores::default())), "2017");
-        assert_eq!(caption("", None), "");
-        let both = Scores { rt_critic: Some(98), ..scores };
-        assert!(caption("2017", Some(&both)).ends_with("RT 98%"), "the critics' score wins over the audience's");
+    fn scores_come_in_the_detail_order_each_with_its_own_mark() {
+        use plx_ui::icons::Icon;
+        let all = chips(&Scores { imdb: Some(78), rt_critic: Some(98), rt_audience: Some(41), tmdb: Some(76) });
+        let values: Vec<_> = all.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(values, ["7.8", "98%", "41%", "76%"]);
+        let icons: Vec<_> = all.iter().map(|c| c.mark[0].0).collect();
+        assert_eq!(icons, [Icon::ScoreStar, Icon::Tomato, Icon::Crowd, Icon::ScoreReel]);
+        assert_ne!(all[2].mark[0].1, crate::registry::captions::rating_mark(plx_data::metadata::RatingArt::PopcornUpright)[0].1,
+            "an audience under 60% is the spilled mark");
+        assert_eq!(chips(&Scores { rt_critic: Some(30), ..Scores::default() })[0].mark[0].0, Icon::TomatoHollow);
+        assert!(chips(&Scores::default()).is_empty());
     }
 
     #[test]

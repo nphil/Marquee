@@ -1266,6 +1266,10 @@ pub const RATING_LEAF: [f32; 4] = GREEN_500;
 /// caption now". Its own role ON that stop rather than an alias OF the text token: a verdict mark
 /// and a runtime label are two jobs, and retuning one must not restyle the other.
 pub const RATING_MUTED: [f32; 4] = COOL_400;
+/// The star of a general audience score on a one-source line (IMDb) — `#e5a00d`, a warmer, deeper gold
+/// than [`RATING_CERTIFIED`] so the two never read as one mark, and bright enough against the card
+/// ground that the star is a glyph beside its number rather than part of it.
+pub const RATING_STAR: [f32; 4] = AMBER_500;
 
 // ── Card-glow geometry (the glow *color* is shader-baked in gfx.rs's FS_SRC/FS_IMG; only geometry
 // is tunable). The hero-grid card's wide glow pad is `consts::GLOW_PAD` (shared with off-screen
