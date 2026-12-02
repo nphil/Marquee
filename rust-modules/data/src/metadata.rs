@@ -995,6 +995,19 @@ pub struct Episode {
 /// this without a migration of remembered columns.
 pub const SPOT_SECTION_SLOTS: usize = 8;
 
+/// What a title the library does not hold carries beyond a library item's fields: it is read from
+/// Seerr and TMDB, not from a Plex server. A `Detail` with this set draws the same page, with the
+/// library-only sections (versions, files, audio, progress) left out.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct External {
+    pub tmdb: u32,
+    /// TMDB's themes for the title: keyword id and name, best first.
+    pub themes: Vec<(u32, String)>,
+    /// The Information column's rows past release, runtime and rating: credits, money, status.
+    pub facts: Vec<(String, String)>,
+}
+
 /// One extra row. Play fields match [`Episode`]. A row with an empty part is still a shelf tile;
 /// OK refuses it.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -1032,6 +1045,8 @@ impl Extra {
         match self.subtype.as_str() {
             "trailer" => msg::browse_detail_trailer(),
             "behindTheScenes" => msg::browse_extra_behind_the_scenes(),
+            "teaser" => msg::requests_video_teaser(),
+            "clip" => msg::requests_video_clip(),
             "featurette" => msg::browse_extra_featurette(),
             "sceneOrSample" => msg::browse_extra_scene(),
             "deletedScene" => msg::browse_extra_deleted_scene(),
@@ -1424,6 +1439,8 @@ pub enum RatingArt {
     PopcornSpilled,
     Imdb,
     Tmdb,
+    /// Only MDBList carries it (a Discover title's scores); the server's own ratings never name it.
+    Metacritic,
 }
 
 impl RatingArt {
@@ -1472,6 +1489,7 @@ impl RatingArt {
             RatingArt::TomatoFresh | RatingArt::TomatoCertified | RatingArt::TomatoRotten => 1,
             RatingArt::PopcornUpright | RatingArt::PopcornSpilled => 2,
             RatingArt::Tmdb => 3,
+            RatingArt::Metacritic => 4,
         }
     }
 
@@ -1493,6 +1511,7 @@ impl RatingArt {
             | RatingArt::PopcornUpright
             | RatingArt::PopcornSpilled => "ROTTEN TOMATOES",
             RatingArt::Tmdb => "TMDB",
+            RatingArt::Metacritic => "METACRITIC",
         }
     }
 }
@@ -1761,6 +1780,9 @@ pub struct Detail {
     /// `Media[0]`. Empty for a single-version item; on a show page, the hero episode's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version_parts: Vec<VersionPart>,
+    /// Set for a title read from Seerr and TMDB instead of a Plex server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<External>,
 }
 
 impl Detail {
@@ -2716,6 +2738,7 @@ fn fetch_detail(client: &'static plx_plex::plex::Client, sid: plx_plex::plex::Se
         trailer_rk: String::new(),
         versions: if it.kind == "movie" || it.kind == "episode" { crate::pms::versions_of(&it) } else { Vec::new() },
         version_parts: Vec::new(),
+        external: None,
     };
     if wants_rewatch_next(&d) {
         d.on_deck = crate::stores::rewatch::show_next(client, it.library_section_id, rk).as_ref().map(convert_episode);
@@ -4695,6 +4718,14 @@ pub fn run(state: &mut MetadataState, adapter: &std::sync::Arc<MetadataAdapter>,
             let prefer = selected_season_number(state, sid, &rk);
             state.detail_stamp = state.ledger.stamp();
             request_detail(state, adapter, sid, &rk, prefer);
+            true
+        }
+        MetadataCmd::InstallExternal(d) => {
+            // The page read its own title; nothing is fetched, so nothing in flight is the slot's.
+            supersede_detail(adapter);
+            supersede_season(adapter);
+            state.current = Some(*d);
+            state.gone = None;
             true
         }
         MetadataCmd::Clear => {

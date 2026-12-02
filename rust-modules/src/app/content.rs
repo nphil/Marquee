@@ -544,6 +544,10 @@ pub(crate) fn content_requests(app: &mut App, fr: &mut Frame) {
                 // BACK must return them to where they pressed.
                 bridge::nav_push_with_return(&mut app.pages, AppArg::Content(arg), ret);
             }
+            ContentReq::Replace(arg) => {
+                halt_preview(app);
+                app.pages.request_with_return(source, NavOp::Replace(AppArg::Content(arg)), ret);
+            }
             ContentReq::Present(arg) => {
                 halt_preview(app);
                 app.pages.nav.next_style = plx_ui::containers::modal::Style::Opaque { snapshot: true };

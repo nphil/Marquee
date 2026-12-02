@@ -1,7 +1,6 @@
 //! The words of a request's progress, from a [`Snapshot`]: the lines of a title's details sheet,
 //! the short word on a season, and the chip on the viewer's own requests. Only what a source
 //! reported is said; a part nothing reported is left out, never worded as a guess.
-use super::cards::badge_word;
 use plx_platform::i18n::msg;
 use plx_plex::plex::progress::{self, Origin, SeasonRow, Snapshot, Stage, Trouble, Who};
 use plx_plex::plex::seerr::{Badge, Kind};
@@ -9,7 +8,7 @@ use std::borrow::Cow;
 
 /// What a title's details sheet says about its progress.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Lines {
+pub struct Lines {
     /// The stage, with the percent while bytes are in play: "Downloading · 42%".
     pub headline: String,
     /// The time left, the download client and the library count, as far as they are known.
@@ -27,7 +26,7 @@ fn percent(n: u8) -> String {
 }
 
 /// "About 12 min left"; under a minute, "Almost done".
-pub(super) fn eta(secs: u32) -> String {
+pub fn eta(secs: u32) -> String {
     if secs < 60 {
         return msg::requests_progress_eta_soon().to_string();
     }
@@ -44,7 +43,7 @@ fn library(have: u32, total: u32) -> String {
 }
 
 /// The short word for a stage: what a season or a poster says.
-pub(super) fn short(stage: Stage, done: Option<u8>) -> Cow<'static, str> {
+pub fn short(stage: Stage, done: Option<u8>) -> Cow<'static, str> {
     let word = match stage {
         Stage::Downloading => match done {
             Some(n) => return Cow::Owned(msg::requests_progress_chip_downloading(i64::from(n))),
@@ -111,7 +110,7 @@ fn note(snap: &Snapshot, kind: Kind) -> Option<String> {
 
 /// The status lines of a title's page; `None` when there is nothing to say (nothing asked for, or
 /// already ready to watch).
-pub(super) fn lines(snap: &Snapshot, kind: Kind) -> Option<Lines> {
+pub fn lines(snap: &Snapshot, kind: Kind) -> Option<Lines> {
     let stage = snap.stage.filter(|s| *s != Stage::Available)?;
     let mut headline = long(stage, kind);
     if matches!(stage, Stage::Downloading | Stage::Finishing | Stage::Paused) {
@@ -133,12 +132,12 @@ pub(super) fn lines(snap: &Snapshot, kind: Kind) -> Option<Lines> {
 }
 
 /// The localized progress chip on a season card.
-pub(super) fn season_word(row: &SeasonRow) -> String {
+pub fn season_word(row: &SeasonRow) -> String {
     short(row.stage, row.percent).into_owned()
 }
 
 /// What stands under a season's word: the time left and the library count.
-pub(super) fn season_detail(row: &SeasonRow) -> Option<String> {
+pub fn season_detail(row: &SeasonRow) -> Option<String> {
     let mut parts = Vec::new();
     if row.stage == Stage::Downloading {
         parts.extend(row.eta_s.map(eta));
@@ -147,6 +146,25 @@ pub(super) fn season_detail(row: &SeasonRow) -> Option<String> {
         parts.push(library(have, total));
     }
     join(parts)
+}
+
+/// The words a request's state is badged with on its poster.
+pub fn badge_word(badge: Badge) -> &'static str {
+    match badge {
+        Badge::Requested => msg::requests_badge_requested(),
+        Badge::Approved => msg::requests_badge_approved(),
+        Badge::Downloading => msg::requests_badge_downloading(),
+        Badge::PartlyAvailable => msg::requests_badge_partly(),
+        Badge::Available => msg::requests_badge_available(),
+        Badge::Blocked => msg::requests_badge_blocked(),
+        Badge::Declined => msg::requests_badge_declined(),
+        Badge::Failed => msg::requests_badge_failed(),
+    }
+}
+
+/// A season's name under its poster.
+pub fn season_name(number: u32) -> String {
+    if number == 0 { msg::requests_specials().to_string() } else { msg::requests_season(i64::from(number)) }
 }
 
 #[cfg(test)]

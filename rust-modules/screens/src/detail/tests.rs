@@ -111,6 +111,7 @@ fn bare(_guard: &plx_base::testlock::Serial, sid: ServerId, rk: &str) -> DetailS
 /// card-conformance matrix runs every harness inside `run_all`'s guard, `cards_harness`).
 pub(super) fn bare_held(sid: ServerId, rk: &str) -> DetailScreen {
     let mut screen = DetailScreen {
+        foreign: None, provider: Default::default(), replies: std::sync::mpsc::channel().1, reply_tx: std::sync::mpsc::channel().0,
         entry: EntryId(7),
         sid,
         rk: rk.into(),
@@ -218,7 +219,7 @@ fn install(d: Detail) -> plx_base::testlock::Serial {
     guard
 }
 
-fn clear() {
+pub(super) fn clear() {
     plx_data::metadata::set_current_for_test(test_store().state_mut(), None);
     // The *Also available* store outlives a page, so a test that seeded it hands the next one an
     // empty one — the addressed store cannot MIS-answer, but it can answer for an item a later
@@ -230,10 +231,20 @@ fn clear() {
     });
 }
 
-fn step(
+pub(super) fn step(
     screen: &mut DetailScreen,
     event: &ScreenEvent<TestHost>,
     focus: Option<u32>,
+) -> (Handled, Vec<plx_machine::machine::Stamped<TestHost>>) {
+    step_at(screen, event, focus, 0)
+}
+
+/// [`step`] at `ms` on the frame clock.
+pub(super) fn step_at(
+    screen: &mut DetailScreen,
+    event: &ScreenEvent<TestHost>,
+    focus: Option<u32>,
+    ms: u32,
 ) -> (Handled, Vec<plx_machine::machine::Stamped<TestHost>>) {
     screen.sync_keys(test_store().view());
     let focus = focus.and_then(|key| screen.engine_key(key).or(Some(key)));
@@ -251,7 +262,8 @@ fn step(
         _ => event,
     };
     let measure = plx_ui::fixture::FixtureMeasure;
-    let context = cx(&measure, focus);
+    let mut context = cx(&measure, focus);
+    context.tick.ms = ms;
     let mut effects = Vec::new();
     let mut present = plx_machine::present::Present::new();
     let handled = {
@@ -824,7 +836,7 @@ fn an_open_request_does_not_outlive_its_page() {
 /// Applies every `AppFx::Store(StoreId::Metadata, ..)` effect in `effects` to `test_store()` —
 /// the store-side half of what a real `Bridge` does on its next dispatch turn, for tests that
 /// drive a screen with no dispatcher around it (see `step`'s own module doc).
-fn apply_metadata_effects(effects: &[plx_machine::machine::Stamped<TestHost>]) {
+pub(super) fn apply_metadata_effects(effects: &[plx_machine::machine::Stamped<TestHost>]) {
     for effect in effects {
         if let Fx::App(AppFx::Store(StoreId::Metadata, StoreCmd::Metadata(cmd))) = &effect.fx {
             test_store().run(cmd.clone());
@@ -1336,7 +1348,7 @@ fn hero_focus_follows_its_control_when_the_set_grows_under_it() {
 
 #[test]
 fn hero_focus_survives_a_control_appearing_in_the_middle_of_the_row() {
-    let before = hero::HeroSet { more: false,
+    let before = hero::HeroSet { get: None, more: false,
         watchlist: true,
         go_show: false,
         version: false,
@@ -1505,7 +1517,7 @@ fn a_landed_view_state_refresh_puts_the_browsed_season_back_and_never_steers_ano
 #[test]
 fn a_pointer_lands_on_the_capsule_the_unfurl_drew() {
     let y = 812.0;
-    let set = hero::HeroSet { more: false,
+    let set = hero::HeroSet { get: None, more: false,
         watchlist: true,
         go_show: false,
         version: false,

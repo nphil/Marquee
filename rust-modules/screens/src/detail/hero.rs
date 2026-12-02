@@ -52,6 +52,8 @@ pub const ELEM_VERSION: u32 = 7;
 /// `show_rk`), never on a show's page, whose hero is already about the show.
 pub const ELEM_GO_TO_SHOW: u32 = 8;
 pub const ELEM_MORE: u32 = 9;
+/// The details segment joined to the Download pill of a title the library does not hold.
+pub const ELEM_INFO: u32 = 10;
 
 /// The hero's one focus group. Local to this screen — nothing outside `screens::detail` ever names
 /// it — so, like `screens::profiles`'s `ROSTER_GROUP`/`FOOTER_GROUP`, any small integer would do;
@@ -127,6 +129,67 @@ pub enum HeroCtl {
     Version,
     /// The remaining item actions, through the shared item menu.
     More,
+    /// The details segment joined to the end of the Download pill while a title is in flight;
+    /// it opens the sheet.
+    Info,
+}
+
+/// What the first pill of a title the library does not hold offers, in place of Play.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Get {
+    /// Ask for the title.
+    Download,
+    /// The ask is on its way to Seerr.
+    Sending,
+    /// Asked for, waiting for approval.
+    Asked,
+    /// Approved and on its way.
+    Downloading,
+    /// Failed or needs attention.
+    Problem,
+    /// Seerr alone knows it is there.
+    Available,
+    Unavailable,
+    NotYet,
+}
+
+impl Get {
+    pub fn label(self) -> &'static CStr {
+        use plx_platform::i18n::msg;
+        match self {
+            Get::Download | Get::Sending => msg::requests_request_c(),
+            Get::Asked => msg::requests_already_c(),
+            Get::Downloading => msg::requests_dl_downloading_c(),
+            Get::Problem => msg::requests_dl_problem_c(),
+            Get::Available => msg::requests_available_c(),
+            Get::Unavailable => msg::requests_unavailable_c(),
+            Get::NotYet => msg::requests_not_yet_c(),
+        }
+    }
+
+    pub fn icon(self) -> plx_ui::icons::Icon {
+        use plx_ui::icons::Icon;
+        match self {
+            Get::Download | Get::Sending => Icon::Bookmark,
+            Get::Asked | Get::Downloading | Get::NotYet => Icon::Clock,
+            Get::Problem | Get::Unavailable => Icon::Alert,
+            Get::Available => Icon::Check,
+        }
+    }
+
+    /// The pill is the progress readout rather than a button.
+    pub fn in_flight(self) -> bool {
+        matches!(self, Get::Asked | Get::Downloading | Get::Problem)
+    }
+
+    pub fn tone(self) -> plx_appkit::download::Tone {
+        use plx_appkit::download::Tone;
+        match self {
+            Get::Downloading => Tone::Fill,
+            Get::Problem => Tone::Warn,
+            _ => Tone::Plain,
+        }
+    }
 }
 
 impl HeroCtl {
@@ -143,6 +206,7 @@ impl HeroCtl {
             HeroCtl::GoToShow => ELEM_GO_TO_SHOW,
             HeroCtl::Version => ELEM_VERSION,
             HeroCtl::More => ELEM_MORE,
+            HeroCtl::Info => ELEM_INFO,
         }
     }
     /// The inverse of [`elem`](Self::elem) — `None` for any `u32` outside the ten identities
@@ -160,6 +224,7 @@ impl HeroCtl {
             ELEM_GO_TO_SHOW => Some(HeroCtl::GoToShow),
             ELEM_VERSION => Some(HeroCtl::Version),
             ELEM_MORE => Some(HeroCtl::More),
+            ELEM_INFO => Some(HeroCtl::Info),
             _ => None,
         }
     }
@@ -185,6 +250,9 @@ pub struct HeroSet {
     pub alt: bool,
     pub mark: PosterMark,
     pub more: bool,
+    /// A title the library does not hold: the first pill is [`Get`], not Play, and the row has no
+    /// other control but the details segment while the title is in flight.
+    pub get: Option<Get>,
 }
 
 /// The row's controls, in drawn order, for a given set. A fixed [`MAX_CTLS`]-slot array plus a
@@ -196,6 +264,13 @@ pub struct HeroSet {
 pub fn hero_ctls(set: HeroSet) -> ([HeroCtl; MAX_CTLS], usize) {
     let mut v = [HeroCtl::Play; MAX_CTLS];
     let mut n = 1;
+    if let Some(get) = set.get {
+        if get.in_flight() {
+            v[1] = HeroCtl::Info;
+            n = 2;
+        }
+        return (v, n);
+    }
     if set.watchlist {
         v[n] = HeroCtl::Watchlist;
         n += 1;
@@ -414,6 +489,14 @@ pub fn hero_pill_w(measure: &dyn Measure, has_restart: bool) -> f32 {
     plx_appkit::hero_layout::play_width(measure, hero_pill_label(has_restart))
 }
 
+/// The first pill's width for `set`: Play's, or the word [`Get`] names.
+fn first_pill_w(measure: &dyn Measure, set: HeroSet) -> f32 {
+    match set.get {
+        Some(get) => plx_appkit::hero_layout::play_width(measure, get.label()),
+        None => hero_pill_w(measure, set.restart),
+    }
+}
+
 pub fn alt_pill_w(measure: &dyn Measure) -> f32 {
     plx_appkit::hero_layout::pill_w(measure, alt_label(), theme::size::BODY, false, Some(ALT_ICON))
 }
@@ -428,7 +511,7 @@ fn control_widths(set: HeroSet, cw: HeroWidths) -> ([f32; MAX_CTLS], usize) {
             HeroCtl::Alt => cw.alt,
             HeroCtl::Restart => cw.disc[0],
             // no verb to unfurl: a circle at every instant
-            HeroCtl::Watchlist | HeroCtl::More => CD,
+            HeroCtl::Watchlist | HeroCtl::More | HeroCtl::Info => CD,
             HeroCtl::Trailer => cw.disc[1],
             HeroCtl::MarkWatched | HeroCtl::MarkUnwatched => cw.disc[2],
             HeroCtl::Version => cw.disc[3],
@@ -441,7 +524,12 @@ fn control_widths(set: HeroSet, cw: HeroWidths) -> ([f32; MAX_CTLS], usize) {
 /// The drawn frame of control `i`, using the shared row spacing and measured widths.
 pub fn hero_btn_rect_at(set: HeroSet, i: usize, y: f32, cw: HeroWidths) -> Rect {
     let (widths, n) = control_widths(set, cw);
-    plx_appkit::hero_layout::row_rect(&widths[..n], i, y)
+    let mut rect = plx_appkit::hero_layout::row_rect(&widths[..n], i, y);
+    // The details segment is the pill's own end, not a control beside it.
+    if set.get.is_some() && i == 1 {
+        rect.x -= plx_appkit::hero_layout::CGAP;
+    }
+    rect
 }
 
 /// Every disc's drawn width right now, given the row's set, both pills' widths, each disc's
@@ -467,7 +555,7 @@ pub fn disc_caps(
     }
     disc_caps_at(
         set,
-        hero_pill_w(measure, set.restart),
+        first_pill_w(measure, set),
         alt_pill_w(measure),
         unfurl,
         label_w,
@@ -498,7 +586,7 @@ pub fn hero_widths(
     named_episode: bool,
 ) -> HeroWidths {
     HeroWidths {
-        pill: hero_pill_w(measure, has_restart),
+        pill: if set.get.is_some() { first_pill_w(measure, set) } else { hero_pill_w(measure, has_restart) },
         alt: alt_pill_w(measure),
         disc: disc_caps(measure, set, unfurl, named_episode),
     }
@@ -925,7 +1013,7 @@ mod tests {
     }
 
     fn set_full(restart: bool, alt: bool, mark: PosterMark, trailer: bool) -> HeroSet {
-        HeroSet {
+        HeroSet { get: None,
             more: false,
             watchlist: true,
             go_show: false,
@@ -1151,7 +1239,7 @@ mod tests {
                             HeroCtl::Alt => cw.alt,
                             HeroCtl::Restart => cw.disc[0],
                             HeroCtl::Trailer => cw.disc[1],
-                            HeroCtl::Watchlist | HeroCtl::More => CD,
+                            HeroCtl::Watchlist | HeroCtl::More | HeroCtl::Info => CD,
                             HeroCtl::MarkWatched | HeroCtl::MarkUnwatched => cw.disc[2],
                             HeroCtl::Version => cw.disc[3],
                             HeroCtl::GoToShow => cw.disc[4],
@@ -1414,7 +1502,7 @@ mod tests {
 
     #[test]
     fn restart_and_the_watch_tail_are_independent() {
-        let set = HeroSet { more: false,
+        let set = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1432,7 +1520,7 @@ mod tests {
 
     #[test]
     fn the_actions_row_grows_an_also_available_control_only_for_a_second_source() {
-        let without = HeroSet { more: false,
+        let without = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1456,7 +1544,7 @@ mod tests {
     fn the_hero_row_carries_no_track_information_disc() {
         for alt in [false, true] {
             for trailer in [false, true] {
-                let set = HeroSet { more: false,
+                let set = HeroSet { get: None, more: false,
                     watchlist: true,
                     go_show: false,
                     version: false,
@@ -1591,7 +1679,7 @@ mod tests {
 
     #[test]
     fn hero_indices_mean_different_actions_in_the_two_control_sets() {
-        let compact = HeroSet { more: false,
+        let compact = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1600,7 +1688,7 @@ mod tests {
             alt: false,
             mark: PosterMark::None,
         };
-        let wide = HeroSet { more: false,
+        let wide = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1618,7 +1706,7 @@ mod tests {
 
     #[test]
     fn the_actions_row_accumulates_around_a_variable_width_control() {
-        let set = HeroSet { more: false,
+        let set = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1703,7 +1791,7 @@ mod tests {
         use plx_platform::i18n::{language_on_this_thread_for_test, SHIPPED};
         let measure = plx_base::fontcov::advances::ShippedMeasure;
         // Go to Show belongs to an episode page; the on-deck More disc is absent there.
-        let wide = HeroSet { more: false,
+        let wide = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: true,
             version: true,
@@ -1735,7 +1823,7 @@ mod tests {
     #[test]
     fn the_real_verbs_all_fit_the_widest_row() {
         let measure = plx_ui::fixture::FixtureMeasure;
-        let wide = HeroSet { more: false,
+        let wide = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1761,7 +1849,7 @@ mod tests {
             "the 5-control row collapses rather than crossing People"
         );
 
-        let roomy = HeroSet { more: false,
+        let roomy = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1790,7 +1878,7 @@ mod tests {
 
     #[test]
     fn a_verb_that_does_not_fit_is_dropped_whole() {
-        let set = HeroSet { more: false,
+        let set = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -1832,7 +1920,7 @@ mod tests {
 
     #[test]
     fn the_widest_action_row_clears_the_people_column() {
-        let set = HeroSet { more: false,
+        let set = HeroSet { get: None, more: false,
             watchlist: true,
             go_show: false,
             version: false,
@@ -2134,7 +2222,7 @@ mod tests {
         for restart in [false, true] {
             for version in [false, true] {
                 for mark in [PosterMark::None, PosterMark::InProgress, PosterMark::Watched] {
-                    let set = HeroSet { more: false, watchlist: false, version, restart, trailer: false, alt: false, mark, go_show: true };
+                    let set = HeroSet { get: None, more: false, watchlist: false, version, restart, trailer: false, alt: false, mark, go_show: true };
                     for language in SHIPPED {
                         let _guard = language_on_this_thread_for_test(language);
                         let mut unfurl = [0.0; DISCS];

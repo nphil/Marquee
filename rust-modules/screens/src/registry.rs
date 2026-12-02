@@ -1382,6 +1382,9 @@ pub const PAGE_MEMORY_SHAPE: &str = "PageMemory{None,Detail:{spot:Spot{section:i
 /// Effects cross the screen/loop boundary; screens do not poll one another's pending latches.
 pub enum ContentReq {
     Push(ContentArg),
+    /// Put a page in place of this one: a Discover title the library holds turns into the library's
+    /// own page for it, and BACK from there goes where the Discover page's BACK would have.
+    Replace(ContentArg),
     Present(ContentArg),
     Back,
     Play { play: PlayIntent, resume_ns: i64 },
@@ -2569,7 +2572,7 @@ where
             }
             AppArg::Content(ContentArg::Catalog { hex }) => Box::new(crate::catalog::CatalogScreen::new(entry, *hex)),
             AppArg::Content(ContentArg::RequestTitle { kind, tmdb }) => {
-                Box::new(crate::requests::title::TitleScreen::new(entry, *kind, *tmdb))
+                Box::new(crate::detail::DetailScreen::foreign(entry, *kind, *tmdb))
             }
             AppArg::Content(ContentArg::RequestTheme { id: theme, name }) => {
                 let keyword = plx_plex::plex::seerr::Keyword { id: *theme, name: name.clone() };

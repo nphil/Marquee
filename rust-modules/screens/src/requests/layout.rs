@@ -54,11 +54,8 @@ pub(super) const GRID_STYLE: RowStyle = RowStyle { w: GRID_W, h: GRID_H, gap: GR
 /// The first row of posters, which is also the line a focused row snaps to.
 pub(super) const GRID_TOP: f32 = FILMS_HEAD_H;
 
-/// The Refine sheet: a side panel at the right margin, from under the strip to the bottom margin.
-pub(super) const SHEET_W: f32 = 860.0;
-pub(super) const SHEET_X: f32 = SCR_W - MARGIN_X - SHEET_W;
-pub(super) const SHEET_Y: f32 = 154.0;
-pub(super) const SHEET_BOTTOM: f32 = SCR_H - 64.0;
+/// The Refine sheet: a side panel at the right margin, shared with the Download details sheet.
+pub(super) use plx_appkit::download::{SHEET_BOTTOM, SHEET_W, SHEET_X, SHEET_Y};
 /// The sheet's title band above its table.
 pub(super) const SHEET_BAND: f32 = 72.0;
 

@@ -307,7 +307,7 @@ pub fn rating_mark(art: plx_data::metadata::RatingArt) -> &'static [plx_ui::widg
         A::TomatoRotten => ROTTEN,
         A::PopcornUpright => POPCORN_UP,
         A::PopcornSpilled => POPCORN_DOWN,
-        A::Imdb | A::Tmdb => &[],
+        A::Imdb | A::Tmdb | A::Metacritic => &[],
     }
 }
 

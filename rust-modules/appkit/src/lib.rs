@@ -23,12 +23,15 @@
 
 pub mod chapters_panel;
 pub mod chip_row; // the facts/badges chip run fitted tail-first into one line, shared by the Info card and the HUD's `facts` cell
+pub mod download; // the Download button's pill, fill and details sheet, from what the sources report (Detail's hero for a title the library lacks)
 pub mod hero_layout; // shared hero row geometry and meta line (Detail and the catalog page)
 pub mod hud_format; // the HUD plugin package format 1.0: descriptor table, strict parser, SVG subset checker (docs/hud-plugins.md)
 pub mod held_key; // the key-hold half of hold-to-scrub, shared by the player HUD and the trailer transport
 pub mod info_panel;
 pub mod more_menu; // the player's `…` overflow popover (holds the Stats for nerds toggle)
 pub mod player_hud;
+pub mod season_pick; // the season choice of a show's Download
+pub mod progress_words; // the words of a request's progress and a request state's badge
 pub mod scrub_preview; // the still above the knob while scrubbing, from the part's BIF index
 pub mod knob_spring; // the knob's spring to the playhead when a scrub is cancelled
 pub mod skip_pill; // the Skip Intro / Skip Credits pill — a `ControlSlot` occupant of the player HUD's control row

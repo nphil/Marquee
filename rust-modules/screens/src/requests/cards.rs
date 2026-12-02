@@ -6,20 +6,7 @@ use plx_ui::tile::{TileFacts, TileKind};
 use plx_ui::widgets::Art;
 use plx_ui::Painter;
 
-/// The words a request's state is badged with on its poster.
-pub(super) fn badge_word(badge: Badge) -> &'static str {
-    use plx_platform::i18n::msg;
-    match badge {
-        Badge::Requested => msg::requests_badge_requested(),
-        Badge::Approved => msg::requests_badge_approved(),
-        Badge::Downloading => msg::requests_badge_downloading(),
-        Badge::PartlyAvailable => msg::requests_badge_partly(),
-        Badge::Available => msg::requests_badge_available(),
-        Badge::Blocked => msg::requests_badge_blocked(),
-        Badge::Declined => msg::requests_badge_declined(),
-        Badge::Failed => msg::requests_badge_failed(),
-    }
-}
+use plx_appkit::progress_words::badge_word;
 
 /// The glyph a calm state wears in place of its chip: a clock while the request is approved and
 /// on its way, a ring-and-tick once the title is available.

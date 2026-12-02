@@ -35,8 +35,9 @@ pub(crate) fn route_word(route: &AppArg) -> &'static str {
         AppArg::Content(ContentArg::Person { .. } | ContentArg::Filmography { .. }) => "person",
         AppArg::Content(ContentArg::Collection(_)) => "collection",
         AppArg::Content(ContentArg::Catalog { .. }) => "catalog",
-        // A person's page answers the title page's word: the same kind of page, pushed over it.
-        AppArg::Content(ContentArg::RequestTitle { .. } | ContentArg::RequestPerson { .. }) => "request_title",
+        // A Discover title is the library's page; a person's page pushed over it keeps the word it always had.
+        AppArg::Content(ContentArg::RequestTitle { .. }) => "detail",
+        AppArg::Content(ContentArg::RequestPerson { .. }) => "request_title",
         AppArg::Search => "search",
         // A theme's Films page is the Requests screen pushed over a title, so it answers the same word.
         AppArg::Requests | AppArg::Content(ContentArg::RequestTheme { .. }) => "requests",

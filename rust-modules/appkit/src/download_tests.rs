@@ -3,7 +3,7 @@ use super::*;
 use plx_plex::plex::progress::Detail;
 use plx_platform::i18n::{language_on_this_thread_for_test, Preference};
 
-pub(in crate::requests) fn snap(stage: Stage, percent: Option<u8>, bytes: Option<(u64, u64)>) -> Snapshot {
+pub(crate) fn snap(stage: Stage, percent: Option<u8>, bytes: Option<(u64, u64)>) -> Snapshot {
     Snapshot {
         loading: false, stage: Some(stage), percent, eta_s: None, client: None, library: None, seasons: Vec::new(),
         from: None, age_s: None, stale: false, not_sent: false, trouble: None,

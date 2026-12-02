@@ -1,7 +1,9 @@
 //! The Detail page's About footer.
 //!
 //! Only the synopsis card and Languages column are controls. Information and Accessibility remain
-//! readable content, not dead focus stops.
+//! readable content, not dead focus stops. A title the library does not hold has no files to
+//! describe, so its Languages and Accessibility columns give way to a Themes column of chips, each
+//! one a control that opens that theme's films.
 
 use std::ffi::CString;
 
@@ -12,13 +14,17 @@ use plx_ui::text_lift::{draw_focused, TextLift, CENTRE};
 use plx_ui::hstack::Item;
 use plx_ui::text_view::TextView;
 use plx_ui::vstack::{Anchor, VFlow, VStack};
-use plx_ui::{theme, Painter, Rect};
+use plx_ui::widgets::{Button, ControlStyle, StatusOverlay, BTN_PILL_AIR};
+use plx_ui::{theme, Painter, Rect, View};
 
 pub const ABOUT_ELEM_RANGE_START: u32 = 4 * super::SECTION_BLOCK;
 pub const ABOUT_ELEM_RANGE_END: u32 = 5 * super::SECTION_BLOCK;
 pub const ABOUT_GROUP: GroupId = GroupId(5);
 pub const CARD_ELEM: u32 = ABOUT_ELEM_RANGE_START;
 pub const LANGUAGES_ELEM: u32 = ABOUT_ELEM_RANGE_START + 1;
+/// The Themes column's chips, in order, from here.
+pub const THEME_ELEM_START: u32 = ABOUT_ELEM_RANGE_START + 2;
+const CHIP_H: f32 = StatusOverlay::CTRL_H;
 
 /// How many audio tracks the Languages column names. A summary, not the whole list: the column is
 /// a control (see [`locate`]) whose MORE opens the tracks panel, which lists EVERY audio track in
@@ -85,6 +91,7 @@ pub fn locate(key: u32, tracks_available: bool) -> Option<usize> {
     match key {
         CARD_ELEM => Some(0),
         LANGUAGES_ELEM if tracks_available => Some(1),
+        THEME_ELEM_START..ABOUT_ELEM_RANGE_END => Some(2 + (key - THEME_ELEM_START) as usize),
         _ => None,
     }
 }
@@ -92,7 +99,8 @@ pub fn locate(key: u32, tracks_available: bool) -> Option<usize> {
 pub struct Rows {
     dirty: bool,
     identity: Option<(plx_plex::plex::ServerId, String)>,
-    info: Vec<(&'static str, String)>,
+    info: Vec<(String, String)>,
+    themes: Vec<String>,
     orig_audio: Option<String>,
     audio_list: String,
     access: Vec<(&'static str, &'static str)>,
@@ -104,6 +112,7 @@ impl Rows {
             dirty: true,
             identity: None,
             info: Vec::new(),
+            themes: Vec::new(),
             orig_audio: None,
             audio_list: String::new(),
             access: Vec::new(),
@@ -124,18 +133,18 @@ impl Rows {
         self.info.clear();
         let released = plx_ui::fmt::pretty_date(&d.aired, d.year);
         if !released.is_empty() {
-            self.info.push((plx_platform::i18n::msg::browse_detail_released(), released));
+            self.info.push((plx_platform::i18n::msg::browse_detail_released().into(), released));
         }
         // A show's or season's `duration` is the agent's nominal per-episode figure, no episode's
         // (#814): only a leaf has a runtime to print.
         if plx_data::metadata::has_runtime(&d.kind) && !d.is_show && d.dur_ms > 0 {
             self.info.push((
-                plx_platform::i18n::msg::browse_detail_runtime(),
+                plx_platform::i18n::msg::browse_detail_runtime().into(),
                 plx_ui::fmt::duration(d.dur_ms),
             ));
         }
         self.info.push((
-            plx_platform::i18n::msg::browse_detail_rated(),
+            plx_platform::i18n::msg::browse_detail_rated().into(),
             if d.rating.is_empty() {
                 plx_platform::i18n::msg::browse_detail_unrated().into()
             } else {
@@ -144,7 +153,12 @@ impl Rows {
         ));
         if !d.countries.is_empty() {
             self.info
-                .push((plx_platform::i18n::msg::browse_detail_origins(), d.countries.join(", ")));
+                .push((plx_platform::i18n::msg::browse_detail_origins().into(), d.countries.join(", ")));
+        }
+        self.themes.clear();
+        if let Some(external) = &d.external {
+            self.info.extend(external.facts.iter().cloned());
+            self.themes.extend(external.themes.iter().map(|(_, name)| name.clone()));
         }
         self.orig_audio = d.audio.first().map(|a| {
             if a.lang.is_empty() {
@@ -199,6 +213,23 @@ impl Rows {
         )
     }
 
+    /// How many theme chips the page shows.
+    pub fn theme_count(&self) -> usize {
+        self.themes.len()
+    }
+
+    /// Chip `i`'s frame, for an About section starting at `top`: a stack under the Themes heading, in
+    /// the column the Languages one holds on a library title.
+    pub fn theme_rect(&self, i: usize, top: f32, measure: &dyn Measure) -> Rect {
+        let label = self.theme_label(i, measure);
+        let w = Button::pill_w_measured(&label, theme::size::BODY, false, None, measure);
+        Rect::new(LANG_X, top + COL_Y + HEAD_TO_ROWS + i as f32 * (CHIP_H + theme::space::SM), w, CHIP_H)
+    }
+
+    fn theme_label(&self, i: usize, measure: &dyn Measure) -> std::rc::Rc<std::ffi::CStr> {
+        measure.fit_line(&self.themes[i], LANG_W - BTN_PILL_AIR, theme::size::BODY, true)
+    }
+
     pub fn languages_rect(&self, top: f32, measure: &dyn Measure) -> Rect {
         let items = self.languages_items(measure);
         let h = VStack::new(&items, 0.0, Anchor::Top(0.0)).height();
@@ -248,6 +279,7 @@ impl Rows {
         tracks: bool,
         card_lift: &TextLift,
         lang_lift: &TextLift,
+        theme_hot: Option<(usize, f32)>,
         hidden: Option<&str>,
         measure: &dyn plx_machine::machine::Measure,
     ) {
@@ -312,8 +344,32 @@ impl Rows {
         });
 
         self.draw_information(p, x, top + COL_Y, measure);
-        self.draw_languages(p, top + COL_Y, tracks, lang_lift, measure);
-        self.draw_accessibility(p, 1360.0, top + COL_Y, measure);
+        if d.external.is_some() {
+            self.draw_themes(p, top, theme_hot, measure);
+        } else {
+            self.draw_languages(p, top + COL_Y, tracks, lang_lift, measure);
+            self.draw_accessibility(p, 1360.0, top + COL_Y, measure);
+        }
+    }
+
+    fn draw_themes(&self, p: Painter, top: f32, hot: Option<(usize, f32)>, measure: &dyn Measure) {
+        if self.themes.is_empty() {
+            return;
+        }
+        text_at(p, LANG_X, top + COL_Y, theme::size::HEADLINE, theme::TEXT_PRIMARY, 1, plx_platform::i18n::msg::requests_filter_themes());
+        for i in 0..self.themes.len() {
+            let label = self.theme_label(i, measure);
+            let r = self.theme_rect(i, top, measure);
+            let (focused, scale) = match hot {
+                Some((h, scale)) if h == i => (true, scale),
+                _ => (false, 1.0),
+            };
+            Button::new(label.as_ptr(), theme::size::BODY, r)
+                .style(ControlStyle::Glass { selected: false })
+                .scale(scale)
+                .focused(focused)
+                .draw(&plx_ui::Env::inert(), p);
+        }
     }
 
     fn draw_information(&self, p: Painter, x: f32, y: f32, measure: &dyn Measure) {
@@ -556,19 +612,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_card_and_available_languages_are_focusable() {
+    fn only_the_card_available_languages_and_theme_chips_are_focusable() {
         assert_eq!(locate(CARD_ELEM, false), Some(0));
         assert_eq!(locate(LANGUAGES_ELEM, false), None);
         assert_eq!(locate(LANGUAGES_ELEM, true), Some(1));
-        assert_eq!(locate(ABOUT_ELEM_RANGE_START + 2, true), None);
+        assert_eq!(locate(THEME_ELEM_START, false), Some(2), "a theme chip needs no file");
+        assert_eq!(locate(THEME_ELEM_START + 1, true), Some(3));
     }
 
     #[test]
-    fn about_focus_only_ever_lands_on_the_card_and_a_clickable_languages_column() {
-        let without_tracks: Vec<_> = (ABOUT_ELEM_RANGE_START..ABOUT_ELEM_RANGE_END)
+    fn about_focus_ahead_of_the_chips_only_lands_on_the_card_and_a_clickable_languages_column() {
+        let without_tracks: Vec<_> = (ABOUT_ELEM_RANGE_START..THEME_ELEM_START)
             .filter_map(|key| locate(key, false).map(|_| key))
             .collect();
-        let with_tracks: Vec<_> = (ABOUT_ELEM_RANGE_START..ABOUT_ELEM_RANGE_END)
+        let with_tracks: Vec<_> = (ABOUT_ELEM_RANGE_START..THEME_ELEM_START)
             .filter_map(|key| locate(key, true).map(|_| key))
             .collect();
         assert_eq!(without_tracks, vec![CARD_ELEM]);
@@ -641,7 +698,7 @@ mod tests {
 
     fn census(rows: &Rows, d: &Detail, card: &TextLift, lang: &TextLift) -> Vec<(u64, Rect)> {
         let measure = plx_ui::fixture::FixtureMeasure;
-        plx_ui::draw_census::capture(|| rows.draw(Painter::recording(), d, 0.0, true, card, lang, None, &measure))
+        plx_ui::draw_census::capture(|| rows.draw(Painter::recording(), d, 0.0, true, card, lang, None, None, &measure))
     }
 
     /// A focused About card grows its own content and nothing else: the Information column, drawn
@@ -727,14 +784,14 @@ mod tests {
         let d = Detail::default();
         let draw = |rows: &Rows| {
             plx_ui::draw_census::capture_runs(|| {
-                rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, &measure)
+                rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, None, &measure)
             })
         };
         let y_of = |runs: &[plx_ui::draw_census::Run], text: &str| {
             runs.iter().find(|r| r.text == text).map(|r| r.at.y).unwrap_or_else(|| panic!("{text} not drawn"))
         };
         let mut rows = Rows::new();
-        rows.info = vec![("Rated", "PG".into()), ("Origins", "France".into())];
+        rows.info = vec![("Rated".into(), "PG".into()), ("Origins".into(), "France".into())];
         rows.orig_audio = Some("English".into());
         rows.audio_list = "English (AC3)".into();
         let runs = draw(&rows);
@@ -769,7 +826,7 @@ mod tests {
         let mut rows = Rows::new();
         rows.access = vec![(plx_platform::i18n::msg::widgets_badge_subtitles(), plx_platform::i18n::msg::browse_detail_subtitles())];
         let runs = plx_ui::draw_census::capture_runs(|| {
-            rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, &measure)
+            rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, None, &measure)
         });
         let y_of = |text: &str| runs.iter().find(|r| r.text == text).map(|r| r.at.y).unwrap_or_else(|| panic!("{text} not drawn"));
         let head = y_of(plx_platform::i18n::msg::browse_detail_accessibility());
@@ -805,7 +862,7 @@ mod tests {
             d.summary = summary.into();
             let card = rows.card_rect(&d, 0.0, &measure);
             let runs = plx_ui::draw_census::capture_runs(|| {
-                rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, &measure)
+                rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, None, &measure)
             });
             let mark = runs.iter().find(|r| r.text == more).expect("the card's MORE");
             let want = if rtl { (0, card.x + CARD_PAD) } else { (2, card.x + card.w - CARD_PAD) };
@@ -833,7 +890,7 @@ mod tests {
             d.summary = "A summary.".into();
             let card = rows.card_rect(&d, 0.0, &measure);
             let runs = plx_ui::draw_census::capture_runs(|| {
-                rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, &measure)
+                rows.draw(Painter::recording(), &d, 0.0, false, &TextLift::new(), &TextLift::new(), None, None, &measure)
             });
             let at = |text: &str| {
                 let r = runs.iter().find(|r| r.text == text).unwrap_or_else(|| panic!("{text:?} not drawn: {runs:?}"));

@@ -11,6 +11,7 @@ mod cast;
 mod collection;
 mod episodes;
 mod extras;
+mod foreign;
 mod hero;
 mod related;
 mod season;
@@ -25,6 +26,8 @@ pub(crate) mod cards_harness; // Tier 2 card conformance (cards_conformance_test
 mod geometry_tests;
 #[cfg(test)]
 mod identity_tests;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod placeholder_tests;
 
@@ -226,15 +229,15 @@ pub struct DetailScreen {
     /// [`Spring`] rather than the linear [`ease`] the alpha scalars above use — `plx_machine::idle` sees it
     /// for free through `Spring::step`'s own `note_spring` call.
     preview_logo: Spring,
-    /// The `preview_cache_rk()` this hero already autoplayed a trailer to COMPLETION for, this
+    /// The `preview_target()` this hero already autoplayed a trailer to COMPLETION for, this
     /// visit. Single slot, not a history — bouncing between two items and back within one visit can
     /// re-arm each once more per return, which is accepted as reasonable rather than a gap (eng
     /// review, `docs/trailer-ux-plan.md` §8.2 issue 1B). Reset on `WillLeave`/`Unmount` alongside
     /// `preview_dwell`/`preview_promoted`, so re-entering the same item's page autoplays again.
     preview_played_for: Option<String>,
-    /// The `preview_cache_rk()` captured at the MOMENT [`request_preview`](Self::request_preview)
+    /// The `preview_target()` captured at the MOMENT [`request_preview`](Self::request_preview)
     /// actually starts a Load — never re-resolved later. Marking `preview_played_for` from this
-    /// captured value (rather than a fresh `preview_cache_rk()` read at EOS time) is what keeps an
+    /// captured value (rather than a fresh `preview_target()` read at EOS time) is what keeps an
     /// item swap underneath a live full-trailer session from attributing "played" to the wrong item.
     preview_started_for: Option<String>,
     /// Last tick's `view.picture`, so `preview_tick` can detect the true→false edge that means a
@@ -380,6 +383,14 @@ pub struct DetailScreen {
     /// per surface). Paint-only: not hashed,
     /// not in [`SHAPE`].
     hold_hint: plx_ui::hold_hint::HoldHint,
+    /// Set when this page shows a title the library does not hold: the app's answers about it.
+    foreign: Option<Box<foreign::Foreign>>,
+    /// The app's answers to this page's asks: the title's page, its scores and stills, a trailer.
+    replies: std::sync::mpsc::Receiver<crate::registry::RequestsReply>,
+    reply_tx: std::sync::mpsc::Sender<crate::registry::RequestsReply>,
+    /// The trailer Plex itself streams for this title, played behind the hero when the library has
+    /// none of its own.
+    provider: foreign::Provider,
 }
 
 /// Snapshot of every metadata-dependent read [`DetailScreen::spot`] needs, taken while a real
@@ -555,6 +566,18 @@ impl DetailScreen {
 
     pub fn new(entry: EntryId, sid: ServerId, rk: String, hubs: plx_data::pms::HubsView<'_>) -> Self {
         let selected = hubs.find(sid, &rk).cloned();
+        Self::build(entry, sid, rk, selected)
+    }
+
+    /// The page of a title the library does not hold, which Seerr and TMDB describe.
+    pub fn foreign(entry: EntryId, kind: plx_plex::plex::seerr::Kind, tmdb: u32) -> Self {
+        let mut screen = Self::build(entry, ServerId::UNSET, foreign::rk_of(kind, tmdb), None);
+        screen.foreign = Some(Box::new(foreign::Foreign::new(entry, kind, tmdb, screen.reply_tx.clone())));
+        screen
+    }
+
+    fn build(entry: EntryId, sid: ServerId, rk: String, selected: Option<plx_data::pms::PmsMovie>) -> Self {
+        let (reply_tx, replies) = std::sync::mpsc::channel();
         let mut ground = AmbientWash::flat(theme::SURFACE_APP);
         if let Some(m) = selected.as_ref().filter(|m| m.has_blur) {
             ground.jump(AmbientWash::keyed(m.blur, [AmbientWash::GROUND_W; 4]));
@@ -624,6 +647,10 @@ impl DetailScreen {
             layout_pinned: Cell::new(false),
             spot_facts: SpotFacts::default(),
             hold_hint: plx_ui::hold_hint::HoldHint::new(),
+            foreign: None,
+            replies,
+            reply_tx,
+            provider: foreign::Provider::default(),
         }
     }
 
@@ -1714,7 +1741,11 @@ impl<H: ContentLike + crate::registry::MetadataLike> Focusable<H> for DetailScre
             }),
             Located::About(i) => match (i, dir, self.tracks_available(meta)) {
                 (0, Dir::Down, true) => Some(about::LANGUAGES_ELEM),
+                (0, Dir::Down, false) if self.about_rows.theme_count() > 0 => Some(about::THEME_ELEM_START),
                 (1, Dir::Up, _) => Some(about::CARD_ELEM),
+                (2, Dir::Up, _) => Some(about::CARD_ELEM),
+                (n, Dir::Up, _) if n > 2 => Some(about::THEME_ELEM_START + (n - 3) as u32),
+                (n, Dir::Down, _) if n >= 2 && n - 1 < self.about_rows.theme_count() => Some(about::THEME_ELEM_START + (n - 1) as u32),
                 _ => None,
             },
         };
@@ -1830,10 +1861,10 @@ impl<H: ContentLike + crate::registry::MetadataLike> Focusable<H> for DetailScre
             Located::About(i) => {
                 let d = d?;
                 let top = self.section_top_at(5, d, measure, at) - vertical;
-                let base = if i == 0 {
-                    self.about_rows.card_rect(d, top, measure)
-                } else {
-                    self.about_rows.languages_rect(top, measure)
+                let base = match i {
+                    0 => self.about_rows.card_rect(d, top, measure),
+                    1 => self.about_rows.languages_rect(top, measure),
+                    n => self.about_rows.theme_rect(n - 2, top, measure),
                 };
                 (base, base, Some(i as u32))
             }
@@ -2035,7 +2066,7 @@ impl DetailScreen {
             Located::Cast(i) => d.is_some_and(|d| i < d.credits_len()),
             Located::About(0) => d.is_some(),
             Located::About(1) => d.is_some() && self.tracks_available(meta),
-            Located::About(_) => false,
+            Located::About(n) => d.is_some_and(|d| d.external.is_some()) && n - 2 < self.about_rows.theme_count(),
         }
     }
 }
@@ -2068,6 +2099,12 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
 
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
         let meta = H::metadata(cx);
+        if self.foreign.is_some() {
+            self.foreign_visibility(ev, cx.tick.ms);
+            if let Some(handled) = self.sheet_input(ev, cx.tick.ms, fx) {
+                return handled;
+            }
+        }
         // Related and the collection's members are POSTER shelves: they follow the Under posters
         // setting, so the band each reserves and the caption `cards::label` builds cannot disagree.
         // Extras (landscape stills) and Cast (headshots) are not posters and keep the legacy block.
@@ -2116,6 +2153,7 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
                 Handled::Yes
             }
             ScreenEvent::Tick(t) => {
+                self.pump_replies(t.ms, t.dt(), meta, fx);
                 self.tick(*t, cx, fx);
                 Handled::Yes
             }
@@ -2144,6 +2182,11 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
                 // An item the server deleted while this page was covered, or the show or season it
                 // sits under, is not read again: the read would answer 404 and show an error, and
                 // the page leaves on its next tick.
+                if self.foreign_enter(meta, fx) {
+                    self.reveal_focus(cx.focus.current, cx.measure, meta);
+                    fx.invalidate(Provenance::Input);
+                    return Handled::Yes;
+                }
                 let request = !self.lineage_deleted(meta)
                     && (refresh == DetailRefreshPhase::Deferred
                         || refresh == DetailRefreshPhase::Requested && request_status.is_none()
@@ -2233,7 +2276,8 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
                 Handled::Yes
             }
             ScreenEvent::PressHold(_) => {
-                let supported = cx
+                let supported = self.foreign.is_none()
+                    && cx
                     .focus
                     .current
                     .filter(|k| k.entry == self.entry)
@@ -2441,6 +2485,7 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
                 )));
                 Handled::Yes
             }
+            ScreenEvent::Cover | ScreenEvent::Suspend | ScreenEvent::Uncover | ScreenEvent::Resume if self.foreign.is_some() => Handled::Yes,
             ScreenEvent::WillLeave(Leave::ForGood) | ScreenEvent::Unmount => {
                 self.pending_season = None;
                 self.season_settle = 0.0;
@@ -2708,13 +2753,17 @@ impl<H: ContentLike + crate::registry::MetadataLike> Screen<H> for DetailScreen 
                         self.tracks_available(meta),
                         &self.about_card_lift,
                         &self.about_lang_lift,
+                        match focus {
+                            Some(Located::About(n)) if n >= 2 => Some((n - 2, plx_ui::widgets::CTRL_FOCUS_SCALE)),
+                            _ => None,
+                        },
                         self.about_hidden(d),
                         f.measure,
                     ),
                     _ => {}
                 }
             }
-        } else if meta.detail_loading() {
+        } else if meta.detail_loading() || self.foreign.as_ref().is_some_and(|f| !f.loaded() && f.failure().is_none()) {
             plx_ui::placeholder::note(p, plx_ui::placeholder::Reason::DetailSpinner, &self.rk);
             plx_ui::widgets::Spinner::new(
                 plx_ui::consts::SCR_W * 0.5,
@@ -2743,6 +2792,12 @@ impl<H: ContentLike + crate::registry::MetadataLike> Screen<H> for DetailScreen 
         self.record_stops(f);
         // A standing note, never a target: over the page, records no stop and no hit rect.
         self.hold_hint.draw(f.painter, f.measure);
+        if let Some(foreign) = self.foreign.as_ref().filter(|g| g.sheet().is_open()) {
+            plx_appkit::download::draw(f.painter, foreign.sheet(), foreign.sheet_lines(), f.underlay, f.cx.measure);
+        }
+        if let Some(pick) = self.foreign.as_ref().and_then(|g| g.picker()) {
+            plx_appkit::season_pick::draw(f.painter, pick, f.underlay, f.cx.measure);
+        }
         // **This page draws no panel at all any more.** All three of its own — *Also available*,
         // *Track information* and *About* — are `ModalStack` surfaces since phase 10, so the
         // container draws each after this page, with its scrim, on its own appear spring.
@@ -2940,9 +2995,12 @@ impl DetailScreen {
         use plx_ui::detail_layout::{HERO_TEXT_W, TITLE_BOTTOM};
 
         let (_, rk, _) = self.art_identity(d);
+        // A title the library does not hold has no wordmark to fetch: the title is set in type.
+        let rk = if self.foreign.is_some() { String::new() } else { rk };
         let title = d
             .map(|d| d.title.as_str())
             .or_else(|| self.selected().map(|m| m.title.as_str()))
+            .or_else(|| self.foreign_failure().map(crate::registry::seerr_error_text))
             .unwrap_or_else(|| {
                 // No item has landed: the hero's title IS the "Loading" message (counted at the draw).
                 plx_ui::placeholder::note(p, plx_ui::placeholder::Reason::DetailTitle, &self.rk);
@@ -3115,6 +3173,10 @@ impl DetailScreen {
         // is unchanged), but what's DRAWN must not narrow in the same frame — the caller already
         // fades every button through `chrome`'s `preview_chrome` alpha (`draw_hero`), and cutting
         // four of the five pills here a frame early defeats that fade before it can be seen.
+        // The title is still being read: nothing is known to say yet.
+        if self.foreign.as_ref().is_some_and(|f| !f.loaded()) {
+            return;
+        }
         let (controls, n) = hero::hero_ctls(set);
         let last = hero::hero_btn_rect_at(set, n.saturating_sub(1), y, widths);
         let row = [
@@ -3146,6 +3208,39 @@ impl DetailScreen {
             let fill = self.ctl_pop.focus(i);
             let scale = self.ctl_pop.scale(i);
             match ctl {
+                // A Discover title's pills: one capsule that is the progress bar once the title is
+                // in flight, with the info segment joined to it.
+                hero::HeroCtl::Play if set.get.is_some_and(hero::Get::in_flight) => {
+                    let get = set.get.unwrap_or(hero::Get::Asked);
+                    let seg = hero::hero_btn_rect_at(set, 1, y, widths);
+                    let whole = Rect::new(rect.x, rect.y, seg.x + seg.w - rect.x, rect.h);
+                    plx_appkit::download::flight_pill(
+                        p,
+                        get.label(),
+                        get.icon(),
+                        get.tone(),
+                        rect,
+                        whole,
+                        self.foreign.as_ref().map_or(0.0, |f| f.fill()),
+                        scale,
+                        cx.measure,
+                    );
+                }
+                hero::HeroCtl::Info => {
+                    let main = hero::hero_btn_rect_at(set, 0, y, widths);
+                    let whole = Rect::new(main.x, main.y, rect.x + rect.w - main.x, main.h);
+                    plx_appkit::download::details_segment(p, rect, Some(whole), fill > 0.5);
+                }
+                hero::HeroCtl::Play if set.get.is_some() => {
+                    let get = set.get.unwrap_or(hero::Get::Download);
+                    Button::new(get.label().as_ptr(), theme::size::BODY, rect)
+                        .icon(get.icon())
+                        .focus_mix(fill)
+                        .palette(palette)
+                        .ground(ground)
+                        .scale(scale)
+                        .draw(&Env::inert(), p);
+                }
                 hero::HeroCtl::Play => Button::new(
                     hero::hero_pill_label(set.restart).as_ptr(),
                     theme::size::BODY,
@@ -3223,7 +3318,7 @@ impl DetailScreen {
             return;
         }
         let band = plx_ui::hero_logo::band_h(LogoRung::Compact);
-        HeroLogo::new(d.sid.raw(), &d.rk, &d.title, LogoRung::Compact)
+        HeroLogo::new(d.sid.raw(), if d.external.is_some() { "" } else { &d.rk }, &d.title, LogoRung::Compact)
             .align(HAlign::Center)
             .draw(
                 p.alpha(alpha),
@@ -3287,6 +3382,9 @@ impl DetailScreen {
             if self.tracks_available(meta) {
                 elems.push((about::LANGUAGES_ELEM, Activate::Press));
             }
+            for i in 0..self.about_rows.theme_count() {
+                elems.push((about::THEME_ELEM_START + i as u32, Activate::Press));
+            }
         }
         for (elem, activate) in elems {
             let Some(elem) = self.engine_key(elem) else { continue };
@@ -3321,7 +3419,7 @@ fn preview_completed_naturally(had_picture: bool, has_picture: bool, promoted: b
 }
 
 /// Whether this item's trailer already autoplayed to completion this visit — pure string
-/// comparison, split out so `can_dwell`'s gate is testable independent of `preview_cache_rk`'s own
+/// comparison, split out so `can_dwell`'s gate is testable independent of `preview_target`'s own
 /// item-resolution logic.
 fn preview_already_played(played_for: Option<&str>, current_cache_rk: &str) -> bool {
     played_for == Some(current_cache_rk)
@@ -3415,7 +3513,8 @@ fn rating_scale(art: plx_data::metadata::RatingArt) -> plx_ui::fmt::RatingScale 
         | A::TomatoRotten
         | A::PopcornUpright
         | A::PopcornSpilled
-        | A::Tmdb => RatingScale::Percent,
+        | A::Tmdb
+        | A::Metacritic => RatingScale::Percent,
     }
 }
 
@@ -3467,7 +3566,8 @@ impl Located {
             Self::CollectionHeading => Some(collection::HEADING_ELEM),
             Self::Cast(index) => cast::elem(index),
             Self::About(0) => Some(about::CARD_ELEM),
-            Self::About(_) => Some(about::LANGUAGES_ELEM),
+            Self::About(1) => Some(about::LANGUAGES_ELEM),
+            Self::About(n) => Some(about::THEME_ELEM_START + (n - 2) as u32),
         }
     }
     fn section(self) -> i32 {
@@ -3506,6 +3606,7 @@ impl Located {
             Self::About(0) => 0,
             // Legacy Spot/focusprobe vocabulary keeps the four visual About columns numbered
             // Card=0, Information=1, Languages=2, Accessibility=3 even though only two are stops.
+            // A Discover title's theme chips stand in the Languages column, so they share its number.
             Self::About(_) => 2,
         }
     }
@@ -3517,6 +3618,10 @@ impl LogicalState for DetailScreen {
         w.bool(self.return_pending).u32(self.next_elem).seq(self.keys.len());
         for key in &self.keys { key.identity.write(w); w.u32(key.elem); }
         w.u32(u32::from(self.sid.raw())).str(&self.rk);
+        // A Discover title's own state; a library page writes nothing here, so its hash is unchanged.
+        if let Some(f) = &self.foreign {
+            f.write(w);
+        }
         match self.pending_season {
             Some(index) => {
                 w.bool(true).u32(index as u32);
@@ -3586,6 +3691,9 @@ impl LogicalState for DetailScreen {
                 .is_some_and(|intent| intent.season_requested),
             self.refresh,
         ));
+        if let Some(f) = &self.foreign {
+            f.probe(out);
+        }
     }
 }
 
@@ -3670,7 +3778,7 @@ impl DetailScreen {
         })
     }
 
-    fn pump_restore<H: crate::registry::MetadataLike>(
+    fn pump_restore<H: crate::registry::MetadataLike + ContentLike>(
         &mut self,
         meta: plx_data::metadata::MetadataView<'_>,
         fx: &mut Effects<'_, H>,
@@ -3716,10 +3824,7 @@ impl DetailScreen {
                 if let Some(intent) = self.restore_intent.as_mut() {
                     intent.season_requested = true;
                 }
-                fx.push(Fx::App(AppFx::Store(
-                    StoreId::Metadata,
-                    StoreCmd::Metadata(MetadataCmd::LoadSeason(index)),
-                )));
+                self.load_season(index, fx);
             }
             season::RestoreStep::Retire => {
                 self.restore_intent = None;
@@ -3734,7 +3839,7 @@ impl DetailScreen {
     /// ask never gives up and focus stays held on the saved card's place meanwhile; a key press ends
     /// the restore (`FocusMoved`), and the answer that the position is gone ends the wait.
     fn pump_seek<H: crate::registry::MetadataLike>(&mut self, meta: plx_data::metadata::MetadataView<'_>, now: u32, fx: &mut Effects<'_, H>) {
-        let Some(d) = self.detail(meta) else { return };
+        let Some(d) = self.detail(meta).filter(|d| d.external.is_none()) else { return };
         let Some(intent) = self.restore_intent.as_mut() else { return };
         if !Self::related_pending(d, intent) { return; }
         let (Some(at), t) = (intent.spot.tail_position(), &d.related_tail) else { return };
@@ -3990,10 +4095,7 @@ impl DetailScreen {
                     .detail(meta)
                     .is_some_and(|d| d.cur_season != index && index < d.seasons.len())
                 {
-                    fx.push(Fx::App(AppFx::Store(
-                        StoreId::Metadata,
-                        StoreCmd::Metadata(MetadataCmd::LoadSeason(index)),
-                    )));
+                    self.load_season(index, fx);
                 }
             }
         }
@@ -4132,9 +4234,12 @@ impl DetailScreen {
             }
         }
         self.preview_had_picture = view.picture;
-        let blocked = plx_media::player::preview::blocked(self.sid, &self.preview_cache_rk(meta));
-        let already_played = preview_already_played(self.preview_played_for.as_deref(), &self.preview_cache_rk(meta));
+        let (target_sid, target_rk) = self.preview_target(meta);
+        let blocked = plx_media::player::preview::blocked(target_sid, &target_rk);
+        let already_played = preview_already_played(self.preview_played_for.as_deref(), &target_rk);
+        // A title the library does not hold plays only Plex's own trailer for it.
         let can_dwell = hero_active
+            && (self.foreign.is_none() || self.has_provider_clip())
             && !self.preview_promoted
             && !view.playing
             && !plx_media::player::preview::occupies()
@@ -4214,26 +4319,23 @@ impl DetailScreen {
     }
 
     /// The item's currently playable trailer, if it has one — the ONE resolution both
-    /// `request_preview` (what to actually start) and `preview_cache_rk` (what key the started
+    /// `request_preview` (what to actually start) and `preview_target` (what key the started
     /// session's facts get recorded under) must agree on, or the negative-fact cache writes under
     /// one rk and reads under another and never actually blocks a known-bad trailer.
     fn preview_extra<'a>(&self, meta: plx_data::metadata::MetadataView<'a>) -> Option<&'a Extra> {
         self.detail(meta).and_then(|d| d.trailer()).filter(|e| e.playable())
     }
 
-    /// The rk `player::preview`'s cache/breaker keys THIS item's facts on — the extra's own rk
-    /// when a trailer exists (matching `note_refused_direct`'s `route::cur_rk(ps)`, which is set
-    /// from that same extra's rk once the Load starts), else `self.rk` (matching `note_no_extra`,
-    /// which fires before any extra-specific session exists). `preview_tick`'s dwell gate must
-    /// check `blocked` against this, not `self.rk` unconditionally, or a refused trailer's cache
-    /// entry is written under a key nothing ever looks up again.
-    fn preview_cache_rk(&self, meta: plx_data::metadata::MetadataView<'_>) -> String {
-        self.preview_extra(meta).map(|e| e.rk.clone()).unwrap_or_else(|| self.rk.clone())
-    }
-
     fn request_preview<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>, meta: plx_data::metadata::MetadataView<'_>) {
-        self.preview_started_for = Some(self.preview_cache_rk(meta));
+        self.preview_started_for = Some(self.preview_target(meta).1);
         let extra = self.preview_extra(meta);
+        if extra.is_none() {
+            if let (Some(key), Some(clip)) = (self.provider.key(), self.provider.clip()) {
+                let (master, title) = (clip.master.clone(), clip.title.clone());
+                self.content(fx, ContentReq::PreviewClip { key, master, title });
+                return;
+            }
+        }
         let (rk, part, vcodec, acodec, title) = match extra {
             Some(e) => (
                 e.rk.clone(),
@@ -4393,6 +4495,11 @@ impl DetailScreen {
         // `a_movie_trailer_disc_plays_the_extra_from_the_start` et al., which explicitly assert
         // `!hero_set().trailer` and then drive `ELEM_TRAILER` directly to prove `activate_hero`'s
         // handling stays correct even though the disc itself is never shown.)
+        if let Some(f) = &self.foreign {
+            // The Download pill stands first from the first frame, so the row's focus anchor is
+            // there while the title is still being read.
+            return hero::HeroSet { get: Some(f.get().unwrap_or(hero::Get::Sending)), ..hero::HeroSet::default() };
+        }
         hero::HeroSet {
             more: self.detail(meta).is_some_and(|d| hero::hero_episode(d).is_some()),
             version: self.detail(meta).is_some_and(|d| hero_versions(d).len() >= 2),
@@ -4402,6 +4509,7 @@ impl DetailScreen {
             alt: self.alt_available(meta),
             mark,
             watchlist: self.detail(meta).is_some_and(|d| plx_plex::plex::catalog_hex_of_guid(&d.guid).is_some()),
+            get: None,
         }
     }
 
@@ -4415,7 +4523,7 @@ impl DetailScreen {
     /// four controls' worth of geometry and three drawn) is exactly the class of bug this
     /// publication exists to remove.
     pub fn alt_available(&self, meta: plx_data::metadata::MetadataView<'_>) -> bool {
-        meta.alt_available(self.sid, &self.rk)
+        self.foreign.is_none() && meta.alt_available(self.sid, &self.rk)
     }
 
     /// **Is there a file for the *Track information* sheet to describe?** — the Languages column's
@@ -4444,6 +4552,10 @@ impl DetailScreen {
     fn activate<H: ContentLike + crate::registry::MetadataLike>(&mut self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         let meta = H::metadata(cx);
         let local = self.locate(elem, meta).and_then(Located::local_key).unwrap_or(elem);
+        if self.foreign.is_some() && self.activate_foreign(self.locate(elem, meta), cx.tick.ms, meta, fx) {
+            fx.invalidate(Provenance::Input);
+            return;
+        }
         match self.locate(elem, meta) {
             Some(Located::Hero(ctl)) => self.activate_hero(ctl, cx, fx, meta),
             Some(Located::Season(i)) => {
@@ -4557,6 +4669,9 @@ impl DetailScreen {
             hero::HeroCtl::Play => {
                 self.play_hero(false, None, fx, meta);
             }
+            // The Download pill's own segment; a title page that has one is answered by
+            // `activate_foreign` before this is reached.
+            hero::HeroCtl::Info => {}
             hero::HeroCtl::Restart => {
                 self.play_hero(true, None, fx, meta);
             }
@@ -4667,7 +4782,7 @@ impl DetailScreen {
         fx: &mut Effects<'_, H>,
         meta: plx_data::metadata::MetadataView<'_>,
     ) -> bool {
-        let Some(d) = self.detail(meta) else { return false };
+        let Some(d) = self.detail(meta).filter(|d| d.external.is_none()) else { return false };
         if d.is_show {
             let i = hero::hero_episode(d).and_then(|ep| d.episodes.position(&ep.rk));
             match i {

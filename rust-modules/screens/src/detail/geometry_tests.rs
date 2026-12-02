@@ -73,6 +73,7 @@ fn cx<'a>(measure: &'a dyn plx_machine::machine::Measure, elem: Option<u32>) -> 
 
 fn bare(sid: ServerId, rk: &str) -> DetailScreen {
     let mut screen = DetailScreen {
+        foreign: None, provider: Default::default(), replies: std::sync::mpsc::channel().1, reply_tx: std::sync::mpsc::channel().0,
         entry: EntryId(8),
         sid,
         rk: rk.into(),

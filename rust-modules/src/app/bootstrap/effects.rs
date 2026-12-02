@@ -179,6 +179,7 @@ fn content_request(request: &plx_screens::registry::ContentReq) -> Result<Value,
     use plx_screens::registry::{ContentPanel, ContentReq};
     Ok(match request {
         ContentReq::Push(arg) => json!({"push":content(arg)}),
+        ContentReq::Replace(arg) => json!({"replace":content(arg)}),
         ContentReq::Present(arg) => json!({"present":content(arg)}),
         ContentReq::Back => json!("back"),
         ContentReq::PreviewStart { sid, rk, part, vcodec, acodec, title } =>

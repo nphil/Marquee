@@ -189,7 +189,7 @@ impl Ready {
 }
 
 fn badge(state: MediaState) -> Option<&'static str> {
-    state.badge().map(super::super::cards::badge_word)
+    state.badge().map(plx_appkit::progress_words::badge_word)
 }
 
 /// The most-voted titles' names that fit one line of the facts column, best first.

@@ -3553,7 +3553,7 @@ pub(crate) unsafe fn report(app: &mut App, fr: &mut Frame) {
                 // already names as `route=`, and the panel's own fields ride on `content` like
                 // every other surface's — `bridge::content_probe`.)
                 AppArg::Library | AppArg::LibraryCollections { .. } | AppArg::LibraryRecommended { .. } => crate::focusprobe::Screen::Library,
-                AppArg::Content(plx_screens::registry::ContentArg::Detail { .. }) =>
+                AppArg::Content(plx_screens::registry::ContentArg::Detail { .. } | plx_screens::registry::ContentArg::RequestTitle { .. }) =>
                     crate::focusprobe::Screen::Detail,
                 AppArg::Content(plx_screens::registry::ContentArg::Person { .. }
                     | plx_screens::registry::ContentArg::Filmography { .. }) => crate::focusprobe::Screen::Person,
@@ -3561,7 +3561,7 @@ pub(crate) unsafe fn report(app: &mut App, fr: &mut Frame) {
                     crate::focusprobe::Screen::Collection,
                 AppArg::Content(plx_screens::registry::ContentArg::Catalog { .. }) =>
                     crate::focusprobe::Screen::Catalog,
-                AppArg::Content(plx_screens::registry::ContentArg::RequestTitle { .. } | plx_screens::registry::ContentArg::RequestPerson { .. }) =>
+                AppArg::Content(plx_screens::registry::ContentArg::RequestPerson { .. }) =>
                     crate::focusprobe::Screen::RequestTitle,
                 AppArg::Search => crate::focusprobe::Screen::Search,
                 AppArg::Watchlist => crate::focusprobe::Screen::Watchlist,

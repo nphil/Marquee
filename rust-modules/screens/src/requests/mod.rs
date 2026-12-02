@@ -1,8 +1,8 @@
 //! The Requests page: what Seerr suggests, the viewer's own requests, a title search and the Films
 //! page that the moods and the Refine sheet open, as poster rows under the strip. Every call to
 //! Seerr is the app driver's (`AppFx::Requests`); the answers come back down this page's channel and
-//! are read on its tick, so nothing here waits. A title opens [`title::TitleScreen`], where it is
-//! asked for.
+//! are read on its tick, so nothing here waits. A title opens the library's detail page
+//! (`detail::DetailScreen::foreign`), where it is asked for.
 mod about;
 mod cards;
 mod films;
@@ -12,12 +12,10 @@ mod layout;
 mod moods;
 mod page;
 mod progress;
-mod progress_text;
 mod refine;
 mod render;
 mod taste;
 pub mod person;
-pub mod title;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

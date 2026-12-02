@@ -74,7 +74,7 @@ impl Poll {
             self.wake = true;
             // Language is set on a page that covers this one.
             for (_, chip) in self.chips.iter_mut().flatten() {
-                chip.word = super::progress_text::short(chip.stage, chip.percent);
+                chip.word = plx_appkit::progress_words::short(chip.stage, chip.percent);
             }
         }
     }
@@ -173,7 +173,7 @@ impl Poll {
         }
         chips.clear();
         chips.extend(incoming.map(|(tmdb, stage, percent)| {
-            (tmdb, Chip { stage, percent, word: super::progress_text::short(stage, percent) })
+            (tmdb, Chip { stage, percent, word: plx_appkit::progress_words::short(stage, percent) })
         }));
         true
     }

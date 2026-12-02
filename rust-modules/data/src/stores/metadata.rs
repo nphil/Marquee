@@ -174,6 +174,9 @@ pub enum MetadataCmd {
     /// Supersede any in-flight load and emit the fetch of `(sid, rk)` as a job the application
     /// starts off-thread; lands through `pump_detail`.
     RequestDetail { sid: ServerId, rk: String },
+    /// A page that read its own title (Seerr and TMDB, not a Plex server) puts it in the slot:
+    /// supersede any load in flight and show it. Nothing is fetched.
+    InstallExternal(Box<crate::metadata::Detail>),
     /// Close the page: drop the item and supersede everything in flight.
     Clear,
     /// A page closing: drop `(sid, rk)` if it is the loaded item and supersede the in-flight load
