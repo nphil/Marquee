@@ -2766,6 +2766,8 @@ class MockPms:
         self.discover = DiscoverFixture()
         # Seerr/Radarr/Sonarr stand-in (tests/mock_seerr.py); `serve(catalog=...)` sets it.
         self.seerr = None
+        # The MDBList stand-in (tests/mock_mdblist.py); it rates the Seerr stand-in's titles.
+        self.mdblist = None
         if not isinstance(lib, CatalogLibrary):  # the demo catalog's recorded guids are pinned by fixtures
             self.discover.bind(lib)
         # `--home-hubs N` (#395): `/hubs` answers exactly N hubs; 0 keeps the library's own.
@@ -3118,6 +3120,8 @@ class MockPms:
             return j(obj, status)
         if self.seerr is not None:
             answered = self.seerr.handle(method, p, q, headers, body)
+            if answered is None and self.mdblist is not None:
+                answered = self.mdblist.handle(method, p, q, headers, body)
             if answered is not None:
                 return answered
         answered = self.discover.handle(method, p, q, headers, lib)
@@ -4033,6 +4037,8 @@ def serve(port, seed=1, host="127.0.0.1", verbose=False, movies=48, rail_fixture
     if catalog is not None:
         import mock_seerr
         pms.seerr = mock_seerr.SeerrFixture(json.loads(pathlib.Path(catalog).read_text()), lib)
+        import mock_mdblist
+        pms.mdblist = mock_mdblist.MdblistFixture(pms.seerr.titles)
     pms.link = link_conditioner.Conditioner(seed=seed)
     for spec in link:
         klass, profile = link_conditioner.parse_spec(spec)
