@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- The one-shot import file door (the one Bazarr, Radarr, Sonarr and NZBGet use) also takes MDBList: `marquee-mdblist-import.json` holding `{"api_key": "…"}`. The key is held to the same rule as a typed one and stored in the same sealed record; importing it also switches MDBList on. Not yet checked on the TV.
+
 ## 0.14.0
 
 - A Discover title and a library title now share one page. Titles the library lacks get the library's layout (hero, cast, About, Themes) with a Download button that fills as it downloads and an info segment that opens the details sheet; a series asks which seasons first when the server takes some. Titles the library holds open their own page directly. The About card's paged plot on Discover pages is replaced by the library's About panel. Not yet checked on the TV.

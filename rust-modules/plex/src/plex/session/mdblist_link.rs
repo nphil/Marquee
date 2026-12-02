@@ -39,6 +39,13 @@ impl std::fmt::Debug for MdbListLink {
 }
 
 impl MdbListLink {
+    /// A key as it may be stored: trimmed, letters and digits only (MDBList's are about 25 of them), so it
+    /// can sit in a request address as it is. The settings page and the import file both use this.
+    pub fn normalize_key(text: &str) -> Option<String> {
+        let key = text.trim();
+        (!key.is_empty() && key.len() <= 64 && key.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| key.to_string())
+    }
+
     /// Nothing set: the session omits the key.
     pub fn is_empty(&self) -> bool {
         self.key.is_empty() && !self.enabled && self.lists.is_empty()
