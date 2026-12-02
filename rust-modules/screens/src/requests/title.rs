@@ -1,4 +1,5 @@
 //! One title's artwork, credits, synopsis and actions. Requests and progress never wait on the frame.
+mod download;
 mod facts;
 mod hero_trailer;
 mod paint;
@@ -30,6 +31,7 @@ const PLAY: u32 = 1;
 const REQUEST: u32 = 2;
 const ABOUT: u32 = 4;
 const HERO_READ: u32 = 5;
+const DETAILS: u32 = 6;
 // Separate the focus identifiers by more entries than a Seerr response can carry.
 const SEASON: u32 = 1 << 24;
 const CAST: u32 = 2 << 24;
@@ -60,7 +62,8 @@ impl facts::Act {
         match self {
             Self::Play => Some(PLAY),
             Self::Request => Some(REQUEST),
-            Self::Status => None,
+            Self::Status | Self::Flight => None,
+            Self::Details => Some(DETAILS),
         }
     }
 }
@@ -90,7 +93,7 @@ struct Ready {
 }
 
 impl Ready {
-    fn new(page: TitlePage, ask: Ask, picked: &[u32], sending: bool, measure: &dyn plx_machine::machine::Measure) -> Self {
+    fn new(page: TitlePage, ask: Ask, picked: &[u32], sending: bool, flight: download::Flight, measure: &dyn plx_machine::machine::Measure) -> Self {
         let poster = tmdb_image(&page.detail.title.poster, "w342");
         let backdrop = tmdb_image(&page.detail.title.backdrop, "w1280");
         let seasons = facts::announced(&page).enumerate()
@@ -100,7 +103,7 @@ impl Ready {
         let show_tagline = !tagline.is_empty() && !tagline.split_whitespace().eq(overview.split_whitespace());
         let about_flow = about::AboutFlow::new(overview, ABOUT_LINES, measure);
         Self {
-            actions: facts::actions(&page, picked, sending),
+            actions: facts::actions(&page, picked, sending, flight),
             length: facts::length(&page),
             stage: page.detail.info.stage.map_or("", facts::stage_word),
             facts: facts::about_facts(&page),
@@ -146,6 +149,13 @@ pub struct TitleScreen {
     snapshot: Option<Snapshot>,
     progress: Option<progress_text::Lines>,
     season_progress: Vec<(u32, shelves::SeasonProgress)>,
+    /// What the Download button says, from the progress stage.
+    flight: download::Flight,
+    /// How far the button is filled.
+    fill: download::Fill,
+    /// The details sheet and the rows it shows while open; nothing is built for it while closed.
+    sheet: download::Sheet,
+    sheet_lines: Vec<download::Line>,
     visible: bool,
     scores: Vec<plx_ui::widgets::ScoreChip>,
 }
@@ -160,6 +170,7 @@ impl TitleScreen {
             trailer_pending: false, trailer_failed: false, trailer: hero_trailer::HeroTrailer::new(),
             tracker: Tracker::new(progress::Key { kind, tmdb }, entry.0), progress_at: 0,
             snapshot: None, progress: None, season_progress: Vec::new(),
+            flight: download::Flight::None, fill: download::Fill::default(), sheet: download::Sheet::default(), sheet_lines: Vec::new(),
             visible: true, scores: Vec::new(),
         }
     }
@@ -216,13 +227,48 @@ impl TitleScreen {
     }
     fn progress_readout(&mut self) -> bool {
         let snapshot = self.tracker.snapshot();
+        self.apply(snapshot)
+    }
+    /// Take what the sources now say: the headline, the seasons, the button's label and fill, and the
+    /// sheet's rows while it is open. True when anything on screen may differ.
+    fn apply(&mut self, snapshot: Snapshot) -> bool {
         if self.snapshot.as_ref() == Some(&snapshot) { return false; }
         let was_empty = self.season_progress.is_empty();
         self.progress = progress_text::lines(&snapshot, self.kind);
         self.season_progress = snapshot.seasons.iter().map(|row| (row.number, shelves::SeasonProgress::new(row))).collect();
         if was_empty != self.season_progress.is_empty() { self.revision += 1; }
+        let flight = download::flight(snapshot.stage);
+        if flight == download::Flight::Active { self.fill.aim(&snapshot); } else { self.fill.clear(); }
+        if flight != self.flight {
+            self.flight = flight;
+            self.rebuild_actions();
+        }
+        if self.sheet.is_open() { self.sheet_lines = download::lines(&snapshot, self.kind); }
         self.snapshot = Some(snapshot);
         true
+    }
+    /// The hero's actions again, for a new flight state: the focus order may change with them.
+    fn rebuild_actions(&mut self) {
+        let (flight, disabled) = (self.flight, matches!(self.sent, Sent::Sending | Sent::Done));
+        if let Load::Ready(ready) = &mut self.load {
+            ready.actions = facts::actions(&ready.page, &self.picked, disabled, flight);
+            self.revision += 1;
+        }
+    }
+    /// The page is covered, suspended or leaving: nothing is asked and nothing stays open over it.
+    fn hide(&mut self) {
+        self.visible = false;
+        self.tracker.hide();
+        self.close_sheet();
+    }
+    fn open_sheet(&mut self, now: u32) {
+        let Some(snapshot) = &self.snapshot else { return };
+        self.sheet_lines = download::lines(snapshot, self.kind);
+        self.sheet.open(now);
+    }
+    fn close_sheet(&mut self) {
+        self.sheet.close();
+        self.sheet_lines = Vec::new();
     }
     fn receive<H: ContentLike>(&mut self, reply: RequestsReply, now: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> bool {
         match reply {
@@ -245,7 +291,7 @@ impl TitleScreen {
                             }
                         }
                         let disabled = matches!(self.sent, Sent::Sending | Sent::Done);
-                        let mut ready = Ready::new(page, ask, &self.picked, disabled, cx.measure);
+                        let mut ready = Ready::new(page, ask, &self.picked, disabled, self.flight, cx.measure);
                         ready.scores.clone_from(&self.scores);
                         if ready.about_flow.pages == 1 {
                             self.about_scroll = ProseScroll::new();
@@ -335,6 +381,10 @@ impl TitleScreen {
             changed |= self.progress_readout();
         }
         if changed { fx.invalidate(Provenance::Landing(fx.from())); }
+        // The fill and the sheet's rows ask for frames only while they are moving.
+        let filled = self.fill.step(t.dt());
+        let scrolled = self.sheet.step(t.dt(), &self.sheet_lines);
+        if filled || scrolled { fx.note(PresentEvent::Motion); }
         first && self.ready().is_some()
     }
     fn trailer_key(&self) -> String { format!("trailer:{}:{}", self.kind as u32, self.tmdb) }
@@ -408,6 +458,35 @@ impl TitleScreen {
         }
     }
 
+    /// Input while the details sheet is open: UP and DOWN scroll its rows, OK and BACK close it, and
+    /// nothing reaches the page underneath. `None` for what the page should still see (EXIT).
+    fn sheet_input<H: ContentLike>(&mut self, ev: &ScreenEvent<H>, now: u32, fx: &mut Effects<'_, H>) -> Option<Handled> {
+        use plx_ui::consts::{classify_input, Key as K};
+        match ev {
+            ScreenEvent::Input(input) => match &input.kind {
+                InputKind::Key { key, sym, wcode, edge, .. } => {
+                    let key = classify_input(*key, *sym, *wcode);
+                    if !matches!(key, K::Ok | K::Up | K::Down | K::Left { .. } | K::Right { .. } | K::Back) { return None; }
+                    match (key, *edge) {
+                        (K::Up, Edge::Down | Edge::Repeat) => self.sheet.scroll(false, &self.sheet_lines),
+                        (K::Down, Edge::Down | Edge::Repeat) => self.sheet.scroll(true, &self.sheet_lines),
+                        (K::Back, Edge::Down) => self.close_sheet(),
+                        (K::Ok, Edge::Down) if self.sheet.press_closes(now) => self.close_sheet(),
+                        _ => {}
+                    }
+                    fx.invalidate(Provenance::Input);
+                    Some(Handled::Yes)
+                }
+                _ => Some(Handled::Yes),
+            },
+            ScreenEvent::Activate(_) | ScreenEvent::PressCommit(_) => {
+                if self.sheet.press_closes(now) { self.close_sheet(); fx.invalidate(Provenance::Input); }
+                Some(Handled::Yes)
+            }
+            _ => None,
+        }
+    }
+
     fn launch<H: ContentLike>(&mut self, key: String, fx: &mut Effects<'_, H>) {
         if !self.trailer_pending {
             self.trailer_pending = true;
@@ -416,7 +495,7 @@ impl TitleScreen {
             fx.invalidate(Provenance::Input);
         }
     }
-    fn activate<H: ContentLike>(&mut self, elem: u32, fx: &mut Effects<'_, H>) -> Handled {
+    fn activate<H: ContentLike>(&mut self, elem: u32, now: u32, fx: &mut Effects<'_, H>) -> Handled {
         let Some(ready) = self.ready() else { return Handled::Yes };
         match elem {
             PLAY => {
@@ -446,6 +525,10 @@ impl TitleScreen {
                     Err(i) => self.picked.insert(i, n),
                 }
                 self.relabel_actions();
+                fx.invalidate(Provenance::Input);
+            }
+            DETAILS => {
+                self.open_sheet(now);
                 fx.invalidate(Provenance::Input);
             }
             VIDEO..STILL if ready.page.art.is_some() => {
@@ -489,6 +572,9 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
         if self.trailer.promoted() {
             if let Some(handled) = self.full_screen_input(ev, fx) { return handled; }
         }
+        if self.sheet.is_open() {
+            if let Some(handled) = self.sheet_input(ev, cx.tick.ms, fx) { return handled; }
+        }
         let stack = self.stack_on(ev, cx, fx);
         if first {
             if let Some(k) = self.focus_sections().next() {
@@ -498,8 +584,7 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
         match ev {
             ScreenEvent::Mount => self.read(fx),
             ScreenEvent::Cover | ScreenEvent::Suspend | ScreenEvent::WillLeave(_) | ScreenEvent::Unmount => {
-                self.visible = false;
-                self.tracker.hide();
+                self.hide();
                 if self.trailer.hidden() { self.content(ContentReq::PreviewStop, fx); }
             }
             ScreenEvent::Uncover | ScreenEvent::Resume => {
@@ -507,10 +592,10 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
                 self.tracker.show(cx.tick.ms);
             }
             ScreenEvent::Tick(_) | ScreenEvent::Enter(_) | ScreenEvent::FocusMoved { .. } => {}
-            ScreenEvent::Activate(elem) => return self.activate(*elem, fx),
+            ScreenEvent::Activate(elem) => return self.activate(*elem, cx.tick.ms, fx),
             ScreenEvent::PressCommit(_) => {
-                if let Some(StackEvent::Card(_, CardEvent::Activate(elem))) = stack { return self.activate(elem, fx); }
-                if let Some(key) = cx.focus.current { return self.activate(key.elem, fx); }
+                if let Some(StackEvent::Card(_, CardEvent::Activate(elem))) = stack { return self.activate(elem, cx.tick.ms, fx); }
+                if let Some(key) = cx.focus.current { return self.activate(key.elem, cx.tick.ms, fx); }
             }
             ScreenEvent::Input(plx_machine::machine::InputEvent {
                 kind: InputKind::Key { key: key @ (Key::Up | Key::Down), edge: Edge::Down | Edge::Repeat, .. }, ..
@@ -525,8 +610,7 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
                 }
             }
             ScreenEvent::Input(input) if matches!(input.kind, InputKind::Key { key: Key::Back, edge: Edge::Down, .. }) => {
-                self.visible = false;
-                self.tracker.hide();
+                self.hide();
                 if self.trailer.hidden() { self.content(ContentReq::PreviewStop, fx); }
                 fx.push(Fx::App(AppFx::Content(ContentReq::Back)));
             }
@@ -625,7 +709,7 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
         match k {
             Sec::Hero => {
                 let look = self.trailer.look();
-                paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, look, self.progress.as_ref(), f.cx.measure);
+                paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, look, self.fill.shown(), self.progress.as_ref(), f.cx.measure);
                 // The video plane fills the screen behind a transparent page; below the hero the
                 // page's own ground has to cover it.
                 let below = (r.y + paint::HERO_H).max(0.0);
@@ -682,6 +766,9 @@ impl<H: ContentLike> Screen<H> for TitleScreen {
                 f.page_alpha = page_alpha * look.chrome;
                 self.stack.view(self).paint(f);
                 f.page_alpha = page_alpha;
+                if self.sheet.is_open() {
+                    download::draw(f.painter.alpha(page_alpha), &self.sheet, &self.sheet_lines, f.underlay, f.cx.measure);
+                }
             }
             Load::Failed(error) => {
                 let reason = std::ffi::CString::new(crate::registry::seerr_error_text(error)).unwrap_or_default();
@@ -698,6 +785,8 @@ impl LogicalState for TitleScreen {
         c.u32(self.entry.0).u32(self.kind as u32).u32(self.tmdb).u64(self.revision);
         c.u32(match self.load { Load::Loading => 0, Load::Ready(_) => 1, Load::Failed(_) => 2 });
         c.u32(match self.sent { Sent::Idle => 0, Sent::Sending => 1, Sent::Done => 2, Sent::Failed(_) => 3 });
+        let (open, scrolled) = self.sheet.state();
+        c.u32(self.flight as u32).u32((self.fill.shown() * 1000.0) as u32).u32(u32::from(open)).u32(scrolled);
         c.seq(self.picked.len());
         for n in &self.picked { c.u32(*n); }
         self.about_scroll.write(c);
@@ -710,9 +799,9 @@ impl LogicalState for TitleScreen {
         use std::fmt::Write;
         let percent = self.snapshot.as_ref().and_then(|snap| snap.percent).map_or(-1, i16::from);
         let pages = self.ready().map_or(1, |r| r.about_flow.pages);
-        let _ = write!(out, "request-title entry={} tmdb={} sections={} ready={} percent={percent} about_page={}/{pages} themes={}",
+        let _ = write!(out, "request-title entry={} tmdb={} sections={} ready={} percent={percent} about_page={}/{pages} themes={} flight={:?} fill={:.3} sheet={}",
             self.entry.0, self.tmdb, self.focus_sections().count(), u8::from(self.ready().is_some()), self.about_scroll.page,
-            self.themes().len());
+            self.themes().len(), self.flight, self.fill.shown(), u8::from(self.sheet.is_open()));
     }
 }
 

@@ -334,6 +334,45 @@
       "outputs": [{"file": "ux-discover-series.jpg", "size": "1920x1080"}]
     },
     {
+      "name": "download-hero",
+      "state": "Tears of Steel mid-download: the Download button reads Downloading and its accent fill is the progress, with the info segment joined at its end.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "timeout_s": 420,
+      "virtual": {"preroll": 520, "press": ["up", "right", "right", "right", "ok", "down", "down", "ok"]},
+      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "percent": "62"},
+      "expect": ["flight=Active"],
+      "expect_http": [{"path": "/api/v1/movie/700004"},
+                      {"path": "/api/v3/queue/details", "query": {"movieId": "1004"}}],
+      "outputs": [{"file": "download-hero.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "download-sheet",
+      "state": "The details sheet of the Tears of Steel download, opened from the info segment: stage timeline, size, the app's queue status and its own words.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "timeout_s": 420,
+      "virtual": {"preroll": 560, "keys": "120:up,145:right,170:right,195:right,220:ok,245:down,270:down,295:ok,420:ok"},
+      "expect_focus": {"route": "request_title", "tmdb": "700004", "ready": "1", "percent": "62"},
+      "expect": ["sheet=1"],
+      "expect_http": [{"path": "/api/v1/movie/700004"},
+                      {"path": "/api/v3/queue/details", "query": {"movieId": "1004"}}],
+      "outputs": [{"file": "download-sheet.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "download-series-sheet",
+      "state": "The details sheet of the Caminandes download: the stage timeline and a row per season.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "timeout_s": 420,
+      "virtual": {"preroll": 560, "keys": "120:up,145:right,170:right,195:right,220:ok,245:down,270:down,295:right,320:ok,450:ok"},
+      "expect_focus": {"route": "request_title", "tmdb": "800000", "ready": "1", "percent": "30"},
+      "expect": ["sheet=1"],
+      "expect_http": [{"path": "/api/v1/tv/800000"},
+                      {"path": "/api/v3/queue/details", "query": {"seriesId": "1000"}}],
+      "outputs": [{"file": "download-series-sheet.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "discover-back",
       "state": "Back from Caminandes to the same poster in My Requests, with its download badge.",
       "requests_link": true,

@@ -170,6 +170,7 @@ mod tests {
             stale: false,
             not_sent: false,
             trouble: None,
+            detail: Default::default(),
         }
     }
 

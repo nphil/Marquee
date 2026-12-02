@@ -146,7 +146,7 @@ mod tests {
         let (kind, gen) = progress.advance(|k| k == Kind::Movie).unwrap();
         progress.land(gen, kind, Ok(vec![Live {
             tmdb: 7,
-            sum: Sum { stage: Stage::Downloading, percent: Some(42), eta_s: None },
+            sum: Sum { stage: Stage::Downloading, percent: Some(42), eta_s: None, bytes: None },
         }]));
         let row = Row::new(Lane::Mine);
         let scores = taste::ScoreBook::default();

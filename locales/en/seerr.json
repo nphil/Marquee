@@ -219,8 +219,8 @@
     "description": "Discover area, a title's page. Line under Play."
   },
   "requests.request": {
-    "value": "Request",
-    "description": "Discover area, a title's page. Action row: ask Seerr for the title."
+    "value": "Download",
+    "description": "Discover area, a title's page. Action row: ask Seerr for the title. The same button then reads Downloading, Play or Problem."
   },
   "requests.already": {
     "value": "Already requested",

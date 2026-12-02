@@ -2,6 +2,7 @@
 use plx_platform::i18n::msg;
 use plx_plex::plex::seerr::{Ask, Have, Info, Kind, Role, Season, Stage, VideoKind};
 
+use super::download::Flight;
 use crate::registry::TitlePage;
 
 pub(super) use super::super::about::Fact;
@@ -152,6 +153,21 @@ pub(super) enum Act {
     Request,
     /// A state with nothing to press: a label, never focused.
     Status,
+    /// What the Download button turns into while the title is in flight: the same pill, not focusable;
+    /// its fill is the progress.
+    Flight,
+    /// The info segment joined to the pill's end: opens the details sheet.
+    Details,
+}
+
+/// How the pill is tinted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tone {
+    Plain,
+    /// The pill fills with the accent as bytes arrive.
+    Fill,
+    /// A problem: the warning tint.
+    Warn,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +176,7 @@ pub(super) struct Action {
     pub label: &'static std::ffi::CStr,
     pub icon: plx_ui::icons::Icon,
     pub enabled: bool,
+    pub tone: Tone,
 }
 
 impl Action {
@@ -169,35 +186,45 @@ impl Action {
 
     /// Whether the D-pad can land on it.
     pub(super) fn focusable(&self) -> bool {
-        self.act != Act::Status
+        !matches!(self.act, Act::Status | Act::Flight)
     }
 }
 
 /// The hero's actions, left to right: Play when Plex has the title, the request (or why there is
-/// none). `picked` and `sending` only gate Request.
-pub(super) fn actions(page: &TitlePage, picked: &[u32], sending: bool) -> Vec<Action> {
+/// none), and while the title is in flight the details segment. `picked` and `sending` only gate
+/// Request.
+pub(super) fn actions(page: &TitlePage, picked: &[u32], sending: bool, flight: Flight) -> Vec<Action> {
     use plx_ui::icons::Icon;
     let ask = page.detail.ask(page.rules);
     let mut out = Vec::new();
     if page.plex.is_some() {
-        out.push(Action { act: Act::Play, label: msg::requests_play_c(), icon: Icon::Play, enabled: true });
+        out.push(Action { act: Act::Play, label: msg::requests_play_c(), icon: Icon::Play, enabled: true, tone: Tone::Plain });
     }
     let partial = page.rules.partial;
-    let state = |label, icon| Action { act: Act::Status, label, icon, enabled: false };
+    let state = |label, icon| Action { act: Act::Status, label, icon, enabled: false, tone: Tone::Plain };
     match &ask {
-        Ask::Movie => out.push(Action { act: Act::Request, label: msg::requests_request_c(), icon: Icon::Bookmark, enabled: !sending }),
+        Ask::Movie => out.push(Action { act: Act::Request, label: msg::requests_request_c(), icon: Icon::Bookmark, enabled: !sending, tone: Tone::Plain }),
         Ask::Seasons(_) => out.push(Action {
             act: Act::Request,
             label: msg::requests_request_c(),
             icon: Icon::Bookmark,
             enabled: !(sending || (partial && picked.is_empty())),
+            tone: Tone::Plain,
         }),
-        Ask::Requested => out.push(state(msg::requests_already_c(), Icon::Clock)),
+        Ask::Requested => out.push(match flight {
+            Flight::Active => Action { act: Act::Flight, label: msg::requests_dl_downloading_c(), icon: Icon::Clock, enabled: false, tone: Tone::Fill },
+            Flight::Problem => Action { act: Act::Flight, label: msg::requests_dl_problem_c(), icon: Icon::Alert, enabled: false, tone: Tone::Warn },
+            Flight::Asked => Action { act: Act::Flight, label: msg::requests_already_c(), icon: Icon::Clock, enabled: false, tone: Tone::Plain },
+            Flight::None => state(msg::requests_already_c(), Icon::Clock),
+        }),
         // In Plex, Play already says so; otherwise Seerr alone knows it is there.
         Ask::Have if page.plex.is_none() => out.push(state(msg::requests_available_c(), Icon::Check)),
         Ask::Have => {}
         Ask::Blocked => out.push(state(msg::requests_unavailable_c(), Icon::Alert)),
         Ask::NotYet => out.push(state(msg::requests_not_yet_c(), Icon::Clock)),
+    }
+    if flight != Flight::None {
+        out.push(Action { act: Act::Details, label: c"", icon: Icon::Info, enabled: true, tone: Tone::Plain });
     }
     out
 }

@@ -52,7 +52,7 @@
   "requests.badge_failed": "Fehlgeschlagen",
   "requests.play": "Abspielen",
   "requests.play_detail": "Es ist in deiner Mediathek",
-  "requests.request": "Anfragen",
+  "requests.request": "Download",
   "requests.already": "Bereits angefragt",
   "requests.available": "Bereits verfügbar",
   "requests.unavailable": "Kann nicht angefragt werden",

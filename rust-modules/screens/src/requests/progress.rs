@@ -185,7 +185,7 @@ mod tests {
     use plx_plex::plex::progress::Sum;
 
     fn live(tmdb: u32, percent: u8) -> Live {
-        Live { tmdb, sum: Sum { stage: Stage::Downloading, percent: Some(percent), eta_s: None } }
+        Live { tmdb, sum: Sum { stage: Stage::Downloading, percent: Some(percent), eta_s: None, bytes: None } }
     }
 
     fn polling() -> Poll {

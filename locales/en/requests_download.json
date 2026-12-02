@@ -1,0 +1,133 @@
+{
+  "requests.dl_downloading": {
+    "value": "Downloading",
+    "description": "A title's page, the Download button while a download is in flight. One short word; the pill fills as bytes arrive."
+  },
+  "requests.dl_problem": {
+    "value": "Problem",
+    "description": "A title's page, the Download button when the download has a problem. One short word."
+  },
+  "requests.dl_details": {
+    "value": "Download details",
+    "description": "A title's page, heading of the sheet the info segment of the Download button opens."
+  },
+  "requests.dl_awaiting": {
+    "value": "Requested · awaiting approval",
+    "description": "Download details sheet, headline while the request waits for an administrator to approve it."
+  },
+  "requests.dl_speed": {
+    "value": "Speed",
+    "description": "Download details sheet, row label: how fast the download is going."
+  },
+  "requests.dl_per_second": {
+    "value": "{size}/s",
+    "description": "Download details sheet, a speed value. {size} is a size with its unit, such as 1.6 MB.",
+    "args": {
+      "size": "str"
+    }
+  },
+  "requests.dl_size": {
+    "value": "Size",
+    "description": "Download details sheet, row label: how much has been downloaded."
+  },
+  "requests.dl_size_of": {
+    "value": "{done} of {total}",
+    "description": "Download details sheet, a size value. {done} and {total} are sizes with units, such as 2.8 GB of 4.5 GB.",
+    "args": {
+      "done": "str",
+      "total": "str"
+    }
+  },
+  "requests.dl_health": {
+    "value": "Health",
+    "description": "Download details sheet, row label: how much of the download is intact (a percentage)."
+  },
+  "requests.dl_processing": {
+    "value": "Processing",
+    "description": "Download details sheet, row label: what the download client is doing with the finished download."
+  },
+  "requests.dl_post_step": {
+    "value": "{step} · {n}%",
+    "description": "Download details sheet, a processing value: the step with its progress. {step} is a step name such as Unpacking; {n} is a percentage.",
+    "args": {
+      "step": "str",
+      "n": "i64"
+    }
+  },
+  "requests.dl_client": {
+    "value": "Download client",
+    "description": "Download details sheet, row label: the download client (such as NZBGet)."
+  },
+  "requests.dl_indexer": {
+    "value": "Indexer",
+    "description": "Download details sheet, row label: where the release was found."
+  },
+  "requests.dl_messages": {
+    "value": "Messages",
+    "description": "Download details sheet, heading over what Radarr or Sonarr says is wrong."
+  },
+  "requests.dl_timeline": {
+    "value": "Timeline",
+    "description": "Download details sheet, heading over the list of stages a request goes through."
+  },
+  "requests.dl_post_waiting": {
+    "value": "Waiting to process",
+    "description": "Download details sheet, processing step: finished download waiting its turn."
+  },
+  "requests.dl_post_loading": {
+    "value": "Reading repair data",
+    "description": "Download details sheet, processing step: reading repair data."
+  },
+  "requests.dl_post_verifying": {
+    "value": "Checking files",
+    "description": "Download details sheet, processing step: checking the files."
+  },
+  "requests.dl_post_repairing": {
+    "value": "Repairing",
+    "description": "Download details sheet, processing step: repairing damaged files."
+  },
+  "requests.dl_post_unpacking": {
+    "value": "Unpacking",
+    "description": "Download details sheet, processing step: unpacking archives."
+  },
+  "requests.dl_post_moving": {
+    "value": "Moving files",
+    "description": "Download details sheet, processing step: renaming and moving files into place."
+  },
+  "requests.dl_post_script": {
+    "value": "Running scripts",
+    "description": "Download details sheet, processing step: running the client's scripts."
+  },
+  "requests.dl_post_finished": {
+    "value": "Processing done",
+    "description": "Download details sheet, processing step: all processing done."
+  },
+  "requests.dl_step_requested": {
+    "value": "Requested",
+    "description": "Download details sheet, timeline step: the title was requested."
+  },
+  "requests.dl_step_approved": {
+    "value": "Approved",
+    "description": "Download details sheet, timeline step: the request was approved."
+  },
+  "requests.dl_step_found": {
+    "value": "Found",
+    "description": "Download details sheet, timeline step: a release was found and queued."
+  },
+  "requests.dl_step_downloading": {
+    "value": "Downloading",
+    "description": "Download details sheet, timeline step: the release is downloading."
+  },
+  "requests.dl_step_repair": {
+    "value": "Repair and unpack",
+    "description": "Download details sheet, timeline step: checking, repairing and unpacking."
+  },
+  "requests.dl_step_imported": {
+    "value": "Imported",
+    "description": "Download details sheet, timeline step: moved into the library by Radarr or Sonarr."
+  },
+  "requests.dl_step_library": {
+    "value": "In the library",
+    "description": "Download details sheet, timeline step: ready to watch in the library."
+  }
+}

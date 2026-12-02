@@ -117,7 +117,7 @@ fn section_keys(screen: &TitleScreen) -> Vec<Sec> {
 fn a_movie_that_can_be_asked_for_sends_one_request_and_only_one() {
     let _en = language_on_this_thread_for_test(Preference::En);
     let mut screen = opened(movie(Have::Nothing, false));
-    assert_eq!(label(&screen), "Request");
+    assert_eq!(label(&screen), "Download");
     let out = press(&mut screen, REQUEST);
     assert!(matches!(commands(&out).as_slice(), [RequestsCmd::Request { kind: Kind::Movie, tmdb: 603, seasons, .. }] if seasons.is_empty()));
     assert_eq!(screen.sent, Sent::Sending);
@@ -449,7 +449,7 @@ fn translated_title_controls_and_feedback_fit() {
     for language in SHIPPED {
         let _lang = language_on_this_thread_for_test(language);
         for page in &pages {
-            let actions = facts::actions(page, &[1], false);
+            let actions = facts::actions(page, &[1], false, download::Flight::None);
             for (a, r) in paint::pills(&actions, 0.0, &FixtureMeasure) {
                 assert!(r.x + r.w <= SCR_W - MARGIN_X, "{}: {} outside the safe area", language.tag(), a.word());
             }
@@ -480,4 +480,68 @@ fn a_cast_bubble_opens_that_persons_page_and_one_without_an_id_opens_nothing() {
     let mut screen = opened(page);
     assert_eq!(pushes(&press(&mut screen, CAST)), [&ContentArg::RequestPerson { tmdb: 6384 }]);
     assert!(pushes(&press(&mut screen, CAST + 1)).is_empty());
+}
+
+fn in_flight(stage: plx_plex::plex::progress::Stage) -> TitleScreen {
+    let mut screen = opened(movie(Have::Pending, false));
+    let snapshot = download::tests::snap(stage, Some(40), Some((400, 1000)));
+    assert!(screen.apply(snapshot));
+    screen
+}
+
+#[test]
+fn the_download_button_reads_one_word_and_the_info_segment_opens_the_sheet() {
+    use plx_plex::plex::progress::Stage;
+    let _en = language_on_this_thread_for_test(Preference::En);
+    let idle = opened(movie(Have::Nothing, false));
+    assert_eq!(label(&idle), "Download");
+    let mut screen = in_flight(Stage::Downloading);
+    assert_eq!(label(&screen), "Downloading");
+    assert!(screen.actions().iter().any(|a| a.act == facts::Act::Details && a.focusable()));
+    assert!(!screen.actions()[0].focusable(), "the pill is the bar, not a control");
+    assert!(!screen.sheet.is_open());
+    press(&mut screen, DETAILS);
+    assert!(screen.sheet.is_open() && !screen.sheet_lines.is_empty());
+    // A problem reads Problem with the warning tint, and the fill is gone.
+    let failed = in_flight(Stage::Failed);
+    assert_eq!(label(&failed), "Problem");
+    assert_eq!(failed.actions()[0].tone, facts::Tone::Warn);
+    assert_eq!(failed.fill.shown(), 0.0);
+    // Back in the library the title is Play, which opens it, and the sheet's segment is gone.
+    let mut library = movie(Have::All, false);
+    library.plex = Some((ServerId::from_raw(0), "1".into()));
+    let mut played = opened(library);
+    assert!(played.apply(download::tests::snap(Stage::Available, None, None)));
+    assert_eq!(label(&played), "Play");
+    assert!(!played.actions().iter().any(|a| a.act == facts::Act::Details));
+}
+
+#[test]
+fn the_sheet_polls_only_while_open_and_visible() {
+    use plx_plex::plex::progress::Stage;
+    let mut screen = in_flight(Stage::Downloading);
+    press(&mut screen, DETAILS);
+    assert!(screen.sheet.is_open());
+    // The page is covered: the sheet closes and nothing more is asked.
+    step(&mut screen, ScreenEvent::Cover);
+    assert!(!screen.sheet.is_open());
+    assert!(screen.tracker.advance(60_000).is_none());
+    // A closed sheet builds no rows when the numbers move.
+    step(&mut screen, ScreenEvent::Uncover);
+    assert!(screen.apply(download::tests::snap(Stage::Downloading, Some(60), Some((600, 1000)))));
+    assert!(screen.sheet_lines.is_empty());
+    // Open, the rows follow each new reading.
+    press(&mut screen, DETAILS);
+    let before = screen.sheet_lines.clone();
+    assert!(screen.apply(download::tests::snap(Stage::Importing, None, None)));
+    assert_ne!(screen.sheet_lines, before);
+}
+
+#[test]
+fn back_closes_the_sheet_before_it_leaves_the_page() {
+    use plx_plex::plex::progress::Stage;
+    let mut screen = in_flight(Stage::Downloading);
+    press(&mut screen, DETAILS);
+    assert!(leaves(&step(&mut screen, key_press(Key::Back))) == 0 && !screen.sheet.is_open());
+    assert_eq!(leaves(&step(&mut screen, key_press(Key::Back))), 1);
 }
