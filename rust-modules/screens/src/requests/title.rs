@@ -1,5 +1,6 @@
 //! One title's artwork, credits, synopsis and actions. Requests and progress never wait on the frame.
 mod facts;
+mod hero_trailer;
 mod paint;
 mod shelves;
 mod themes;
@@ -10,7 +11,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use super::progress_text;
 use crate::registry::{AppFx, ContentArg, ContentLike, ContentReq, PageMemory, RequestsCmd, RequestsReply, TitlePage};
 use plx_machine::machine::{Canon, Cx, Delivery, Edge, Effects, EntryId, Fx, GroupId, Handled, InputKind, Key, LogicalState, Machine, Tick};
-use plx_machine::present::Provenance;
+use plx_machine::present::{PresentEvent, Provenance};
 use plx_platform::i18n::msg;
 use plx_plex::plex::progress::{self, Snapshot, Tracker};
 use plx_plex::plex::seerr::{tmdb_image, Ask, Keyword, Kind, SeerrError};
@@ -24,7 +25,6 @@ use plx_ui::{Env, Rect, View};
 
 const PLAY: u32 = 1;
 const REQUEST: u32 = 2;
-const TRAILER: u32 = 3;
 const ABOUT: u32 = 4;
 const HERO_READ: u32 = 5;
 // Separate the focus identifiers by more entries than a Seerr response can carry.
@@ -33,6 +33,9 @@ const CAST: u32 = 2 << 24;
 const VIDEO: u32 = 3 << 24;
 const STILL: u32 = 4 << 24;
 const THEME: u32 = 5 << 24;
+
+/// Is `elem` one of the hero's own (its actions), rather than a row below it?
+fn in_hero(elem: u32) -> bool { elem != ABOUT && elem < SEASON }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sec { Hero, Themes, About, Seasons, Cast, Videos, Episodes }
@@ -54,7 +57,6 @@ impl facts::Act {
         match self {
             Self::Play => Some(PLAY),
             Self::Request => Some(REQUEST),
-            Self::Trailer => Some(TRAILER),
             Self::Status => None,
         }
     }
@@ -69,7 +71,6 @@ struct Ready {
     page: TitlePage,
     ask: Ask,
     actions: Vec<facts::Action>,
-    poster: String,
     backdrop: String,
     length: String,
     stage: &'static str,
@@ -103,7 +104,7 @@ impl Ready {
             cast: shelves::cast(&page), videos: shelves::videos(&page),
             themes: themes::chips(&page.detail.keywords, measure),
             show_tagline, about_flow,
-            scores: String::new(), page, ask, poster, backdrop, seasons,
+            scores: String::new(), page, ask, backdrop, seasons,
         }
     }
 
@@ -133,8 +134,10 @@ pub struct TitleScreen {
     sent: Sent,
     picked: Vec<u32>,
     stills: Vec<shelves::Card>,
+    /// The YouTube launch of a Videos tile, which Plex's own trailer does not replace.
     trailer_pending: bool,
     trailer_failed: bool,
+    trailer: hero_trailer::HeroTrailer,
     tracker: Tracker,
     progress_at: u32,
     snapshot: Option<Snapshot>,
@@ -151,7 +154,7 @@ impl TitleScreen {
             entry, kind, tmdb, stack: Stack::new(entry).reveal_on_move(true), revision: 0, tx, inbox,
             about_scroll: ProseScroll::new(),
             load: Load::Loading, sent: Sent::Idle, picked: Vec::new(), stills: Vec::new(),
-            trailer_pending: false, trailer_failed: false,
+            trailer_pending: false, trailer_failed: false, trailer: hero_trailer::HeroTrailer::new(),
             tracker: Tracker::new(progress::Key { kind, tmdb }, entry.0), progress_at: 0,
             snapshot: None, progress: None, season_progress: Vec::new(),
             visible: true, scores: String::new(),
@@ -234,6 +237,9 @@ impl TitleScreen {
                         if first {
                             self.read_stills(&page, fx);
                             self.ask(RequestsCmd::Scores { kind: self.kind, tmdb: self.tmdb, reply: self.tx.clone() }, fx);
+                            if plx_media::player::preview::enabled() && self.trailer.wants_clip() {
+                                self.ask(RequestsCmd::TrailerClip { kind: self.kind, tmdb: self.tmdb, reply: self.tx.clone() }, fx);
+                            }
                         }
                         let disabled = matches!(self.sent, Sent::Sending | Sent::Done);
                         let mut ready = Ready::new(page, ask, &self.picked, disabled, cx.measure);
@@ -273,6 +279,10 @@ impl TitleScreen {
                 }
                 self.revision += 1;
                 true
+            }
+            RequestsReply::TrailerClip { kind, tmdb, clip } if kind == self.kind && tmdb == self.tmdb => {
+                self.trailer.found(clip);
+                false
             }
             RequestsReply::Trailer { opened } => {
                 self.trailer_pending = false;
@@ -324,6 +334,76 @@ impl TitleScreen {
         if changed { fx.invalidate(Provenance::Landing(fx.from())); }
         first && self.ready().is_some()
     }
+    fn trailer_key(&self) -> String { format!("trailer:{}:{}", self.kind as u32, self.tmdb) }
+
+    /// Focus is on the hero: its actions, not a row below it.
+    fn on_hero<H: ContentLike>(&self, cx: &Cx<'_, H>) -> bool {
+        cx.focus.current.is_some_and(|key| key.entry == self.entry && in_hero(key.elem))
+    }
+
+    fn content<H: ContentLike>(&self, req: ContentReq, fx: &mut Effects<'_, H>) { fx.push(Fx::App(AppFx::Content(req))); }
+
+    /// Ask the preview machine to play or stop the hero trailer, as the page's own state calls for.
+    fn tick_trailer<H: ContentLike>(&mut self, t: Tick, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        if self.ready().is_none() { return; }
+        let key = self.trailer_key();
+        let active = self.visible && self.on_hero(cx);
+        let frame = hero_trailer::Frame {
+            dt: t.dt(),
+            active,
+            view: plx_media::player::preview::view(),
+            occupies: plx_media::player::preview::occupies(),
+            blocked: active && plx_media::player::preview::blocked(plx_plex::plex::ServerId::UNSET, &key),
+        };
+        let out = self.trailer.step(&frame);
+        match out.act {
+            hero_trailer::Act::Start(clip) => self.content(ContentReq::PreviewClip { key, master: clip.master, title: clip.title }, fx),
+            hero_trailer::Act::Stop => self.content(ContentReq::PreviewStop, fx),
+            hero_trailer::Act::None => {}
+        }
+        if out.motion { fx.note(PresentEvent::Motion); }
+    }
+
+    /// Back to the blended trailer; a trailer paused in full screen resumes, as nothing else on the
+    /// page could start it again.
+    fn collapse_trailer<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
+        if self.trailer.collapse() {
+            if plx_media::player::preview::paused() {
+                self.content(ContentReq::PreviewTransport(Some(true)), fx);
+            }
+            fx.invalidate(Provenance::Input);
+        }
+    }
+
+    /// Input while the trailer is full screen: only the trailer's own keys do anything, and nothing
+    /// reaches the controls underneath. `None` for what the page should still see (EXIT).
+    fn full_screen_input<H: ContentLike>(&mut self, ev: &ScreenEvent<H>, fx: &mut Effects<'_, H>) -> Option<Handled> {
+        use crate::detail::trailer::{trailer_key, TrailerKey};
+        match ev {
+            ScreenEvent::Input(input) => match &input.kind {
+                InputKind::Key { key, sym, wcode, edge, .. } => {
+                    let act = trailer_key(*key, *sym, *wcode);
+                    if act.is_none() { return None; }
+                    if *edge == Edge::Down {
+                        match act {
+                            Some(TrailerKey::Toggle) => self.content(ContentReq::PreviewTransport(None), fx),
+                            Some(TrailerKey::Play) => self.content(ContentReq::PreviewTransport(Some(true)), fx),
+                            Some(TrailerKey::Pause) => self.content(ContentReq::PreviewTransport(Some(false)), fx),
+                            Some(TrailerKey::Collapse) => self.collapse_trailer(fx),
+                            // A clip from Plex's CDN has no position to scrub, and nothing else
+                            // here is the trailer's.
+                            _ => {}
+                        }
+                    }
+                    Some(Handled::Yes)
+                }
+                _ => Some(Handled::Yes),
+            },
+            ScreenEvent::Activate(_) | ScreenEvent::PressCommit(_) => Some(Handled::Yes),
+            _ => None,
+        }
+    }
+
     fn launch<H: ContentLike>(&mut self, key: String, fx: &mut Effects<'_, H>) {
         if !self.trailer_pending {
             self.trailer_pending = true;
@@ -352,9 +432,6 @@ impl TitleScreen {
                 self.relabel_actions();
                 self.ask(RequestsCmd::Request { kind: self.kind, tmdb: self.tmdb, seasons, reply: self.tx.clone() }, fx);
                 fx.invalidate(Provenance::Input);
-            }
-            TRAILER => {
-                if let Some(video) = ready.page.detail.info.trailer() { self.launch(video.key.clone(), fx); }
             }
             SEASON..CAST if self.picker() && !matches!(self.sent, Sent::Sending | Sent::Done) => {
                 let Some(season) = facts::announced(&ready.page).nth((elem - SEASON) as usize) else { return Handled::Yes };
@@ -395,8 +472,12 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
         let first = if let ScreenEvent::Tick(t) = ev {
             let first = self.tick(*t, cx, fx);
             self.tick_about(*t);
+            self.tick_trailer(*t, cx, fx);
             first
         } else { false };
+        if self.trailer.promoted() {
+            if let Some(handled) = self.full_screen_input(ev, fx) { return handled; }
+        }
         let stack = self.stack_on(ev, cx, fx);
         if first {
             if let Some(k) = self.focus_sections().next() {
@@ -408,6 +489,7 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
             ScreenEvent::Cover | ScreenEvent::Suspend | ScreenEvent::WillLeave(_) | ScreenEvent::Unmount => {
                 self.visible = false;
                 self.tracker.hide();
+                if self.trailer.hidden() { self.content(ContentReq::PreviewStop, fx); }
             }
             ScreenEvent::Uncover | ScreenEvent::Resume => {
                 self.visible = true;
@@ -422,11 +504,19 @@ impl<H: ContentLike> Machine<H> for TitleScreen {
             ScreenEvent::Input(plx_machine::machine::InputEvent {
                 kind: InputKind::Key { key: key @ (Key::Up | Key::Down), edge: Edge::Down | Edge::Repeat, .. }, ..
             }) => {
-                if !self.scroll_about(*key, cx, fx) { return Handled::No; }
+                if *key == Key::Up && self.trailer.can_promote() && self.on_hero(cx) {
+                    // Nothing sits above the hero but the page's own header: UP with a trailer
+                    // playing takes it full screen instead.
+                    self.trailer.promote();
+                    fx.invalidate(Provenance::Input);
+                } else if !self.scroll_about(*key, cx, fx) {
+                    return Handled::No;
+                }
             }
             ScreenEvent::Input(input) if matches!(input.kind, InputKind::Key { key: Key::Back, edge: Edge::Down, .. }) => {
                 self.visible = false;
                 self.tracker.hide();
+                if self.trailer.hidden() { self.content(ContentReq::PreviewStop, fx); }
                 fx.push(Fx::App(AppFx::Content(ContentReq::Back)));
             }
             _ => return Handled::No,
@@ -522,7 +612,17 @@ impl<H: ContentLike> StackPage<H> for TitleScreen {
         let p = f.painter.alpha(f.page_alpha);
         let hot = f.cx.focus.current.filter(|key| key.entry == self.entry).map(|key| key.elem);
         match k {
-            Sec::Hero => paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, self.progress.as_ref(), f.cx.measure),
+            Sec::Hero => {
+                let look = self.trailer.look();
+                paint::hero(p, r.y, ready, hot, self.sent, self.trailer_failed, look, self.progress.as_ref(), f.cx.measure);
+                // The video plane fills the screen behind a transparent page; below the hero the
+                // page's own ground has to cover it.
+                let below = (r.y + paint::HERO_H).max(0.0);
+                if look.picture && below < plx_ui::consts::SCR_H {
+                    let ground = theme::SURFACE_APP;
+                    p.rect(Rect::new(0.0, below, SCR_W, plx_ui::consts::SCR_H - below), 0.0, ground, ground, 0.0);
+                }
+            }
             Sec::About if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) =>
                 paint::about(p, r, ready, hot == Some(ABOUT), &self.about_scroll, f.cx.measure),
             Sec::Themes if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) =>
@@ -555,11 +655,23 @@ impl<H: ContentLike> Screen<H> for TitleScreen {
     }
     fn prepare(&mut self, _: &mut plx_ui::frame::Budget, _: &Cx<'_, H>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, H>) {
-        plx_gfx::gfx::frame_clear(theme::CLEAR_RGB.0, theme::CLEAR_RGB.1, theme::CLEAR_RGB.2);
+        // A trailer's picture is on the plane behind the page: the framebuffer must stay clear of it.
+        let look = self.trailer.look();
+        if look.picture {
+            plx_gfx::gfx::frame_clear_through();
+        } else {
+            plx_gfx::gfx::frame_clear(theme::CLEAR_RGB.0, theme::CLEAR_RGB.1, theme::CLEAR_RGB.2);
+        }
         let p = f.painter.alpha(f.page_alpha);
         let band = Rect::new(MARGIN_X, theme::space::XL, SCR_W - 2.0 * MARGIN_X, paint::HERO_H);
         match self.load {
-            Load::Ready(_) => self.stack.view(self).paint(f),
+            Load::Ready(_) => {
+                // Full screen takes the whole page off the picture, the rows below the hero included.
+                let page_alpha = f.page_alpha;
+                f.page_alpha = page_alpha * look.chrome;
+                self.stack.view(self).paint(f);
+                f.page_alpha = page_alpha;
+            }
             Load::Failed(error) => {
                 let reason = std::ffi::CString::new(crate::registry::seerr_error_text(error)).unwrap_or_default();
                 StatusOverlay::new(band, msg::requests_failed_c(), StatusKind::Failed).reason(&reason).draw(&Env::inert(), p);

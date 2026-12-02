@@ -273,6 +273,15 @@ fn discover_scores(kind: Kind, tmdb: u32) -> Option<Scores> {
     account.lookup(kind, tmdb, &mut transport).ok().flatten().map(|matched| matched.scores)
 }
 
+/// The trailer Plex streams for a title: found by its TMDB id on the account's catalog, then the
+/// trailer chosen and its playlist read. `None` for any miss; the page keeps its art.
+fn discover_trailer(kind: Kind, tmdb: u32) -> Option<plx_plex::plex::discover_titles::Clip> {
+    let (_, account) = account_client()?;
+    let mut transport = account.discover_transport();
+    let matched = account.lookup(kind, tmdb, &mut transport).ok().flatten()?;
+    account.trailer_clip(&matched.hex, &mut transport).ok().flatten()
+}
+
 /// The movies the account has watched: held for a while, read on its own worker on a miss.
 fn watched_worker(reply: Sender<RequestsReply>) {
     if let Some(set) = watched_held(&WATCHED, &plx_plex::plex::session::current_seat(), seerr_cache::now()) {
@@ -656,6 +665,15 @@ impl Bridge {
                 });
                 if !spawned {
                     say(&back, RequestsReply::Trailer { opened: false });
+                }
+            }
+            RequestsCmd::TrailerClip { kind, tmdb, reply } => {
+                let back = reply.clone();
+                let spawned = plx_base::task::spawn_small("trailer-clip", move || {
+                    say(&reply, RequestsReply::TrailerClip { kind, tmdb, clip: discover_trailer(kind, tmdb) });
+                });
+                if !spawned {
+                    say(&back, RequestsReply::TrailerClip { kind, tmdb, clip: None });
                 }
             }
             RequestsCmd::Request { kind, tmdb, seasons, reply } => run(SeerrJob::Request { kind, tmdb, seasons }, reply),

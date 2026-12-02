@@ -5825,17 +5825,26 @@ fn hls_cursor_open(
 ) -> Result<HlsCursor, HlsExit> {
     let master_resource = crate::hls::Resource::new(origin.clone(), path)
         .map_err(|_| HlsExit::Failed("invalid HLS master URL"))?;
+    // A PMS master carries its token; a trailer's master on Plex's CDN carries none and is fetched
+    // without one. Neither falls back to the other.
     let auth = crate::hls::InheritedAuth::capture(&master_resource)
+        .or_else(|_| crate::hls::InheritedAuth::public(&master_resource))
         .map_err(|_| HlsExit::Failed("HLS master has no unique credential"))?;
     // Parsed against where the fetch LANDED: a redirected master's children are relative to it.
     let (master_text, master_ms, master_landed) =
         hls_fetch_text(&master_resource, &auth, aq, net, reserve)?;
-    let master = crate::hls::parse_master(&master_landed, &master_text).map_err(|e| {
+    let parsed = if auth.is_public() {
+        crate::hls::parse_public_master(&master_landed, &master_text)
+    } else {
+        crate::hls::parse_master(&master_landed, &master_text)
+    };
+    let master = parsed.map_err(|e| {
         crate::player::log(&format!("hls: master rejected: {e}"));
         HlsExit::Failed("HLS master rejected")
     })?;
     crate::player::log(&format!(
-        "hls: master one-variant bandwidth={} fetch_ms={master_ms}",
+        "hls: master {} bandwidth={} fetch_ms={master_ms}",
+        if auth.is_public() { "public" } else { "one-variant" },
         master.variant.bandwidth
     ));
     Ok(HlsCursor {

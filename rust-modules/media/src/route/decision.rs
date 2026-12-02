@@ -9097,6 +9097,72 @@ pub fn request_preview(
     )
 }
 
+/// A preview of a clip that lives on Plex's public video CDN rather than on a server: a discover
+/// title's trailer. `key` names it for the preview machine (it has no server or rating key) and
+/// `master` is the playlist, which takes no credential. Everything a preview already is applies:
+/// no queue, no timeline, no scrobble, one at a time.
+pub fn request_preview_clip(
+    ps: &mut PlaybackSession,
+    meta: &mut plx_data::stores::metadata::MetadataStore,
+    caps: std::sync::Arc<plx_platform::devcaps::Caps>,
+    key: &str,
+    master: &str,
+    title: &str,
+) -> bool {
+    request_play_inner(
+        ps,
+        meta,
+        caps,
+        PlaybackRequest {
+            sid: ServerId::UNSET,
+            rk: key.to_owned(),
+            part: master.to_owned(),
+            vcodec: "h264".to_owned(),
+            acodec: "aac".to_owned(),
+            title: title.to_owned(),
+            ctx: plx_data::metadata::TRAILER_CONTEXT.to_owned(),
+            preview: true,
+            version: None,
+            show_rk: String::new(),
+        },
+        None,
+        None,
+        false,
+        crate::player::report::AttemptOrigin::Preview,
+    )
+}
+
+/// A PMS part key is a path; a clip request's "part" is the absolute `https` playlist.
+fn is_clip_url(part: &str) -> bool {
+    part.starts_with("https://")
+}
+
+/// Is the session's request a [`request_preview_clip`] one? Such a preview cannot be seeked: its
+/// playlist has no session to restart at an offset.
+pub fn is_clip_preview(ps: &PlaybackSession) -> bool {
+    ps.request.as_ref().is_some_and(|r| r.preview && is_clip_url(&r.part))
+}
+
+/// The plan for a clip: its CDN playlist played as the segmented HLS stream it is. Public H.264 +
+/// AAC stereo in MPEG-TS, so no server, session or encoder is involved and nothing needs a
+/// decision beyond the playlist itself.
+fn clip_plan(master: &str, env: &ResolveEnv) -> Plan {
+    Plan {
+        direct_play_mode: env.direct_play_mode,
+        url: master.to_owned(),
+        vcodec: "h264".into(),
+        acodec: "aac".into(),
+        src_vcodec: "h264".into(),
+        src_acodec: "aac".into(),
+        contract: plx_plex::plex::EncodeContract {
+            delivery: plx_plex::plex::TranscodeDelivery::FixedHls { seconds_per_segment: 10 },
+            ..Default::default()
+        },
+        source_decodable: true,
+        ..Default::default()
+    }
+}
+
 /// The resolve environment a play REQUEST hands its worker: the snapshot taken AFTER the request
 /// cleared the live selection, the request's own flags, and the retry (if any) applied over it.
 /// MAIN THREAD.
@@ -9291,8 +9357,12 @@ fn request_play_with_queue(
         // catch_unwind OUTSIDE the mailbox write, like `metadata::finish_season_job`: a panicking
         // resolve must still land (as !ok) or PLAY_BUSY latches and the screen wedges on a spinner
         // forever.
-        let mut plan = std::panic::catch_unwind(|| build_stream(off, &rk, &part, &vc, &ac, &env))
-            .unwrap_or_else(|_| Plan { direct_play_mode: env.direct_play_mode, ..Default::default() });
+        let mut plan = if is_clip_url(&part) {
+            clip_plan(&part, &env)
+        } else {
+            std::panic::catch_unwind(|| build_stream(off, &rk, &part, &vc, &ac, &env))
+                .unwrap_or_else(|_| Plan { direct_play_mode: env.direct_play_mode, ..Default::default() })
+        };
         if retry.is_some_and(|r| r.suppress_enhancement) {
             plan.enhancement = EnhancementOutcome::StartFailed;
         }

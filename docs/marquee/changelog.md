@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Discover title pages play Plex's own trailer behind the title block once the page has settled, with sound unless Autoplay trailers is off. Up from the actions takes it full screen, Back returns, and moving down the page stops it. The Trailer button and the poster thumbnail at the top right are gone; the Videos shelf still opens YouTube.
 - The in-app contact text in all 11 languages, the README, PRIVACY, the docs and the nightly and release-candidate notes no longer point to GitHub Issues or Discussions, which are disabled.
 
 ## 0.13.1

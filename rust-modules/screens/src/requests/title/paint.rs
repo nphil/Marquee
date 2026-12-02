@@ -1,14 +1,16 @@
 use super::{facts, Ready, Sent};
 use plx_machine::machine::Measure;
 use plx_platform::i18n::msg;
-use plx_ui::consts::{CARD_H, CARD_W, MARGIN_X, SCR_W};
+use plx_ui::consts::{MARGIN_X, SCR_W};
 use plx_ui::prose_scroll::{self, ProseScroll};
 use plx_ui::text_view::TextView;
 use plx_ui::theme::{self, hero, size, space};
-use plx_ui::widgets::{self, Art, Button};
+use plx_ui::widgets::{self, Button};
 use plx_ui::{Crop, Env, Painter, Rect, View};
 
 pub(super) const HERO_H: f32 = 760.0;
+/// The side scrim's ceiling over a playing trailer.
+const TRAILER_SCRIM_MAX: f32 = 0.85;
 const ACTION_H: f32 = space::XL;
 const ACTION_Y: f32 = HERO_H - space::LG - ACTION_H;
 const FACT_W: f32 = SCR_W - 2.0 * MARGIN_X - 3.0 * space::LG - hero::TEXT_W;
@@ -54,7 +56,7 @@ fn line(p: Painter, text: &str, sz: i32, ink: [f32; 4], r: Rect, measure: &dyn M
 }
 
 pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: Sent, trailer_failed: bool,
-    progress: Option<&super::super::progress_text::Lines>, measure: &dyn Measure) {
+    look: super::hero_trailer::Look, progress: Option<&super::super::progress_text::Lines>, measure: &dyn Measure) {
     let page = &ready.page;
     let title = &page.detail.title;
     let info = &page.detail.info;
@@ -63,8 +65,12 @@ pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: 
             let r = Rect::new(0.0, top, SCR_W, HERO_H);
             let (tex, w, h) = widgets::resolve_tex_wh_on(sid.raw(), &ready.backdrop, 1280, 720, 0);
             if tex != 0 {
-                p.tex_uv(tex, r.cover_uv(w, h, Crop::Centre), r, 0.0, theme::TINT_WHITE);
-                let ink = theme::scrim(theme::SCRIM_TEXT_A);
+                p.tex_uv(tex, r.cover_uv(w, h, Crop::Centre), r, 0.0, theme::with_a(theme::TINT_WHITE, look.art));
+            }
+            // The same scrim and fade over a trailer as over the art, stronger while it plays so the
+            // title stays readable on moving picture.
+            if tex != 0 || look.picture {
+                let ink = theme::scrim((theme::SCRIM_TEXT_A * look.field).min(TRAILER_SCRIM_MAX));
                 let clear = theme::scrim(0.0);
                 p.grad4(r, [ink, clear, clear, ink]);
                 let fade = Rect::new(0.0, top + HERO_H * 0.42, SCR_W, HERO_H * 0.58);
@@ -72,11 +78,6 @@ pub(super) fn hero(p: Painter, top: f32, ready: &Ready, hot: Option<u32>, sent: 
                 let clear = theme::with_a(ground, 0.0);
                 p.grad4(fade, [clear, clear, ground, ground]);
             }
-        }
-        if !ready.poster.is_empty() {
-            let r = Rect::new(SCR_W - MARGIN_X - CARD_W, top + ACTION_Y - CARD_H, CARD_W, CARD_H);
-            widgets::card(p, r, Art::Thumb { sid: sid.raw(), key: &ready.poster, res: widgets::POSTER_RES },
-                theme::CARD_RING_RAD, false, 1.0, 0.0);
         }
     }
 

@@ -1,4 +1,6 @@
-//! Strict parser and refresh state for the fixed PMS HLS shape.
+//! Strict parser and refresh state for the fixed PMS HLS shape, and for the one public shape beside
+//! it: a trailer's VOD playlists on Plex's own video CDN ([`InheritedAuth::public`],
+//! [`parse_public_master`]), which carry no credential at all.
 //!
 //! This deliberately is not a general HLS implementation. It accepts one master variant and
 //! growing MPEG-TS media playlists, and rejects every feature that would change how bytes must be
@@ -24,8 +26,12 @@ pub struct Resource {
 /// playlist values and their `Debug` output can never become a credential store.
 #[derive(Clone, PartialEq, Eq)]
 pub struct InheritedAuth {
-    token_pair: String,
+    /// `None` for a public playlist, whose requests carry no credential.
+    token_pair: Option<String>,
 }
+
+/// The hosts a public playlist may be served from: Plex's own video CDN.
+const PUBLIC_HOST_SUFFIX: &str = ".plexvideos.com";
 
 fn is_token_pair(pair: &str) -> bool {
     pair.split_once('=')
@@ -54,17 +60,44 @@ impl InheritedAuth {
             return Err(Error::MultipleCredentials);
         }
         Ok(Self {
-            token_pair: token_pair.to_owned(),
+            token_pair: Some(token_pair.to_owned()),
         })
+    }
+
+    /// The no-credential twin of [`Self::capture`], for a trailer's master on Plex's CDN: `https`, a
+    /// `.plexvideos.com` host and no query. Anything else is refused rather than fetched bare, so
+    /// a PMS URL that lost its token fails here instead of asking a server with nothing.
+    pub fn public(master: &Resource) -> Result<Self, Error> {
+        let host = master.origin.host();
+        if !master.origin.is_tls()
+            || !host.ends_with(PUBLIC_HOST_SUFFIX)
+            || host.len() <= PUBLIC_HOST_SUFFIX.len()
+            || master.path.contains('?')
+        {
+            return Err(Error::MissingCredential);
+        }
+        Ok(Self { token_pair: None })
+    }
+
+    /// Whether this is the credential-free kind ([`Self::public`]).
+    pub fn is_public(&self) -> bool {
+        self.token_pair.is_none()
     }
 
     /// A request path for the same-origin transport. A playlist may repeat the route credential,
     /// but it may not replace it with another value.
     pub fn request_path(&self, resource: &Resource) -> Result<String, Error> {
+        let Some(token_pair) = &self.token_pair else {
+            // A public playlist never gains a credential, and one that names its own is refused.
+            return match resource.path.split_once('?') {
+                Some((_, query)) if query.split('&').any(is_token_pair) => Err(Error::CredentialChanged),
+                _ => Ok(resource.path.clone()),
+            };
+        };
         if let Some((_, query)) = resource.path.split_once('?') {
             let mut found = query.split('&').filter(|pair| is_token_pair(pair));
             if let Some(pair) = found.next() {
-                if pair != self.token_pair {
+                if pair != token_pair {
                     return Err(Error::CredentialChanged);
                 }
                 if found.next().is_some() {
@@ -78,7 +111,7 @@ impl InheritedAuth {
         } else {
             '?'
         };
-        Ok(format!("{}{separator}{}", resource.path, self.token_pair))
+        Ok(format!("{}{separator}{token_pair}", resource.path))
     }
 }
 
@@ -467,15 +500,56 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub fn parse_master(source: &Resource, text: &str) -> Result<MasterPlaylist, Error> {
+    let mut variants = parse_master_variants(source, text, false)?;
+    Ok(MasterPlaylist {
+        source: source.clone(),
+        version: variants.version,
+        variant: variants.list.remove(0).0,
+    })
+}
+
+/// The tallest raster a public trailer is played at.
+const PUBLIC_MAX_RASTER: (u32, u32) = (1920, 1080);
+
+/// A public trailer's master: several renditions, one of which plays — the highest declared
+/// bandwidth that fits 1920x1080, else the lowest of those that do not. Nothing adapts after the
+/// choice: a trailer is short, and a switch is a visible stall on a page that stays quiet.
+pub fn parse_public_master(source: &Resource, text: &str) -> Result<MasterPlaylist, Error> {
+    let variants = parse_master_variants(source, text, true)?;
+    let fits = |res: &Option<(u32, u32)>| {
+        res.is_none_or(|(w, h)| w <= PUBLIC_MAX_RASTER.0 && h <= PUBLIC_MAX_RASTER.1)
+    };
+    let best = variants
+        .list
+        .iter()
+        .filter(|(_, res)| fits(res))
+        .max_by_key(|(variant, _)| variant.bandwidth)
+        .or_else(|| variants.list.iter().min_by_key(|(variant, _)| variant.bandwidth))
+        .map(|(variant, _)| variant.clone())
+        .expect("a parsed master has at least one variant");
+    Ok(MasterPlaylist {
+        source: source.clone(),
+        version: variants.version,
+        variant: best,
+    })
+}
+
+struct MasterVariants {
+    version: Option<u32>,
+    /// Each variant with the raster its `RESOLUTION` declared, when it did. Never empty.
+    list: Vec<(Variant, Option<(u32, u32)>)>,
+}
+
+fn parse_master_variants(source: &Resource, text: &str, many: bool) -> Result<MasterVariants, Error> {
     let lines = playlist_lines(text)?;
     let mut version = None;
     let mut independent_segments = false;
-    let mut pending_bandwidth = None;
-    let mut variant = None;
+    let mut pending = None;
+    let mut list: Vec<(Variant, Option<(u32, u32)>)> = Vec::new();
 
     for (line_no, line) in lines.into_iter().skip(1) {
         if line.is_empty() {
-            if pending_bandwidth.is_some() {
+            if pending.is_some() {
                 return malformed(
                     line_no,
                     "variant URI must immediately follow EXT-X-STREAM-INF",
@@ -485,17 +559,17 @@ pub fn parse_master(source: &Resource, text: &str) -> Result<MasterPlaylist, Err
         }
 
         if line.starts_with('#') {
-            if pending_bandwidth.is_some() {
+            if pending.is_some() {
                 return malformed(
                     line_no,
                     "variant URI must immediately follow EXT-X-STREAM-INF",
                 );
             }
             if let Some(value) = line.strip_prefix("#EXT-X-STREAM-INF:") {
-                if variant.is_some() {
+                if !many && !list.is_empty() {
                     return Err(Error::MultipleVariants);
                 }
-                pending_bandwidth = Some(parse_variant_bandwidth(value, line_no)?);
+                pending = Some(parse_variant_attributes(value, line_no)?);
             } else if let Some(value) = line.strip_prefix("#EXT-X-VERSION:") {
                 set_once(
                     &mut version,
@@ -521,34 +595,27 @@ pub fn parse_master(source: &Resource, text: &str) -> Result<MasterPlaylist, Err
             continue;
         }
 
-        let bandwidth = pending_bandwidth.take().ok_or(Error::Malformed {
+        let (bandwidth, raster) = pending.take().ok_or(Error::Malformed {
             line: line_no,
             reason: "URI has no EXT-X-STREAM-INF",
         })?;
-        if variant.is_some() {
-            return Err(Error::MultipleVariants);
-        }
         let resource = source.resolve(line)?;
         if !path_without_query(&resource.path).ends_with(".m3u8") {
             return Err(Error::ChildIsNotPlaylist);
         }
-        variant = Some(Variant {
-            resource,
-            bandwidth,
-        });
+        list.push((Variant { resource, bandwidth }, raster));
     }
 
-    if pending_bandwidth.is_some() {
+    if pending.is_some() {
         return Err(Error::Malformed {
             line: 0,
             reason: "EXT-X-STREAM-INF has no URI",
         });
     }
-    Ok(MasterPlaylist {
-        source: source.clone(),
-        version,
-        variant: variant.ok_or(Error::MissingVariant)?,
-    })
+    if list.is_empty() {
+        return Err(Error::MissingVariant);
+    }
+    Ok(MasterVariants { version, list })
 }
 
 pub fn parse_media(source: &Resource, text: &str) -> Result<MediaPlaylist, Error> {
@@ -741,7 +808,7 @@ fn playlist_lines(text: &str) -> Result<Vec<(usize, &str)>, Error> {
     Ok(lines)
 }
 
-fn parse_variant_bandwidth(value: &str, line: usize) -> Result<u64, Error> {
+fn parse_variant_attributes(value: &str, line: usize) -> Result<(u64, Option<(u32, u32)>), Error> {
     if value.is_empty() {
         return malformed(line, "empty variant attribute list");
     }
@@ -765,6 +832,7 @@ fn parse_variant_bandwidth(value: &str, line: usize) -> Result<u64, Error> {
 
     let mut keys = Vec::new();
     let mut bandwidth = None;
+    let mut raster = None;
     for item in items {
         let (key, raw_value) = item.split_once('=').ok_or(Error::Malformed {
             line,
@@ -796,12 +864,17 @@ fn parse_variant_bandwidth(value: &str, line: usize) -> Result<u64, Error> {
                 return malformed(line, "bandwidth must be an integer");
             }
             bandwidth = Some(parse_positive_u64(raw_value, line, "invalid bandwidth")?);
+        } else if key == "RESOLUTION" {
+            raster = raw_value.split_once('x').and_then(|(w, h)| {
+                Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+            });
         }
     }
-    bandwidth.ok_or(Error::Malformed {
+    let bandwidth = bandwidth.ok_or(Error::Malformed {
         line,
         reason: "variant has no bandwidth",
-    })
+    })?;
+    Ok((bandwidth, raster))
 }
 
 fn parse_extinf(value: &str, line: usize) -> Result<Duration, Error> {
@@ -1067,6 +1140,69 @@ mod tests {
             text.push_str("#EXT-X-ENDLIST\n");
         }
         parse_media(&source, &text).unwrap()
+    }
+
+    const CDN_MASTER: &str = "https://vod-content.plexvideos.com/trailers/t1/u1/main.m3u8";
+    const CDN_PLAYLIST: &str = "#EXTM3U\n#EXT-X-VERSION:3\n\
+#EXT-X-STREAM-INF:BANDWIDTH=153000,CODECS=\"mp4a.40.2,avc1.4D401F\",RESOLUTION=320x180\n\
+https://vod-content.plexvideos.com/trailers/t1/u1/variant_0.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=4889000,CODECS=\"mp4a.40.2,avc1.4D401F\",RESOLUTION=1920x1080\n\
+https://vod-content.plexvideos.com/trailers/t1/u1/variant_7.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=9000000,CODECS=\"mp4a.40.2,avc1.4D401F\",RESOLUTION=3840x2160\n\
+https://vod-content.plexvideos.com/trailers/t1/u1/variant_8.m3u8\n";
+
+    fn cdn(path: &str) -> Resource {
+        Resource::new(Origin::parse(CDN_MASTER).unwrap(), path).unwrap()
+    }
+
+    #[test]
+    fn a_public_master_plays_the_best_rendition_that_fits_1080p() {
+        let parsed = parse_public_master(&cdn("/trailers/t1/u1/main.m3u8"), CDN_PLAYLIST).unwrap();
+        assert!(parsed.variant.resource.path.ends_with("/variant_7.m3u8"));
+        assert_eq!(parsed.variant.bandwidth, 4_889_000);
+        let only_big = CDN_PLAYLIST.replace("RESOLUTION=320x180", "RESOLUTION=5120x2880").replace("RESOLUTION=1920x1080", "RESOLUTION=7680x4320");
+        let parsed = parse_public_master(&cdn("/trailers/t1/u1/main.m3u8"), &only_big).unwrap();
+        assert_eq!(parsed.variant.bandwidth, 153_000, "nothing fits: the lightest plays");
+        assert_eq!(
+            parse_master(&cdn("/trailers/t1/u1/main.m3u8"), CDN_PLAYLIST),
+            Err(Error::MultipleVariants),
+            "the PMS parser still takes exactly one variant"
+        );
+    }
+
+    #[test]
+    fn a_public_playlist_never_carries_a_credential() {
+        let master = cdn("/trailers/t1/u1/main.m3u8");
+        let auth = InheritedAuth::public(&master).unwrap();
+        assert!(auth.is_public());
+        assert_eq!(auth.request_path(&master).unwrap(), "/trailers/t1/u1/main.m3u8");
+        let tokened = cdn("/trailers/t1/u1/variant_7.m3u8?X-Plex-Token=secret");
+        assert_eq!(auth.request_path(&tokened), Err(Error::CredentialChanged));
+        // Not the CDN, not TLS, or already carrying a query: the PMS rules apply, not a bare fetch.
+        for (origin, path) in [
+            (Origin::http("vod-content.plexvideos.com", 80), "/m.m3u8"),
+            (Origin::parse("https://pms.example:32400/").unwrap(), "/video/start.m3u8"),
+            (Origin::parse("https://plexvideos.com/").unwrap(), "/m.m3u8"),
+            (Origin::parse("https://x.plexvideos.com.evil.example/").unwrap(), "/m.m3u8"),
+            (Origin::parse(CDN_MASTER).unwrap(), "/m.m3u8?a=b"),
+        ] {
+            assert_eq!(InheritedAuth::public(&Resource::new(origin, path).unwrap()), Err(Error::MissingCredential), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_cdn_trailer_playlist_is_a_complete_vod_in_mpeg_ts() {
+        let media = parse_media(
+            &cdn("/trailers/t1/u1/variant_7.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:1\n\
+#EXTINF:10.01, no desc\nhttps://vod-content.plexvideos.com/trailers/t1/u1/segment_rend7_0.ts\n\
+#EXTINF:4.2542, no desc\nhttps://vod-content.plexvideos.com/trailers/t1/u1/segment_rend7_1.ts\n#EXT-X-ENDLIST\n",
+        )
+        .unwrap();
+        assert!(media.end_list);
+        assert_eq!(media.segments.len(), 2);
+        assert_eq!(media.total_duration().unwrap(), Duration::new(14, 264_200_000));
+        assert_eq!(media.preferred_start_index().unwrap(), 0);
     }
 
     #[test]

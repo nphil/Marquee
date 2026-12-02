@@ -69,6 +69,8 @@ pub struct DiscoverRequest {
 pub struct DiscoverResponse {
     pub status: u16,
     pub body: Vec<u8>,
+    /// The `Location` of a redirect the transport did not follow.
+    pub location: Option<String>,
 }
 
 /// The injectable request closure every call takes.
@@ -81,6 +83,18 @@ pub struct Matched {
     pub hex: String,
     pub scores: Scores,
 }
+
+/// A trailer Plex streams itself: its name and its HLS master playlist on Plex's own video CDN.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub title: String,
+    /// `https://<host>.plexvideos.com/.../main.m3u8`. Public: it takes no token and carries none.
+    pub master: String,
+}
+
+/// The only hosts a trailer's playlist may sit on. The account token goes to the provider and is
+/// never sent on to a redirect target, so the target is also held to Plex's own CDN.
+const CDN_SUFFIX: &str = ".plexvideos.com";
 
 /// A catalog id is exactly 24 hex digits.
 fn is_hex_id(s: &str) -> bool {
@@ -161,6 +175,63 @@ fn call(req: DiscoverTransport, method: &'static str, url: String, json: Option<
             Err(e)
         }
     }
+}
+
+/// One GET whose answer is the redirect itself: the target a credentialed request points at, read
+/// without following it, so the credential never travels past the host that was asked.
+fn redirect_of(req: DiscoverTransport, url: String) -> Result<String, DiscoverError> {
+    let request = DiscoverRequest { method: "GET", url, json: None };
+    let line = |outcome: String| format!("discover: GET {} -> {outcome}", endpoint_shape(&request.url));
+    match req(&request) {
+        Ok(DiscoverResponse { status: 301 | 302 | 303 | 307 | 308, location: Some(to), .. }) => Ok(to),
+        Ok(response) => {
+            plx_base::eventlog::log(&line(format!("HTTP {}", response.status)));
+            Err(match response.status {
+                401 => DiscoverError::Unauthorized,
+                404 => DiscoverError::NotFound,
+                _ => DiscoverError::Unreadable,
+            })
+        }
+        Err(e) => {
+            if e != DiscoverError::Refused {
+                plx_base::eventlog::log(&line("no answer".into()));
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Is this a playlist on Plex's CDN a trailer may be played from: `https`, a `.plexvideos.com`
+/// host with no userinfo or port, an `.m3u8` path and no query?
+fn is_cdn_playlist(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    host.len() > CDN_SUFFIX.len()
+        && host.ends_with(CDN_SUFFIX)
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && path.ends_with(".m3u8")
+        && !path.contains(['?', '#'])
+}
+
+/// The trailer to play from an extras body: the first `trailer` item that is not a teaser, else the
+/// first trailer; the key of its HLS part under the title's own `extras`.
+fn trailer_of(body: &Value, hex: &str) -> Result<Option<(String, String)>, DiscoverError> {
+    let container = body.get("MediaContainer").ok_or(DiscoverError::Unreadable)?;
+    let Some(items) = container.get("Metadata").and_then(Value::as_array) else { return Ok(None) };
+    let prefix = format!("/library/metadata/{hex}/extras/");
+    let mut found = items
+        .iter()
+        .filter(|item| item.get("subtype").and_then(Value::as_str) == Some("trailer"))
+        .filter_map(|item| {
+            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+            let part = item.pointer("/Media/0/Part/0/key").and_then(Value::as_str)?;
+            (part.starts_with(&prefix) && part.ends_with("/hls.m3u8") && !part.contains(['?', '#']))
+                .then(|| (title.to_string(), part.to_string()))
+        })
+        .collect::<Vec<_>>();
+    let teaser = |title: &str| title.to_ascii_lowercase().contains("teaser");
+    let pick = found.iter().position(|(title, _)| !teaser(title)).unwrap_or(0);
+    Ok((!found.is_empty()).then(|| found.swap_remove(pick)))
 }
 
 fn parse(response: &DiscoverResponse) -> Result<Value, DiscoverError> {
@@ -281,11 +352,11 @@ impl AccountClient {
                 plx_base::eventlog::log(&format!("discover: {tag}PUT {} -> {outcome}", endpoint_shape(&req.url)));
             }
             match response {
-                Ok(r) => Ok(DiscoverResponse { status: r.status, body: r.body }),
+                Ok(r) => Ok(DiscoverResponse { status: r.status, body: r.body, location: r.location }),
                 // A refusal whose body did not finish is still an authoritative status; a 2xx that
                 // did not finish is not an answer.
                 Err(f) => match f.status {
-                    Some(status) if !(200..300).contains(&status) => Ok(DiscoverResponse { status, body: Vec::new() }),
+                    Some(status) if !(200..300).contains(&status) => Ok(DiscoverResponse { status, body: Vec::new(), location: None }),
                     _ => Err(DiscoverError::Transport),
                 },
             }
@@ -301,6 +372,26 @@ impl AccountClient {
         };
         let url = format!("{}/library/metadata/matches?type={ty}&guid=tmdb://{tmdb}", discover());
         matched_of(&parse(&call(req, "GET", url, None)?)?)
+    }
+
+    /// The trailer Plex itself streams for the discover title `hex`: the title of the first real
+    /// (not teaser) trailer and the CDN playlist it redirects to. `None` when the title has none.
+    ///
+    /// Two requests: the title's extras, then the trailer's HLS part, whose redirect is read and not
+    /// followed, since the account token rides that request and the CDN needs none.
+    pub fn trailer_clip(&self, hex: &str, req: DiscoverTransport) -> Result<Option<Clip>, DiscoverError> {
+        if !is_hex_id(hex) {
+            return Err(DiscoverError::BadRequest);
+        }
+        let base = discover();
+        let extras = call(&mut *req, "GET", format!("{base}/library/metadata/{hex}/extras"), None)?;
+        let Some((title, part)) = trailer_of(&parse(&extras)?, hex)? else { return Ok(None) };
+        let master = redirect_of(req, format!("{base}{part}"))?;
+        if !is_cdn_playlist(&master) {
+            plx_base::eventlog::log("discover: trailer redirect left Plex's video host; not played");
+            return Ok(None);
+        }
+        Ok(Some(Clip { title, master }))
     }
 
     /// The movies the account has watched, from its newest history back [`WATCH_PAGES_MAX`] pages.
@@ -355,11 +446,11 @@ mod tests {
     }
 
     fn ok(body: &str) -> Result<DiscoverResponse, DiscoverError> {
-        Ok(DiscoverResponse { status: 200, body: body.as_bytes().to_vec() })
+        Ok(DiscoverResponse { status: 200, body: body.as_bytes().to_vec(), location: None })
     }
 
     fn status(code: u16) -> Result<DiscoverResponse, DiscoverError> {
-        Ok(DiscoverResponse { status: code, body: b"{}".to_vec() })
+        Ok(DiscoverResponse { status: code, body: b"{}".to_vec(), location: None })
     }
 
     /// Run `f` against a closure that answers `replies` in order and records every request.
@@ -541,5 +632,70 @@ mod tests {
             let history = DiscoverRequest { method: "POST", url: COMMUNITY.into(), json: Some("{}".into()) };
             assert_eq!(live(&history), Err(DiscoverError::Refused));
         });
+    }
+
+    const CDN: &str = "https://vod-content.plexvideos.com/trailers/6806be6e7cacf4714440dfa4/b625a093/main.m3u8";
+
+    fn extras(items: &[(&str, &str, &str)]) -> String {
+        let items: Vec<String> = items.iter().map(|(subtype, title, id)| format!(
+            r#"{{"subtype":"{subtype}","title":"{title}","Media":[{{"Part":[{{"key":"/library/metadata/{HEX}/extras/{id}/parts/hls.m3u8"}}]}}]}}"#)).collect();
+        format!(r#"{{"MediaContainer":{{"Metadata":[{}]}}}}"#, items.join(","))
+    }
+
+    fn redirect(to: Option<&str>) -> Result<DiscoverResponse, DiscoverError> {
+        Ok(DiscoverResponse { status: 302, body: Vec::new(), location: to.map(str::to_string) })
+    }
+
+    #[test]
+    fn a_trailer_is_the_first_real_trailer_and_the_token_only_ever_rides_the_provider_requests() {
+        let body = extras(&[("sceneOrSample", "Clip", "a1"), ("trailer", "Film (Teaser Trailer)", "b2"), ("trailer", "Film", "c3"), ("trailer", "Film (Trailer 2)", "d4")]);
+        let (clip, seen) = run(vec![ok(&body), redirect(Some(CDN))], |c, t| c.trailer_clip(HEX, t));
+        assert_eq!(clip, Ok(Some(Clip { title: "Film".into(), master: CDN.into() })));
+        assert_eq!(seen.len(), 2, "the CDN is never asked by this layer");
+        assert_eq!(seen[0].url, format!("{DISCOVER}/library/metadata/{HEX}/extras"));
+        assert_eq!(seen[1].url, format!("{DISCOVER}/library/metadata/{HEX}/extras/c3/parts/hls.m3u8"));
+        assert!(seen.iter().all(|r| r.url.starts_with(DISCOVER) && r.method == "GET"));
+    }
+
+    #[test]
+    fn only_teasers_still_play_the_first_of_them_and_no_trailer_is_none() {
+        let teasers = extras(&[("trailer", "Film (Teaser)", "b2"), ("trailer", "Film (Teaser 2)", "c3")]);
+        let (clip, seen) = run(vec![ok(&teasers), redirect(Some(CDN))], |c, t| c.trailer_clip(HEX, t));
+        assert_eq!(clip.unwrap().unwrap().title, "Film (Teaser)");
+        assert!(seen[1].url.contains("/extras/b2/"));
+        let none = extras(&[("sceneOrSample", "Clip", "a1")]);
+        let (clip, seen) = run(vec![ok(&none)], |c, t| c.trailer_clip(HEX, t));
+        assert_eq!(clip, Ok(None));
+        assert_eq!(seen.len(), 1, "no trailer, no second request");
+    }
+
+    #[test]
+    fn a_redirect_off_plexs_video_hosts_is_not_played() {
+        let body = extras(&[("trailer", "Film", "c3")]);
+        for target in [
+            "http://vod-content.plexvideos.com/t/main.m3u8",
+            "https://evil.example/t/main.m3u8",
+            "https://vod-content.plexvideos.com.evil.example/t/main.m3u8",
+            "https://user@vod-content.plexvideos.com/t/main.m3u8",
+            "https://vod-content.plexvideos.com:8443/t/main.m3u8",
+            "https://vod-content.plexvideos.com/t/main.m3u8?X-Plex-Token=x",
+            "https://vod-content.plexvideos.com/t/video.mp4",
+        ] {
+            let (clip, _) = run(vec![ok(&body), redirect(Some(target))], |c, t| c.trailer_clip(HEX, t));
+            assert_eq!(clip, Ok(None), "{target}");
+        }
+        let (clip, _) = run(vec![ok(&body), redirect(None)], |c, t| c.trailer_clip(HEX, t));
+        assert_eq!(clip, Err(DiscoverError::Unreadable), "a part that does not redirect is no trailer");
+    }
+
+    #[test]
+    fn an_extra_outside_the_title_or_not_hls_is_not_a_trailer() {
+        let foreign = format!(r#"{{"MediaContainer":{{"Metadata":[{{"subtype":"trailer","title":"T","Media":[{{"Part":[{{"key":"/library/metadata/ffffffffffffffffffffffff/extras/x/parts/hls.m3u8"}}]}}]}},{{"subtype":"trailer","title":"U","Media":[{{"Part":[{{"key":"/library/metadata/{HEX}/extras/y/file.mp4"}}]}}]}}]}}}}"#);
+        let (clip, seen) = run(vec![ok(&foreign)], |c, t| c.trailer_clip(HEX, t));
+        assert_eq!(clip, Ok(None));
+        assert_eq!(seen.len(), 1);
+        let (bad, seen) = run(vec![], |c, t| c.trailer_clip("../x", t));
+        assert_eq!(bad, Err(DiscoverError::BadRequest));
+        assert!(seen.is_empty());
     }
 }

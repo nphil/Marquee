@@ -603,6 +603,28 @@ pub(crate) fn content_requests(app: &mut App, fr: &mut Frame) {
                     plx_media::player::preview::note_admission_refused();
                 }
             }
+            ContentReq::PreviewClip { key, master, title } => {
+                let sid = plx_plex::plex::ServerId::UNSET;
+                if !matches!(
+                    plx_media::player::preview::request_start(sid, &key, fr.now),
+                    plx_media::player::preview::Start::Accepted
+                ) {
+                    continue;
+                }
+                let ok = plx_media::route::request_preview_clip(
+                    &mut app.player.session,
+                    app.bridge.metadata_mut(),
+                    super::playback::start_caps(),
+                    &key,
+                    &master,
+                    &title,
+                );
+                if ok {
+                    PREVIEW_HOST.with(|h| h.set(Some(instance)));
+                } else {
+                    plx_media::player::preview::note_admission_refused();
+                }
+            }
             ContentReq::PreviewStop => halt_preview(app),
             // Full-trailer mode's transport. Unlike every neighbour here it does NOT halt the
             // preview — it is the one request whose whole point is that the session survives it.

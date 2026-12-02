@@ -274,11 +274,6 @@ impl Info {
         }
     }
 
-    /// The video the Trailer action opens: the first official trailer Seerr lists.
-    pub fn trailer(&self) -> Option<&Video> {
-        self.videos.iter().find(|video| video.kind == VideoKind::Trailer)
-    }
-
     pub fn season_poster(&self, number: u32) -> Option<&str> {
         self.season_art.iter().find(|s| s.number == number).map(|s| s.poster.as_str())
     }
@@ -398,15 +393,14 @@ mod tests {
         let info = Info::of(&movie(), Kind::Movie);
         let keys: Vec<&str> = info.videos.iter().map(|v| v.key.as_str()).collect();
         assert_eq!(keys, ["m8e-h2R9pZU", "clip11chars"]);
-        assert_eq!(info.trailer().map(|v| v.key.as_str()), Some("m8e-h2R9pZU"));
         assert_eq!(info.videos[0].thumb(), "https://img.youtube.com/vi/m8e-h2R9pZU/hqdefault.jpg");
         assert!(is_video_key("m8e-h2R9pZU") && !is_video_key("a b") && !is_video_key("") && !is_video_key("x?y=1"));
     }
 
     #[test]
-    fn a_title_with_no_videos_has_no_trailer() {
+    fn a_title_with_no_videos_lists_none() {
         let info = Info::of(&series(), Kind::Tv);
-        assert!(info.videos.is_empty() && info.trailer().is_none());
+        assert!(info.videos.is_empty());
     }
 
     #[test]

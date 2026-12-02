@@ -588,6 +588,7 @@ impl RequestsScreen {
             | RequestsReply::Requested { .. }
             | RequestsReply::Stills { .. }
             | RequestsReply::Trailer { .. }
+            | RequestsReply::TrailerClip { .. }
             | RequestsReply::Progress { .. }
             | RequestsReply::Marked { .. } => false,
         };

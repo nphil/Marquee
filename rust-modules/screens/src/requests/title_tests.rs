@@ -59,7 +59,7 @@ fn step_with_focus<M: Machine<ReqHost, Ev = ScreenEvent<ReqHost>>>(
 
 fn commands(out: &[Stamped<ReqHost>]) -> Vec<&RequestsCmd> {
     out.iter().filter_map(|e| match &e.fx {
-        Fx::App(AppFx::Requests(RequestsCmd::Progress { .. } | RequestsCmd::Scores { .. })) => None,
+        Fx::App(AppFx::Requests(RequestsCmd::Progress { .. } | RequestsCmd::Scores { .. } | RequestsCmd::TrailerClip { .. })) => None,
         Fx::App(AppFx::Requests(c)) => Some(c),
         _ => None,
     }).collect()
@@ -234,17 +234,16 @@ fn trailer() -> Video {
 }
 
 #[test]
-fn a_trailer_opens_only_on_an_explicit_press() {
+fn a_video_tile_opens_youtube_only_on_an_explicit_press_and_the_hero_has_no_trailer_button() {
     let mut screen = TitleScreen::new(ENTRY, Kind::Movie, 603);
     let mut with = movie(Have::Nothing, false);
     with.detail.info.videos.push(trailer());
     with.art = Some(ServerId::from_raw(0));
     assert!(matches!(commands(&step(&mut screen, ScreenEvent::Mount)).as_slice(), [RequestsCmd::Detail { .. }]));
     assert!(commands(&answer(&mut screen, with)).is_empty());
-    assert!(has(&screen, TRAILER));
     assert!(screen.cards_of(Sec::Videos).is_some());
-    assert!(matches!(commands(&press(&mut screen, TRAILER)).as_slice(), [RequestsCmd::Trailer { video, .. }] if video == "dQw4w9WgXcQ"));
-    assert!(commands(&press(&mut screen, TRAILER)).is_empty());
+    assert!(matches!(commands(&press(&mut screen, VIDEO)).as_slice(), [RequestsCmd::Trailer { video, .. }] if video == "dQw4w9WgXcQ"));
+    assert!(commands(&press(&mut screen, VIDEO)).is_empty());
     screen.tx.send(RequestsReply::Trailer { opened: false }).unwrap();
     step(&mut screen, ScreenEvent::Tick(NOW));
     assert!(screen.trailer_failed);
@@ -252,9 +251,34 @@ fn a_trailer_opens_only_on_an_explicit_press() {
     let mut without = movie(Have::Nothing, false);
     without.art = Some(ServerId::from_raw(0));
     let mut screen = opened(without);
-    assert!(!has(&screen, TRAILER));
     assert!(screen.cards_of(Sec::Videos).is_none());
-    assert!(commands(&press(&mut screen, TRAILER)).is_empty());
+    assert!(commands(&press(&mut screen, VIDEO)).is_empty());
+}
+
+fn trailer_asks(out: &[Stamped<ReqHost>]) -> usize {
+    out.iter().filter(|e| matches!(e.fx, Fx::App(AppFx::Requests(RequestsCmd::TrailerClip { kind: Kind::Movie, tmdb: 603, .. })))).count()
+}
+
+#[test]
+fn plexs_trailer_is_asked_for_once_per_visit_and_not_at_all_with_autoplay_off() {
+    let _guard = plx_base::testlock::serial();
+    plx_media::player::preview::restore_trailer_autoplay(true);
+    let mut screen = TitleScreen::new(ENTRY, Kind::Movie, 603);
+    step(&mut screen, ScreenEvent::Mount);
+    assert_eq!(trailer_asks(&answer(&mut screen, movie(Have::Nothing, false))), 1);
+    assert_eq!(trailer_asks(&answer(&mut screen, movie(Have::Pending, false))), 0, "a re-read does not ask again");
+
+    plx_media::player::preview::restore_trailer_autoplay(false);
+    let mut quiet = TitleScreen::new(ENTRY, Kind::Movie, 603);
+    step(&mut quiet, ScreenEvent::Mount);
+    assert_eq!(trailer_asks(&answer(&mut quiet, movie(Have::Nothing, false))), 0);
+    plx_media::player::preview::restore_trailer_autoplay(true);
+}
+
+#[test]
+fn only_the_actions_are_the_hero_and_the_rows_below_it_are_not() {
+    assert!(in_hero(PLAY) && in_hero(REQUEST) && in_hero(HERO_READ));
+    assert!(!in_hero(ABOUT) && !in_hero(THEME) && !in_hero(SEASON) && !in_hero(CAST) && !in_hero(VIDEO) && !in_hero(STILL));
 }
 
 #[test]

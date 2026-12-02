@@ -596,6 +596,8 @@ fn global_init_once() -> bool {
 /// can make the sink hold. A session cookie is well under a kilobyte.
 const COOKIE_BYTES: usize = 4096;
 const COOKIE_SLOTS: usize = 8;
+/// The longest `Location` kept; a signed redirect is a few hundred bytes.
+const LOCATION_BYTES: usize = 2048;
 
 struct BodySink {
     body: Vec<u8>,
@@ -606,6 +608,9 @@ struct BodySink {
     /// The `name=value` of each `Set-Cookie` of the response being read, attributes dropped; reset
     /// on every status line like `etag`, so a redirect hop's cookies are never the final response's.
     cookies: Vec<String>,
+    /// The `Location` of the response being read; reset on every status line, so with redirects
+    /// off it is the answer's own, and with them on the last hop's.
+    location: Option<String>,
     /// A public transfer's protocol floor survives response/status resets across redirect hops.
     redirect: Option<RedirectFloor>,
 }
@@ -651,6 +656,7 @@ impl BodySink {
             overflowed: false,
             etag: None,
             cookies: Vec::new(),
+            location: None,
             redirect: None,
         }
     }
@@ -726,6 +732,7 @@ impl BodySink {
         if line.starts_with(b"HTTP/") {
             self.etag = None;
             self.cookies.clear();
+            self.location = None;
             return true;
         }
         let Some(colon) = line.iter().position(|&b| b == b':') else { return true };
@@ -737,6 +744,15 @@ impl BodySink {
                 let pair = value.split(';').next().unwrap_or("").trim();
                 if pair.contains('=') && pair.len() <= COOKIE_BYTES && self.cookies.len() < COOKIE_SLOTS {
                     self.cookies.push(pair.to_owned());
+                }
+            }
+            return true;
+        }
+        if name.eq_ignore_ascii_case(b"location") {
+            if let Ok(value) = std::str::from_utf8(&line[colon + 1..]) {
+                let value = value.trim();
+                if !value.is_empty() && value.len() <= LOCATION_BYTES {
+                    self.location = Some(value.to_owned());
                 }
             }
             return true;
@@ -792,6 +808,10 @@ pub struct Resp {
     /// The `name=value` pair of each `Set-Cookie` the final response sent, in order, attributes
     /// dropped. Empty when it sent none (a streamed request never fills it).
     pub cookies: Vec<String>,
+    /// The final response's `Location` header, or `None`. It is the redirect target of a 3xx that
+    /// was not followed (`follow_redirects` false), which is how a caller reads where a
+    /// credentialed request points without sending its credential there.
+    pub location: Option<String>,
 }
 impl Resp {
     pub fn ok(&self) -> bool {
@@ -886,7 +906,7 @@ fn finish_response(
             verify,
         });
     }
-    Ok(Resp { status: status.unwrap(), body: sink.body, peer_pin: None, etag: sink.etag, cookies: sink.cookies })
+    Ok(Resp { status: status.unwrap(), body: sink.body, peer_pin: None, etag: sink.etag, cookies: sink.cookies, location: sink.location })
 }
 
 /// **How long one call may take.** The values are a PER-CALL argument rather than constants

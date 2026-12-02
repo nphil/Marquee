@@ -900,6 +900,10 @@ pub fn seek(
     if !crate::route::is_preview(ps) || !bound_or_playing() || !pa.is_live() {
         return SeekOutcome::Refused;
     }
+    // A clip from Plex's CDN is a whole VOD with no server session to restart at an offset.
+    if crate::route::is_clip_preview(ps) {
+        return SeekOutcome::Refused;
+    }
     if !with_mut(|m| m.seek_budget_ok()) {
         return SeekOutcome::Refused;
     }

@@ -183,6 +183,8 @@ fn content_request(request: &plx_screens::registry::ContentReq) -> Result<Value,
         ContentReq::PreviewStart { sid, rk, part, vcodec, acodec, title } =>
             json!({"preview_start":{"sid":sid.raw(),"rk":rk,"part":part,
                 "vcodec":vcodec,"acodec":acodec,"title":title}}),
+        ContentReq::PreviewClip { key, master, title } =>
+            json!({"preview_clip":{"key":key,"master":master,"title":title}}),
         ContentReq::PreviewStop => json!("preview_stop"),
         ContentReq::PreviewTransport(play) => json!({"preview_transport":play}),
         ContentReq::PreviewSeek(position) => json!({"preview_seek":position}),
@@ -399,6 +401,8 @@ mod tests {
                 vcodec: "h264".into(), acodec: "aac".into(), title: "s12345678".into() },
                 json!({"preview_start":{"sid":7,"rk":"1001","part":"/part",
                     "vcodec":"h264","acodec":"aac","title":"s12345678"}})),
+            (ContentReq::PreviewClip { key: "trailer:abc".into(), master: "https://vod.plexvideos.com/m.m3u8".into(), title: "T".into() },
+                json!({"preview_clip":{"key":"trailer:abc","master":"https://vod.plexvideos.com/m.m3u8","title":"T"}})),
             (ContentReq::PreviewStop, json!("preview_stop")),
             (ContentReq::PreviewTransport(None), json!({"preview_transport":null})),
             (ContentReq::PreviewTransport(Some(true)), json!({"preview_transport":true})),

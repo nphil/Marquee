@@ -157,7 +157,6 @@ pub(super) enum Act {
     Request,
     /// A state with nothing to press: a label, never focused.
     Status,
-    Trailer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,7 +179,7 @@ impl Action {
 }
 
 /// The hero's actions, left to right: Play when Plex has the title, the request (or why there is
-/// none), and the trailer when the title has one. `picked` and `sending` only gate Request.
+/// none). `picked` and `sending` only gate Request.
 pub(super) fn actions(page: &TitlePage, picked: &[u32], sending: bool) -> Vec<Action> {
     use plx_ui::icons::Icon;
     let ask = page.detail.ask(page.rules);
@@ -204,9 +203,6 @@ pub(super) fn actions(page: &TitlePage, picked: &[u32], sending: bool) -> Vec<Ac
         Ask::Have => {}
         Ask::Blocked => out.push(state(msg::requests_unavailable_c(), Icon::Alert)),
         Ask::NotYet => out.push(state(msg::requests_not_yet_c(), Icon::Clock)),
-    }
-    if page.detail.info.trailer().is_some() {
-        out.push(Action { act: Act::Trailer, label: msg::browse_detail_trailer_c(), icon: Icon::Trailer, enabled: true });
     }
     out
 }

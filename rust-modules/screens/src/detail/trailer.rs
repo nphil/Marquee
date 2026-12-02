@@ -50,7 +50,7 @@ pub(super) fn transport_title<'a>(film_title: &'a str, extra_title: &'a str) -> 
 /// the mode CONSUMES: a key with no arm here is not the trailer's and falls through to the page's
 /// ordinary handling (EXIT above all — see `screens::player`'s same carve-out).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum TrailerKey {
+pub(crate) enum TrailerKey {
     /// OK and PLAYPAUSE: pause a playing trailer, resume a paused one.
     Toggle,
     /// the remote's dedicated PLAY / PAUSE keys, which are each one direction of that toggle
@@ -81,7 +81,7 @@ pub(super) enum TrailerKey {
 /// process-wide breaker for every later item. `player::preview::seek` closes that hazard with its
 /// own admitted-reload accounting rather than this key ladder routing around it — see
 /// `player/preview.rs`'s module doc for the budget/breaker rules a commit now goes through.
-pub(super) fn trailer_key(
+pub(crate) fn trailer_key(
     key: plx_machine::machine::Key,
     sym: u32,
     wcode: u32,

@@ -15,7 +15,7 @@ mod hero;
 mod related;
 mod season;
 mod section;
-mod trailer;
+pub(crate) mod trailer;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

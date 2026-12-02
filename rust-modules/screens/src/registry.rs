@@ -126,8 +126,11 @@ pub enum RequestsCmd {
     Keywords { query: String, page: u32, gen: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// The episode stills of a series' title page: these seasons', in the order given.
     Stills { tmdb: u32, seasons: Vec<u32>, reply: std::sync::mpsc::Sender<RequestsReply> },
-    /// Open a YouTube video in the TV's YouTube app (the title page's Trailer action).
+    /// Open a YouTube video in the TV's YouTube app (a tile of the title page's Videos shelf).
     Trailer { video: String, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The trailer Plex itself streams for one title, to play behind the title page's hero. The
+    /// driver answers `None` when the account has none or cannot be read.
+    TrailerClip { kind: plx_plex::plex::seerr::Kind, tmdb: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// One call of a page's progress tracker: the driver makes it, with the viewer's Seerr or app link,
     /// and answers with the same generation and step. It answers `Busy` at once when another
     /// progress call is still out, so the TV never has two in flight.
@@ -201,6 +204,8 @@ pub enum RequestsReply {
     Stills { tmdb: u32, result: Result<Vec<plx_plex::plex::seerr::Still>, plx_plex::plex::seerr::SeerrError> },
     /// Whether the YouTube app took the video.
     Trailer { opened: bool },
+    /// The Plex trailer of one title, or `None`.
+    TrailerClip { kind: plx_plex::plex::seerr::Kind, tmdb: u32, clip: Option<plx_plex::plex::discover_titles::Clip> },
     /// One call of a title page's progress tracker, answered (`Busy` when another progress call is out).
     Progress { gen: u32, step: plx_plex::plex::progress::Step, outcome: plx_plex::plex::progress::Outcome },
     /// One Radarr or Sonarr queue read for the Mine row's chips.
@@ -1324,6 +1329,10 @@ pub enum ContentReq {
         acodec: String,
         title: String,
     },
+    /// Start a hero preview of a clip on Plex's public video CDN (a discover title's trailer): no
+    /// server, rating key or credential. `key` names it for the preview machine; `master` is its
+    /// playlist. Does not push the player route.
+    PreviewClip { key: String, master: String, title: String },
     /// Stop a hero preview and stay on the page.
     PreviewStop,
     /// **Pause or resume the live hero preview** — full-trailer mode's OK/PLAY/PAUSE. `Some(true)`
