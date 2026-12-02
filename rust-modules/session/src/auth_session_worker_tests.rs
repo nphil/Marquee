@@ -195,3 +195,18 @@ fn roster_grading_tells_a_refused_identity_from_no_answer() {
     assert!(grade_roster(Err(Err(RequestFailure { cause: RequestError::TimedOut, status: None,
         body_limit: None, curl_rc: Some(28), verify: None }))).is_none());
 }
+
+#[test]
+fn the_roster_lists_the_owner_first_and_guests_last_whatever_their_names() {
+    let user = |uuid: &str, title: &str, admin, guest| HomeUser {
+        uuid: uuid.into(), title: title.into(), admin, guest, restricted: !admin && !guest, ..Default::default() };
+    let wire = vec![
+        user("g1", "Aaron", false, true),
+        user("m1", "Zed", false, false),
+        user("o", "Nitin", true, false),
+        user("g2", "Guest", false, true),
+        user("m2", "Ann", false, false),
+    ];
+    let uuids: Vec<String> = grade_roster(Ok(wire)).unwrap().into_iter().map(|t| t.uuid).collect();
+    assert_eq!(uuids, ["o", "m1", "m2", "g1", "g2"], "owner, the others as listed, then guests as listed");
+}

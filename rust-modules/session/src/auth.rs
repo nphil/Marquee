@@ -205,6 +205,14 @@ pub struct UserTile {
     pub admin: bool,
 }
 impl UserTile {
+    /// The picker's tiles for plex.tv's roster: the owner first, then the managed and home users in
+    /// the order plex.tv lists them, guest accounts last. By role, never by name.
+    fn roster(users: &[HomeUser]) -> Vec<UserTile> {
+        let rank = |u: &HomeUser| if u.admin { 0 } else if u.guest { 2 } else { 1 };
+        let mut tiles: Vec<&HomeUser> = users.iter().collect();
+        tiles.sort_by_key(|u| rank(u)); // stable: plex.tv's order holds within a rank
+        tiles.into_iter().map(UserTile::of).collect()
+    }
     fn of(u: &HomeUser) -> UserTile {
         UserTile {
             id: u.id,
@@ -434,7 +442,7 @@ fn remember_unprotected_active(sess: &mut Session) {
 fn grade_roster(answer: Result<Vec<HomeUser>, CallEvidence>) -> Option<Vec<UserTile>> {
     match answer {
         Ok(users) if !users.is_empty() => {
-            let users: Vec<UserTile> = users.iter().map(UserTile::of).collect();
+            let users = UserTile::roster(&users);
             log(&format!("auth: roster refreshed n={}", users.len()));
             Some(users)
         }
@@ -1321,7 +1329,7 @@ fn sign_in_home_users_with_clock(ac: &AccountClient, epoch: u64,
         AccountCallEnd::Cancelled => return None,
     };
     let users = match users {
-        Ok(users) => users.iter().map(UserTile::of).collect(),
+        Ok(users) => UserTile::roster(&users),
         Err(evidence) => {
             log(&format!("auth: home users {} ({})",
                 if plx_plex::plex::account::refused_identity(&evidence).is_some() { "refused" } else { "unavailable" },

@@ -1630,6 +1630,9 @@ pub struct HomeUser {
     pub thumb: String,
     #[serde(default)]
     pub admin: bool,
+    /// A guest account: someone visiting the Home rather than a member of it.
+    #[serde(default)]
+    pub guest: bool,
     #[serde(default)]
     pub restricted: bool,
     #[serde(default)]
