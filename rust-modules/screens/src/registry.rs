@@ -345,6 +345,16 @@ pub enum PreferenceCmd {
     SeerrTest {
         reply: std::sync::mpsc::Sender<Result<(plx_plex::plex::seerr::Status, plx_plex::plex::seerr::Me), plx_plex::plex::seerr::SeerrError>>,
     },
+    /// Settings > Integrations > MDBList: one edit of the stored link (key, switch), written through the
+    /// session's ticketed update; `reply` learns whether it is durable.
+    MdblistLink { change: plx_plex::plex::session::MdbListChange, reply: std::sync::mpsc::Sender<bool> },
+    /// Read what the page may know of the stored link: whether a key is held, and whether MDBList is on.
+    /// The key itself never leaves the app.
+    MdblistRead { reply: std::sync::mpsc::Sender<(bool, bool)> },
+    /// Ask MDBList whose key this is and how many of the day's calls are used, or why it could not say.
+    MdblistTest {
+        reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mdblist::Account, plx_plex::plex::mdblist::Fault>>,
+    },
 }
 
 /// Whether an item has a context menu to open (`item_menu::has_actions`): the one predicate the

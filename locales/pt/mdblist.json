@@ -1,4 +1,26 @@
 {
   "mdblist.sort_imdb": "Nota do IMDb",
-  "mdblist.sort_tomatoes": "Rotten Tomatoes"
+  "mdblist.sort_tomatoes": "Rotten Tomatoes",
+  "mdblist.title": "MDBList",
+  "mdblist.root_detail": "Classificações do IMDb, Rotten Tomatoes e Metacritic",
+  "mdblist.copy": "Adiciona as classificações do IMDb, Rotten Tomatoes e Metacritic aos títulos e permite filtrar e ordenar por elas. Usa a sua própria chave do MDBList e fica desativado até o ativar.",
+  "mdblist.enabled": "Usar o MDBList",
+  "mdblist.enabled_detail": "Classificações, filtros e ordenação por classificação",
+  "mdblist.key": "Chave da API",
+  "mdblist.key_detail": "mdblist.com/preferences",
+  "mdblist.key_not_set": "Não definida",
+  "mdblist.key_saved": "Guardada",
+  "mdblist.test": "Testar ligação",
+  "mdblist.forget": "Esquecer o MDBList",
+  "mdblist.forget_detail": "Remove a chave e desativa o MDBList",
+  "mdblist.forget_sure": "Prima OK outra vez",
+  "mdblist.status_off": "Desativado. Nenhuma classificação do MDBList é usada.",
+  "mdblist.status_unset": "Introduza a sua chave da API do MDBList para o usar.",
+  "mdblist.status_untested": "Chave guardada. Teste a ligação para a verificar.",
+  "mdblist.status_testing": "A testar…",
+  "mdblist.status_connected": "Ligado como {name}. {used} de {daily} chamadas usadas hoje.",
+  "mdblist.status_bad_key": "O MDBList recusou esta chave. Verifique-a e tente novamente.",
+  "mdblist.status_limit": "As chamadas de hoje ao MDBList esgotaram-se. Volta a funcionar depois da meia-noite UTC.",
+  "mdblist.status_down": "Não foi possível contactar o MDBList. Tente mais tarde.",
+  "mdblist.problem_key": "Uma chave só tem letras e dígitos."
 }

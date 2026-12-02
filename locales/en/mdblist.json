@@ -6,5 +6,98 @@
   "mdblist.sort_tomatoes": {
     "value": "Rotten Tomatoes",
     "description": "Discover > Refine > Sort. Row label for ordering the films by Rotten Tomatoes' critics' score, best first. Shown only while MDBList is on. Rotten Tomatoes is a product name; keep it."
+  },
+  "mdblist.title": {
+    "value": "MDBList",
+    "description": "Settings > Integrations > MDBList. The page's title and its row on the Settings page. MDBList is a product name; keep it."
+  },
+  "mdblist.root_detail": {
+    "value": "IMDb, Rotten Tomatoes and Metacritic scores",
+    "description": "Settings > Integrations. The line under the MDBList row: what the integration adds. IMDb, Rotten Tomatoes and Metacritic are product names; keep them."
+  },
+  "mdblist.copy": {
+    "value": "Adds IMDb, Rotten Tomatoes and Metacritic scores to titles and lets you filter and sort by them. It uses your own MDBList key and stays off until you turn it on.",
+    "description": "Settings > Integrations > MDBList. The page's intro under its title. IMDb, Rotten Tomatoes, Metacritic and MDBList are product names; keep them."
+  },
+  "mdblist.enabled": {
+    "value": "Use MDBList",
+    "description": "Settings > Integrations > MDBList. Label of the switch that turns MDBList on or off."
+  },
+  "mdblist.enabled_detail": {
+    "value": "Scores, score filters and score sorting",
+    "description": "Settings > Integrations > MDBList. The line under the switch: what turning it on gives."
+  },
+  "mdblist.key": {
+    "value": "API key",
+    "description": "Settings > Integrations > MDBList. Label of the row where the viewer types their MDBList API key."
+  },
+  "mdblist.key_detail": {
+    "value": "mdblist.com/preferences",
+    "description": "Settings > Integrations > MDBList. The line under the key row: the page of mdblist.com where the key is shown. A web address; keep it as written."
+  },
+  "mdblist.key_not_set": {
+    "value": "Not set",
+    "description": "Settings > Integrations > MDBList. Value of the key row while no key is saved."
+  },
+  "mdblist.key_saved": {
+    "value": "Saved",
+    "description": "Settings > Integrations > MDBList. Value of the key row once a key is saved; the key itself is never shown."
+  },
+  "mdblist.test": {
+    "value": "Test connection",
+    "description": "Settings > Integrations > MDBList. Button that checks the saved key against MDBList."
+  },
+  "mdblist.forget": {
+    "value": "Forget MDBList",
+    "description": "Settings > Integrations > MDBList. Button that removes the saved key and turns MDBList off."
+  },
+  "mdblist.forget_detail": {
+    "value": "Removes the key and turns MDBList off",
+    "description": "Settings > Integrations > MDBList. The line under the Forget button."
+  },
+  "mdblist.forget_sure": {
+    "value": "Press OK again",
+    "description": "Settings > Integrations > MDBList. Shown on the Forget button after the first press: pressing OK again confirms."
+  },
+  "mdblist.status_off": {
+    "value": "Off. No MDBList scores are used.",
+    "description": "Settings > Integrations > MDBList. Status line while MDBList is switched off."
+  },
+  "mdblist.status_unset": {
+    "value": "Enter your MDBList API key to use it.",
+    "description": "Settings > Integrations > MDBList. Status line while no key is saved."
+  },
+  "mdblist.status_untested": {
+    "value": "Key saved. Test the connection to check it.",
+    "description": "Settings > Integrations > MDBList. Status line when a key is saved but not yet tested."
+  },
+  "mdblist.status_testing": {
+    "value": "Testing…",
+    "description": "Settings > Integrations > MDBList. Status line while the connection test runs."
+  },
+  "mdblist.status_connected": {
+    "value": "Connected as {name}. {used} of {daily} calls used today.",
+    "description": "Settings > Integrations > MDBList. Status line after a good test. {name} is the MDBList user's name, {used} the calls made today and {daily} the calls the key may make a day.",
+    "args": {
+      "daily": "str",
+      "name": "str",
+      "used": "str"
+    }
+  },
+  "mdblist.status_bad_key": {
+    "value": "MDBList refused this key. Check it and try again.",
+    "description": "Settings > Integrations > MDBList. Status line when MDBList refused the key."
+  },
+  "mdblist.status_limit": {
+    "value": "Today's MDBList calls are used up. It works again after midnight UTC.",
+    "description": "Settings > Integrations > MDBList. Status line when the day's calls are used up; MDBList's day ends at midnight UTC."
+  },
+  "mdblist.status_down": {
+    "value": "MDBList could not be reached. Try again later.",
+    "description": "Settings > Integrations > MDBList. Status line when MDBList could not be reached or answered wrongly."
+  },
+  "mdblist.problem_key": {
+    "value": "A key has only letters and digits.",
+    "description": "Settings > Integrations > MDBList. Shown when the typed key has characters a key never has."
   }
 }

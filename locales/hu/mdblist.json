@@ -1,4 +1,26 @@
 {
   "mdblist.sort_imdb": "IMDb-értékelés",
-  "mdblist.sort_tomatoes": "Rotten Tomatoes"
+  "mdblist.sort_tomatoes": "Rotten Tomatoes",
+  "mdblist.title": "MDBList",
+  "mdblist.root_detail": "IMDb-, Rotten Tomatoes- és Metacritic-pontszámok",
+  "mdblist.copy": "Hozzáadja a címekhez az IMDb, a Rotten Tomatoes és a Metacritic pontszámait, és lehetővé teszi a szűrést és a rendezést ezek szerint. A saját MDBList-kulcsodat használja, és addig marad kikapcsolva, amíg be nem kapcsolod.",
+  "mdblist.enabled": "MDBList használata",
+  "mdblist.enabled_detail": "Pontszámok, pontszám szerinti szűrés és rendezés",
+  "mdblist.key": "API-kulcs",
+  "mdblist.key_detail": "mdblist.com/preferences",
+  "mdblist.key_not_set": "Nincs megadva",
+  "mdblist.key_saved": "Mentve",
+  "mdblist.test": "Kapcsolat tesztelése",
+  "mdblist.forget": "MDBList elfelejtése",
+  "mdblist.forget_detail": "Törli a kulcsot, és kikapcsolja",
+  "mdblist.forget_sure": "Nyomd meg újra az OK-t",
+  "mdblist.status_off": "Kikapcsolva. Nem használ MDBList-pontszámokat.",
+  "mdblist.status_unset": "Add meg az MDBList API-kulcsodat a használathoz.",
+  "mdblist.status_untested": "A kulcs mentve. Teszteld a kapcsolatot az ellenőrzéshez.",
+  "mdblist.status_testing": "Tesztelés…",
+  "mdblist.status_connected": "Csatlakozva mint {name}. Ma {used} hívás használva a(z) {daily}-ból.",
+  "mdblist.status_bad_key": "Az MDBList elutasította ezt a kulcsot. Ellenőrizd, és próbáld újra.",
+  "mdblist.status_limit": "A mai MDBList-hívások elfogytak. UTC éjfél után újra működik.",
+  "mdblist.status_down": "Az MDBList nem érhető el. Próbáld meg később.",
+  "mdblist.problem_key": "A kulcs csak betűkből és számjegyekből áll."
 }

@@ -1,4 +1,26 @@
 {
   "mdblist.sort_imdb": "Рэйтынг IMDb",
-  "mdblist.sort_tomatoes": "Rotten Tomatoes"
+  "mdblist.sort_tomatoes": "Rotten Tomatoes",
+  "mdblist.title": "MDBList",
+  "mdblist.root_detail": "Рэйтынгі IMDb, Rotten Tomatoes і Metacritic",
+  "mdblist.copy": "Дадае рэйтынгі IMDb, Rotten Tomatoes і Metacritic да назваў і дазваляе фільтраваць і сартаваць па іх. Выкарыстоўвае ваш уласны ключ MDBList і застаецца выключаным, пакуль вы яго не ўключыце.",
+  "mdblist.enabled": "Выкарыстоўваць MDBList",
+  "mdblist.enabled_detail": "Рэйтынгі, фільтры і сартаванне па рэйтынгу",
+  "mdblist.key": "Ключ API",
+  "mdblist.key_detail": "mdblist.com/preferences",
+  "mdblist.key_not_set": "Не зададзены",
+  "mdblist.key_saved": "Захаваны",
+  "mdblist.test": "Праверыць злучэнне",
+  "mdblist.forget": "Забыць MDBList",
+  "mdblist.forget_detail": "Выдаляе ключ і выключае MDBList",
+  "mdblist.forget_sure": "Націсніце OK яшчэ раз",
+  "mdblist.status_off": "Выключана. Рэйтынгі MDBList не выкарыстоўваюцца.",
+  "mdblist.status_unset": "Увядзіце ключ API MDBList, каб яго выкарыстоўваць.",
+  "mdblist.status_untested": "Ключ захаваны. Праверце злучэнне, каб пераканацца.",
+  "mdblist.status_testing": "Праверка…",
+  "mdblist.status_connected": "Злучэнне ўстаноўлена як {name}. Выкарыстана {used} з {daily} запытаў за сёння.",
+  "mdblist.status_bad_key": "MDBList адхіліў гэты ключ. Праверце яго і паспрабуйце яшчэ раз.",
+  "mdblist.status_limit": "Сённяшнія запыты да MDBList вычарпаны. Зноў спрацуе пасля поўначы UTC.",
+  "mdblist.status_down": "Не ўдалося злучыцца з MDBList. Паспрабуйце пазней.",
+  "mdblist.problem_key": "Ключ складаецца толькі з літар і лічбаў."
 }

@@ -174,6 +174,26 @@ pub(super) fn execute(command: PreferenceCmd) {
             plx_machine::idle::invalidate();
         }
         PreferenceCmd::SeerrTest { reply } => super::bridge::test_seerr(reply),
+        PreferenceCmd::MdblistLink { change, reply } => {
+            use plx_plex::plex::session::MdbListChange;
+            // the scores were fetched with a key that is no longer wanted used
+            if matches!(change, MdbListChange::Key(_) | MdbListChange::Forget | MdbListChange::Enabled(false)) {
+                super::bridge::forget_mdblist_answers();
+            }
+            plx_plex::plex::session::queue_update_settled(
+                move |current| Some(current.with_mdblist(&change.applied(&current.mdblist()))),
+                move |durable| {
+                    let _ = reply.send(durable);
+                    plx_machine::idle::invalidate();
+                },
+            );
+        }
+        PreferenceCmd::MdblistRead { reply } => {
+            let link = plx_plex::plex::session::peek().mdblist();
+            let _ = reply.send((!link.key.is_empty(), link.enabled));
+            plx_machine::idle::invalidate();
+        }
+        PreferenceCmd::MdblistTest { reply } => super::bridge::test_mdblist(reply),
         PreferenceCmd::Language { language, reply } => {
             let _ = plx_base::storage_worker::submit_retained(move || {
                 let _ = reply.send(plx_plex::plex::session::set_language(language));

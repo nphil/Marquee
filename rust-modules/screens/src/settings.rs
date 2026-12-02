@@ -523,6 +523,7 @@ fn mount_page(
         SettingsPage::Sonarr => Box::new(arr::ArrPage::new(plx_plex::plex::session::ArrKind::Sonarr, entry)),
         SettingsPage::NzbGet => Box::new(nzbget::NzbGetPage::new(entry)),
         SettingsPage::Seerr => Box::new(seerr::SeerrPage::new(entry)),
+        SettingsPage::Mdblist => Box::new(mdblist::MdblistPage::new(entry)),
         SettingsPage::SpeechDock => Box::new(speechdock::SpeechDockPage::new(entry)),
         SettingsPage::Contribute => Box::new(super::legal::DocumentPage::contribute(entry)),
         SettingsPage::Playback => Box::new(super::preferences::PreferencesPage::new(entry, super::preferences::Kind::Playback)),
@@ -1047,6 +1048,7 @@ enum RootId {
     FinishCleanup,
     SpeechDock,
     Seerr,
+    Mdblist,
     AudioSubtitles,
     Language,
     AutoSignIn,
@@ -1086,6 +1088,7 @@ impl FormId for RootId {
             RootId::Bazarr => 13,
             RootId::SpeechDock => 14,
             RootId::Seerr => 22,
+            RootId::Mdblist => 28,
             RootId::Radarr => 24,
             RootId::Sonarr => 25,
             RootId::FinishCleanup => 26,
@@ -1474,6 +1477,14 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
             Action::Door,
             Row::new(plx_platform::i18n::msg::speechdock_title())
                 .detail(plx_platform::i18n::msg::speechdock_root_detail())
+                .chevron(true),
+        )
+        .item(
+            RootId::Mdblist,
+            RowKind::Nav(SettingsPage::Mdblist),
+            Action::Door,
+            Row::new(plx_platform::i18n::msg::mdblist_title())
+                .detail(plx_platform::i18n::msg::mdblist_root_detail())
                 .chevron(true),
         )
         .item_if(
@@ -2007,6 +2018,8 @@ mod arr;
 mod nzbget;
 #[path = "settings_seerr.rs"]
 mod seerr;
+#[path = "settings_mdblist.rs"]
+mod mdblist;
 #[path = "settings_speechdock.rs"]
 mod speechdock;
 pub use under_posters::caption_policy_of;

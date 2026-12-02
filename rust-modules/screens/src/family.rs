@@ -45,6 +45,8 @@ pub enum SettingsPage {
     SpeechDock,
     /// Settings > Integrations > Requests: whether the Requests area is on and where Seerr runs.
     Seerr,
+    /// Settings > Integrations > MDBList: whether its scores are used, and the viewer's own API key.
+    Mdblist,
     /// Settings > Libraries > Top bar: which items the profile's top bar shows.
     TopBar,
     /// Translation contribution guide with an offline QR link.
@@ -151,6 +153,7 @@ impl ScreenArg for SettingsPage {
             SettingsPage::Bazarr => 116,
             SettingsPage::SpeechDock => 117,
             SettingsPage::Seerr => 121,
+            SettingsPage::Mdblist => 126,
             SettingsPage::TopBar => 122,
             SettingsPage::Radarr => 123,
             SettingsPage::Sonarr => 124,
@@ -204,6 +207,7 @@ impl LogicalState for SettingsPage {
             | SettingsPage::NzbGet
             | SettingsPage::SpeechDock
             | SettingsPage::Seerr
+            | SettingsPage::Mdblist
             | SettingsPage::TopBar
             | SettingsPage::Contribute
             | SettingsPage::Playback
@@ -233,6 +237,7 @@ impl LogicalState for SettingsPage {
             SettingsPage::NzbGet => "nzbget",
             SettingsPage::SpeechDock => "speechdock",
             SettingsPage::Seerr => "seerr",
+            SettingsPage::Mdblist => "mdblist",
             SettingsPage::TopBar => "top-bar",
             SettingsPage::Playback => "playback",
             SettingsPage::AudioSubtitles => "audio-subtitles",
@@ -403,6 +408,7 @@ mod tests {
             SettingsPage::NzbGet,
             SettingsPage::SpeechDock,
             SettingsPage::Seerr,
+            SettingsPage::Mdblist,
             SettingsPage::TopBar,
             SettingsPage::Contribute,
             SettingsPage::Playback,

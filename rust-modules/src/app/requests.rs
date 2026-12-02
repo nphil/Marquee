@@ -711,6 +711,36 @@ pub(crate) fn test_seerr(reply: Sender<Result<(plx_plex::plex::seerr::Status, pl
     });
 }
 
+/// Every call the app makes for the MDBList key is counted here, one budget per process.
+pub(crate) static MDBLIST_BUDGET: plx_plex::plex::mdblist::Budget = plx_plex::plex::mdblist::Budget::new();
+
+/// Where MDBList is asked: its own host, or the harness's mock when a scene points the simulator at it.
+fn mdblist_transport() -> plx_plex::plex::mdblist::CurlTransport {
+    #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
+    if let Some(base) = sim_link::mdblist_base() {
+        return plx_plex::plex::mdblist::CurlTransport::at(base);
+    }
+    plx_plex::plex::mdblist::CurlTransport::live()
+}
+
+/// Test connection on the MDBList page: whose key this is and how many of the day's calls are used. A
+/// refused spawn drops the reply sender, which the page reads as "could not ask".
+pub(crate) fn test_mdblist(reply: Sender<Result<plx_plex::plex::mdblist::Account, plx_plex::plex::mdblist::Fault>>) {
+    use plx_plex::plex::mdblist::{Fault, Mdblist};
+    let key = plx_plex::plex::session::peek().mdblist().key;
+    let _ = plx_base::task::spawn_small("mdblist-test", move || {
+        let now = seerr_cache::now;
+        let answer = Mdblist::new(&key, &mdblist_transport(), &MDBLIST_BUDGET, &now).account().map_err(Fault::of);
+        let _ = reply.send(answer);
+        plx_machine::idle::invalidate();
+    });
+}
+
+/// Drop the scores kept on disk: they were fetched with a key that is no longer wanted used.
+pub(crate) fn forget_mdblist_answers() {
+    plx_plex::plex::mdblist_cache::purge(&plx_base::paths::mdblist_cache_candidates());
+}
+
 /// Whether something is playing or starting to: the warm-up stays out of the way.
 fn playback_busy(d: &Dispatcher<AppHost>) -> bool {
     d.nav.top_page().is_some_and(|page| matches!(page.arg, AppArg::Player))

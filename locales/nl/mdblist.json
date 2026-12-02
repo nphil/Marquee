@@ -1,4 +1,26 @@
 {
   "mdblist.sort_imdb": "IMDb-score",
-  "mdblist.sort_tomatoes": "Rotten Tomatoes"
+  "mdblist.sort_tomatoes": "Rotten Tomatoes",
+  "mdblist.title": "MDBList",
+  "mdblist.root_detail": "Scores van IMDb, Rotten Tomatoes en Metacritic",
+  "mdblist.copy": "Voegt de scores van IMDb, Rotten Tomatoes en Metacritic toe aan titels en laat je erop filteren en sorteren. Gebruikt je eigen MDBList-sleutel en blijft uit tot je het aanzet.",
+  "mdblist.enabled": "MDBList gebruiken",
+  "mdblist.enabled_detail": "Scores, scorefilters en sorteren op score",
+  "mdblist.key": "API-sleutel",
+  "mdblist.key_detail": "mdblist.com/preferences",
+  "mdblist.key_not_set": "Niet ingesteld",
+  "mdblist.key_saved": "Opgeslagen",
+  "mdblist.test": "Verbinding testen",
+  "mdblist.forget": "MDBList vergeten",
+  "mdblist.forget_detail": "Verwijdert de sleutel en zet MDBList uit",
+  "mdblist.forget_sure": "Druk nogmaals op OK",
+  "mdblist.status_off": "Uit. Er worden geen MDBList-scores gebruikt.",
+  "mdblist.status_unset": "Voer je MDBList-API-sleutel in om het te gebruiken.",
+  "mdblist.status_untested": "Sleutel opgeslagen. Test de verbinding om hem te controleren.",
+  "mdblist.status_testing": "Bezig met testen…",
+  "mdblist.status_connected": "Verbonden als {name}. {used} van {daily} aanroepen vandaag gebruikt.",
+  "mdblist.status_bad_key": "MDBList heeft deze sleutel geweigerd. Controleer hem en probeer het opnieuw.",
+  "mdblist.status_limit": "De MDBList-aanroepen van vandaag zijn op. Na middernacht UTC werkt het weer.",
+  "mdblist.status_down": "MDBList is niet bereikbaar. Probeer het later opnieuw.",
+  "mdblist.problem_key": "Een sleutel bestaat alleen uit letters en cijfers."
 }

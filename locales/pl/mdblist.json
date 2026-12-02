@@ -1,4 +1,26 @@
 {
   "mdblist.sort_imdb": "Ocena IMDb",
-  "mdblist.sort_tomatoes": "Rotten Tomatoes"
+  "mdblist.sort_tomatoes": "Rotten Tomatoes",
+  "mdblist.title": "MDBList",
+  "mdblist.root_detail": "Oceny z IMDb, Rotten Tomatoes i Metacritic",
+  "mdblist.copy": "Dodaje do tytułów oceny z IMDb, Rotten Tomatoes i Metacritic oraz pozwala filtrować i sortować według nich. Używa Twojego własnego klucza MDBList i pozostaje wyłączone, dopóki go nie włączysz.",
+  "mdblist.enabled": "Używaj MDBList",
+  "mdblist.enabled_detail": "Oceny, filtry i sortowanie według ocen",
+  "mdblist.key": "Klucz API",
+  "mdblist.key_detail": "mdblist.com/preferences",
+  "mdblist.key_not_set": "Nie ustawiono",
+  "mdblist.key_saved": "Zapisany",
+  "mdblist.test": "Sprawdź połączenie",
+  "mdblist.forget": "Zapomnij MDBList",
+  "mdblist.forget_detail": "Usuwa klucz i wyłącza MDBList",
+  "mdblist.forget_sure": "Naciśnij OK jeszcze raz",
+  "mdblist.status_off": "Wyłączone. Oceny z MDBList nie są używane.",
+  "mdblist.status_unset": "Wpisz klucz API MDBList, aby z niego korzystać.",
+  "mdblist.status_untested": "Klucz zapisany. Sprawdź połączenie, aby go zweryfikować.",
+  "mdblist.status_testing": "Sprawdzanie…",
+  "mdblist.status_connected": "Połączono jako {name}. Wykorzystano dziś {used} z {daily} zapytań.",
+  "mdblist.status_bad_key": "MDBList odrzucił ten klucz. Sprawdź go i spróbuj ponownie.",
+  "mdblist.status_limit": "Dzisiejsze zapytania do MDBList zostały wykorzystane. Znów zadziała po północy UTC.",
+  "mdblist.status_down": "Nie można połączyć się z MDBList. Spróbuj później.",
+  "mdblist.problem_key": "Klucz składa się tylko z liter i cyfr."
 }
