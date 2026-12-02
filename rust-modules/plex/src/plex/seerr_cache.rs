@@ -540,13 +540,13 @@ pub fn expire(paths: &[PathBuf], now: u64) {
     }
 }
 
-fn temp_path(path: &std::path::Path) -> PathBuf {
+pub(super) fn temp_path(path: &std::path::Path) -> PathBuf {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     PathBuf::from(tmp)
 }
 
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = temp_path(path);

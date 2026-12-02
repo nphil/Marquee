@@ -19,7 +19,9 @@ use super::account::{discover, discover_read_allowed, endpoint_shape, note_respo
 use super::seerr::{tenths, Kind, Scores};
 use super::watchlist::write_gate;
 use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 /// Its address is fixed (the mock serves no GraphQL), so a stand-in run must not dial it with the
 /// mock's token: see [`AccountClient::discover_transport`].
@@ -108,7 +110,7 @@ pub fn fold_title(title: &str) -> String {
 
 /// The movies an account has watched, as folded title and year. At most
 /// [`WATCH_PAGES_MAX`] pages of history feed it, so it holds at most a few thousand entries.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WatchedSet {
     seen: HashSet<(String, u16)>,
 }
@@ -148,6 +150,68 @@ impl WatchedSet {
 
     pub fn is_empty(&self) -> bool {
         self.seen.is_empty()
+    }
+}
+
+/// How long a saved watched set is used at all; the page reads plex.tv again behind it once it is
+/// older than the in-memory hold.
+pub const SAVED_KEEP_SECS: u64 = 24 * 60 * 60;
+/// The file format, so a later change can refuse an older file.
+const SAVED_FORMAT: u32 = 1;
+/// A saved set is at most this large. Eighty pages of history hold a few thousand movies, about
+/// 200 KB; anything bigger is not ours and is not read.
+const SAVED_MAX_BYTES: u64 = 1 << 20;
+
+/// One account's watched set as kept on disk, so the page can filter on its first frame.
+#[derive(Serialize, Deserialize)]
+struct SavedWatched {
+    format: u32,
+    user: String,
+    stamp: String,
+    /// Unix seconds when plex.tv was read.
+    at: u64,
+    set: WatchedSet,
+}
+
+static SAVED_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The set saved for this profile (`user` under the account `stamp`) and when it was read, from the
+/// first of `paths` that holds one. Another profile's file, a file past [`SAVED_KEEP_SECS`] and one
+/// this build does not read are not returned; the last two are deleted.
+pub fn load_saved(paths: &[PathBuf], user: &str, stamp: &str, now: u64) -> Option<(WatchedSet, u64)> {
+    let _io = SAVED_IO.lock().unwrap_or_else(|e| e.into_inner());
+    paths.iter().find_map(|path| {
+        if std::fs::metadata(path).ok()?.len() > SAVED_MAX_BYTES {
+            let _ = std::fs::remove_file(path);
+            return None;
+        }
+        let saved = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<SavedWatched>(&b).ok());
+        let Some(saved) = saved.filter(|s| s.format == SAVED_FORMAT && now.saturating_sub(s.at) < SAVED_KEEP_SECS) else {
+            let _ = std::fs::remove_file(path);
+            return None;
+        };
+        (saved.user == user && saved.stamp == stamp).then_some((saved.set, saved.at))
+    })
+}
+
+/// Save the set read at `at` for this profile to the first of `paths` that takes it (owner-only: it
+/// lists what the viewer watched).
+pub fn save_watched(paths: &[PathBuf], user: &str, stamp: &str, at: u64, set: &WatchedSet) -> bool {
+    let saved = SavedWatched { format: SAVED_FORMAT, user: user.into(), stamp: stamp.into(), at, set: set.clone() };
+    let Ok(json) = serde_json::to_vec(&saved) else { return false };
+    if json.len() as u64 > SAVED_MAX_BYTES {
+        return false;
+    }
+    let _io = SAVED_IO.lock().unwrap_or_else(|e| e.into_inner());
+    paths.iter().any(|path| super::seerr_cache::write_private(path, &json).is_ok())
+}
+
+/// Remove every saved set of `paths`.
+pub fn purge_saved(paths: &[PathBuf]) {
+    let _io = SAVED_IO.lock().unwrap_or_else(|e| e.into_inner());
+    for path in paths {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(super::seerr_cache::temp_path(path));
     }
 }
 
@@ -411,11 +475,14 @@ impl AccountClient {
     /// A page that fails after the first ends the read with what was gathered; the first page
     /// failing is the error.
     pub fn watched_movies(&self, req: DiscoverTransport) -> Result<WatchedSet, DiscoverError> {
+        let started = std::time::Instant::now();
         let user = parse(&call(req, "GET", format!("{}/api/v2/user", plex_tv()), None)?)?;
         let uuid = user.get("uuid").and_then(Value::as_str).filter(|u| !u.is_empty()).ok_or(DiscoverError::Unreadable)?;
         let mut set = WatchedSet::new();
         let mut cursor: Option<String> = None;
+        let mut pages = 0;
         for page in 0..WATCH_PAGES_MAX {
+            pages = page + 1;
             let body = json!({ "query": HISTORY_QUERY, "variables": { "u": uuid, "a": cursor } }).to_string();
             let read = call(&mut *req, "POST", COMMUNITY.to_string(), Some(body))
                 .and_then(|response| history_page(&response));
@@ -432,6 +499,8 @@ impl AccountClient {
                 None => break,
             }
         }
+        // The page does not wait for this read; the line says how long it takes on the account.
+        plx_base::eventlog::log(&format!("discover: watched history pages={pages} titles={} ms={}", set.len(), started.elapsed().as_millis()));
         Ok(set)
     }
 
@@ -722,5 +791,35 @@ mod tests {
         let (bad, seen) = run(vec![], |c, t| c.trailer_clip("../x", t));
         assert_eq!(bad, Err(DiscoverError::BadRequest));
         assert!(seen.is_empty());
+    }
+
+    #[test]
+    fn a_saved_watched_set_is_served_to_its_own_profile_for_a_day_and_then_dropped() {
+        let dir = plx_base::testscratch::process_dir("watched-saved");
+        let paths = [dir.join("a.json"), dir.join("b.json")];
+        let mut set = WatchedSet::new();
+        set.insert("Heat", 1995);
+        assert!(save_watched(&paths, "kid", "stamp", 1_000, &set));
+
+        let (held, at) = load_saved(&paths, "kid", "stamp", 1_000 + SAVED_KEEP_SECS - 1).unwrap();
+        assert!(held.contains("heat", 1995));
+        assert_eq!(at, 1_000);
+        assert!(load_saved(&paths, "dad", "stamp", 1_001).is_none(), "another profile");
+        assert!(load_saved(&paths, "kid", "other-signin", 1_001).is_none(), "another sign-in");
+        assert!(load_saved(&paths, "kid", "stamp", 1_000 + SAVED_KEEP_SECS).is_none(), "a day old");
+        assert!(!paths[0].exists(), "an expired copy is deleted, not kept");
+
+        assert!(save_watched(&paths, "kid", "stamp", 2_000, &set));
+        purge_saved(&paths);
+        assert!(load_saved(&paths, "kid", "stamp", 2_001).is_none());
+    }
+
+    #[test]
+    fn a_saved_watched_file_past_the_size_cap_is_not_read() {
+        let dir = plx_base::testscratch::process_dir("watched-saved-cap");
+        let path = dir.join("big.json");
+        std::fs::write(&path, vec![b' '; SAVED_MAX_BYTES as usize + 1]).unwrap();
+        assert!(load_saved(&[path.clone()], "kid", "stamp", 1).is_none());
+        assert!(!path.exists());
     }
 }

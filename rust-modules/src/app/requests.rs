@@ -12,7 +12,7 @@
 //! A request is never sent blind: [`Seerr::request`] reads the title's status first and answers
 //! `AlreadyRequested` when Seerr (or Pulsarr, which asks for every Watchlist add) already has it.
 use super::*;
-use plx_plex::plex::discover_titles::WatchedSet;
+use plx_plex::plex::discover_titles::{self, WatchedSet};
 use plx_plex::plex::seerr::{Browse, CurlTransport, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -301,22 +301,60 @@ fn discover_trailer(kind: Kind, tmdb: u32) -> Option<plx_plex::plex::discover_ti
 }
 
 /// The movies the account has watched: held for a while, read on its own worker on a miss.
+/// Only one read of plex.tv's history runs at a time: a page opened again while one is out does not
+/// start a second.
+static WATCHED_READING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The watched set for the page: the copy held in memory, else the one on disk at once with a read of
+/// plex.tv behind it, else the read itself (up to 80 sequential round trips, which is why the page
+/// does not wait for this). The page is told again only when the read changes what it was given.
 fn watched_worker(reply: Sender<RequestsReply>) {
-    if let Some(set) = watched_held(&WATCHED, &plx_plex::plex::session::current_seat(), seerr_cache::now()) {
+    let seat = plx_plex::plex::session::current_seat();
+    if let Some(set) = watched_held(&WATCHED, &seat, seerr_cache::now()) {
         say(&reply, RequestsReply::Watched(Some(set)));
         return;
     }
     let back = reply.clone();
     let spawned = plx_base::task::spawn_small("watched", move || {
+        let paths = plx_base::paths::watched_cache_candidates();
+        let saved = match &seat {
+            Seat::Seated { user, stamp } => discover_titles::load_saved(&paths, user, stamp, seerr_cache::now()),
+            Seat::Unseated => None,
+        };
+        let served = saved.map(|(set, at)| {
+            let set = Arc::new(set);
+            // Held with the age it was read at, so a copy past the hold is read again behind it.
+            watched_keep(&WATCHED, seat.clone(), at, set.clone());
+            say(&reply, RequestsReply::Watched(Some(set.clone())));
+            set
+        });
+        // A copy already served is refreshed by one read at a time; a page with nothing to show waits on its own.
+        let flagged = served.is_some();
+        if flagged && WATCHED_READING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
         let read = account_client().and_then(|(seat, account)| {
             let mut transport = account.discover_transport();
             account.watched_movies(&mut transport).ok().map(|set| (seat, Arc::new(set)))
         });
-        let set = read.map(|(seat, set)| {
-            watched_keep(&WATCHED, seat, seerr_cache::now(), set.clone());
-            set
-        });
-        say(&reply, RequestsReply::Watched(set));
+        if flagged {
+            WATCHED_READING.store(false, std::sync::atomic::Ordering::Release);
+        }
+        let now = seerr_cache::now();
+        match (read, served) {
+            (Some((seat, set)), served) => {
+                watched_keep(&WATCHED, seat.clone(), now, set.clone());
+                if let Seat::Seated { user, stamp } = &seat {
+                    discover_titles::save_watched(&paths, user, stamp, now, &set);
+                }
+                if served.as_ref().map_or(true, |old| **old != *set) {
+                    say(&reply, RequestsReply::Watched(Some(set)));
+                }
+            }
+            // The copy on disk stands when plex.tv cannot be read; with none the page goes on without.
+            (None, None) => say(&reply, RequestsReply::Watched(None)),
+            (None, Some(_)) => {}
+        }
     });
     if !spawned {
         say(&back, RequestsReply::Watched(None));
@@ -610,7 +648,11 @@ fn refresh_once(key: &Key) -> bool {
 pub(crate) fn forget_held_answers() {
     HUB.clear();
     let paths = plx_base::paths::requests_cache_candidates();
-    let _ = plx_base::storage_worker::submit_retained(move || seerr_cache::purge(&paths));
+    let watched = plx_base::paths::watched_cache_candidates();
+    let _ = plx_base::storage_worker::submit_retained(move || {
+        seerr_cache::purge(&paths);
+        discover_titles::purge_saved(&watched);
+    });
 }
 
 /// The app went to the background: drop the held answers the copy on disk still matches.

@@ -665,17 +665,27 @@ pub fn image_cache_dir_is_private(path: &Path) -> bool {
 /// by a restart: a copy kept only there is just a shorter-lived one). The file is written owner-only
 /// and never directly in the world-writable `/media/developer/temp`.
 pub fn requests_cache_candidates() -> Vec<PathBuf> {
+    cache_candidates("requests-cache.json", "requests")
+}
+
+/// Where Discover keeps the watched set (`plex::discover_titles::save_watched`), on
+/// [`requests_cache_candidates`]'s pattern.
+pub fn watched_cache_candidates() -> Vec<PathBuf> {
+    cache_candidates("watched-cache.json", "watched")
+}
+
+fn cache_candidates(runtime_name: &str, suffix: &str) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if ENV_STEERABLE {
-        v.push(in_runtime_dir("requests-cache.json"));
+        v.push(in_runtime_dir(runtime_name));
     }
     let id = app_id();
     v.extend([
-        PathBuf::from(format!("/media/developer/{id}-requests.json")),
-        PathBuf::from(format!("/media/internal/.{id}-requests.json")),
+        PathBuf::from(format!("/media/developer/{id}-{suffix}.json")),
+        PathBuf::from(format!("/media/internal/.{id}-{suffix}.json")),
     ]);
     if !ENV_STEERABLE {
-        v.push(in_runtime_dir("requests-cache.json"));
+        v.push(in_runtime_dir(runtime_name));
     }
     v
 }
