@@ -23,11 +23,11 @@ fn status(h: &Harness) -> &str {
 fn a_mood_press_reads_its_films_and_opens_the_page() {
     for (n, mood) in moods::MOODS.iter().enumerate() {
         let mut h = Harness::new(Vec::new());
-        let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(n)));
+        let out = h.pick_mood(n);
         let filter = Browse { genre: mood.genre, keywords: vec![mood.theme], ..Browse::default() };
         assert_eq!(browses(&out), [(filter, Sort::Popular, 1, h.screen.browse_gen)], "mood {n}");
         assert_eq!(h.screen.mode(), Mode::Films, "mood {n}");
-        assert_eq!(h.screen.films.opener, moods::elem(n), "mood {n}");
+        assert_eq!(h.screen.films.opener, MOODS, "mood {n}");
         let themes: Vec<_> = h.screen.selected_themes.iter().map(|k| (k.id, k.name.as_str())).collect();
         assert_eq!(themes, [(mood.theme, (mood.theme_name)())], "mood {n}");
         let kinds = if mood.genre.is_some() { "2" } else { "1" };
@@ -38,7 +38,7 @@ fn a_mood_press_reads_its_films_and_opens_the_page() {
 #[test]
 fn the_page_reads_one_seerr_page_ahead_and_counts_from_seerrs_total() {
     let mut h = Harness::new(Vec::new());
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 3, 55, &films_page(1)));
     let films = &h.screen.films;
@@ -67,7 +67,7 @@ fn the_page_reads_one_seerr_page_ahead_and_counts_from_seerrs_total() {
 fn the_count_follows_seerrs_less_the_watched_until_the_last_page_is_read() {
     let mut h = Harness::new(Vec::new());
     h.screen.receive(watched(1..=6));
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     // Seerr counts 60 matches but gives two pages (forty films), six of the first twenty watched.
     h.screen.receive(browse_reply(gen, sort, page, 2, 60, &films_page(1)));
@@ -87,7 +87,7 @@ fn the_count_follows_seerrs_less_the_watched_until_the_last_page_is_read() {
 #[test]
 fn a_list_seerr_cuts_short_says_so_in_its_page_count() {
     let mut h = Harness::new(Vec::new());
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     let mut reply = browse_reply(gen, sort, page, 25, 500, &films_page(1));
     if let RequestsReply::Browse { result: Ok(found), .. } = &mut reply {
@@ -103,7 +103,7 @@ fn a_list_seerr_cuts_short_says_so_in_its_page_count() {
 #[test]
 fn a_list_with_no_films_says_so_and_focus_goes_to_refine() {
     let mut h = Harness::new(Vec::new());
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     assert_eq!(h.screen.films.note(), Some(Note::Working));
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 1, 0, &[]));
@@ -118,7 +118,7 @@ fn a_page_of_mostly_watched_films_is_read_five_seerr_pages_at_a_time() {
     let hidden = |id: u32| (id - 1) % 20 >= if (id - 1) / 20 == 4 { 2 } else { 3 };
     let mut h = Harness::new(Vec::new());
     h.screen.receive(watched((1..=200).filter(|id| hidden(*id))));
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     assert_eq!(h.serve(out, 9), 5);
     let films = &h.screen.films;
     assert_eq!(films.shown.len(), PAGE);
@@ -178,7 +178,7 @@ fn left_and_right_turn_the_page_at_its_edges_and_up_and_down_never_do() {
 #[test]
 fn a_reply_for_a_list_the_page_has_since_left_is_dropped() {
     let mut h = Harness::new(Vec::new());
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     let reply = |gen, sort, page| browse_reply(gen, sort, page, 3, 55, &films_page(page));
     // Another generation, another order and a page that is not the next one are all refused.
@@ -201,7 +201,7 @@ fn a_reply_for_a_list_the_page_has_since_left_is_dropped() {
 #[test]
 fn a_failed_read_says_so_and_retry_reads_the_first_page_again() {
     let mut h = Harness::new(Vec::new());
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     assert!(h.screen.receive(RequestsReply::Browse { gen, sort, page, result: Err(SeerrError::Unreachable) }));
     assert_eq!(h.screen.films.note(), Some(Note::Failed));
@@ -218,7 +218,7 @@ fn a_failed_read_says_so_and_retry_reads_the_first_page_again() {
 #[test]
 fn a_failed_read_ahead_is_tried_again_when_the_viewer_pages_past_the_end() {
     let mut h = Harness::new(Vec::new());
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 3, 60, &films_page(1)));
     let (_, sort, page, gen) = browses(&h.tick_at(0)).remove(0);
@@ -238,7 +238,7 @@ fn a_failed_read_ahead_is_tried_again_when_the_viewer_pages_past_the_end() {
 fn watched_films_are_left_out_until_the_viewer_asks_for_them() {
     let mut h = Harness::new(Vec::new());
     h.screen.receive(watched(1..=6));
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     // One Seerr page of twenty films, six of them watched.
     h.screen.receive(browse_reply(gen, sort, page, 1, 20, &films_page(1)));
@@ -264,7 +264,7 @@ fn the_films_page_reads_at_once_and_the_history_takes_watched_films_out_when_it_
     assert!(matches!(app(&out).as_slice(), [AppFx::Requests(RequestsCmd::Watched { .. })]));
 
     // A mood pressed now does not wait for it.
-    let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+    let out = h.pick_mood(2);
     assert_eq!(h.serve(out, 1), 1);
     assert_eq!(h.screen.films.shown.len(), 20);
 

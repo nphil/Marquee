@@ -57,6 +57,7 @@ const UNDO: u32 = 4;
 const SCRIM: u32 = 5;
 const RETRY: u32 = 6;
 const PANEL: u32 = 7;
+const MOODS: u32 = 8;
 const FIELD_GROUP: GroupId = GroupId(0x5251_0000);
 const NOTE_GROUP: GroupId = GroupId(0x5251_0002);
 const STRIP: GroupId = plx_ui::containers::tabs::STRIP;
@@ -232,7 +233,7 @@ enum Phase {
 /// What the page shows under the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
-    /// The moods and the browse rows.
+    /// The browse rows.
     Landing,
     /// The films a mood or the Refine sheet picked, in pages.
     Films,
@@ -244,9 +245,8 @@ enum Mode {
 /// search is a new section with a new shelf.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Sec {
-    /// The search pill, with the Refine, Undo and Sort controls beside it.
+    /// The search pill, with the Refine, Moods, Undo and Sort controls beside it.
     Head,
-    Moods,
     Grid(u32),
     /// What the Films page says while it has no posters.
     Note,
@@ -312,18 +312,14 @@ pub struct RequestsScreen {
     score_wait: Option<(u32, u32)>,
     films: films::Films,
     layer: Option<Layer>,
-    mood_scroll: plx_ui::Spring,
-    mood_target: f32,
     refine_label: CString,
     sort_label: CString,
     undo_label: Option<CString>,
     /// The words of the set filters, for the header.
     words: CString,
-    /// The pills' caption lines: a mood's genre and theme, then the count of all themes.
-    mood_subs: Vec<CString>,
     /// Moves whenever a header word changes, which is when its layout is stale.
     head_stamp: u64,
-    head_cache: Cell<Option<(u64, Mode, layout::Head)>>,
+    head_cache: Cell<Option<(u64, Mode, bool, layout::Head)>>,
     /// "N films" and the page read-out of the Films page.
     count_text: CString,
     status_text: CString,
@@ -375,13 +371,10 @@ impl RequestsScreen {
             score_wait: None,
             films: films::Films::new(Sort::Popular),
             layer: None,
-            mood_scroll: plx_ui::Spring::at(0.0),
-            mood_target: 0.0,
             refine_label: CString::default(),
             sort_label: CString::default(),
             undo_label: None,
             words: CString::default(),
-            mood_subs: Vec::new(),
             head_stamp: 0,
             head_cache: Cell::new(None),
             count_text: CString::default(),
@@ -514,15 +507,13 @@ impl RequestsScreen {
 
     /// Pick a mood: its genre and theme become the filter and the Films page opens on them.
     fn pick_mood<H: ContentLike>(&mut self, n: usize, fx: &mut Effects<'_, H>) -> Handled {
-        if n == moods::ALL_THEMES {
-            self.open_sheet(refine::Pane::Themes, moods::elem(n), fx);
-            return Handled::Yes;
-        }
         let Some(mood) = moods::MOODS.get(n) else { return Handled::No };
+        let opener = self.layer.as_ref().map_or(MOODS, |l| l.opener);
+        self.drop_layer(fx);
         self.browse = Browse { genre: mood.genre, keywords: vec![mood.theme], ..Browse::default() };
         self.selected_themes = vec![Keyword { id: mood.theme, name: (mood.theme_name)().to_owned() }];
         self.relabel();
-        self.start_films(moods::elem(n), fx);
+        self.start_films(opener, fx);
         Handled::Yes
     }
 

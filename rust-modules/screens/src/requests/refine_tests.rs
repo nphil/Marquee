@@ -42,16 +42,33 @@ fn reads(h: &Harness, out: &[Stamped<ReqHost>], filter: Browse) {
 }
 
 #[test]
-fn the_all_themes_mood_opens_the_theme_sheet_and_back_closes_it_onto_the_mood() {
+fn the_all_themes_row_of_the_moods_sheet_opens_the_themes_and_back_steps_out_to_the_moods_and_the_pill() {
     let mut h = Harness::new(Vec::new());
-    let all = moods::elem(moods::ALL_THEMES);
-    let (out, _) = h.step_fx(ScreenEvent::Activate(all));
+    h.step_fx(ScreenEvent::Activate(MOODS));
+    assert_eq!(sheet_pane(&h), Pane::Moods);
+    let out = h.choose(Value::Open(Pane::Themes));
     assert_eq!(sheet_pane(&h), Pane::Themes);
     assert!(browses(&out).is_empty() && !h.screen.films.open, "no films are read until a theme is picked");
-    assert!(seats(&out, layer::elem(0)));
-    let (taken, out) = h.press_key(Key::Back);
-    assert_eq!(taken, Handled::Yes);
-    assert!(h.screen.layer.is_none() && seats(&out, all));
+    let (taken, _) = h.press_key(Key::Back);
+    assert_eq!((taken, sheet_pane(&h)), (Handled::Yes, Pane::Moods));
+    let (_, out) = h.press_key(Key::Back);
+    assert!(h.screen.layer.is_none() && seats(&out, MOODS));
+}
+
+#[test]
+fn the_moods_sheet_groups_the_moods_under_their_families_and_a_pick_returns_to_the_pill_from_the_films() {
+    let mut h = Harness::new(Vec::new());
+    h.step_fx(ScreenEvent::Activate(MOODS));
+    let layer = h.screen.layer.as_ref().unwrap();
+    let headers: Vec<&str> = layer.table.sections.iter().map(|s| s.header.as_str()).collect();
+    assert_eq!(headers[0], msg::requests_family_capers(), "the first family leads the list");
+    assert!(headers.len() > 2 && headers.last() == Some(&""), "families, then the unheaded All themes row");
+    assert_eq!(layer.acts.iter().filter(|a| matches!(a, Value::Mood(_))).count(), moods::MOODS.len());
+    h.choose(Value::Mood(2));
+    assert!(h.screen.layer.is_none() && h.screen.films.open);
+    let (_, out) = h.press_key(Key::Back);
+    assert_eq!(h.screen.mode(), Mode::Landing);
+    assert!(seats(&out, MOODS));
 }
 
 #[test]
@@ -317,7 +334,7 @@ fn back_closes_the_innermost_thing_first() {
     assert_eq!(taken, Handled::Yes);
     assert_eq!(h.screen.mode(), Mode::Landing);
     assert!(h.screen.browse.is_empty() && h.screen.selected_themes.is_empty() && h.screen.films.sort == Sort::Popular);
-    assert!(seats(&out, moods::elem(2)));
+    assert!(seats(&out, MOODS));
 }
 
 #[test]

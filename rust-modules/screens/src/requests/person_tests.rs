@@ -1,12 +1,13 @@
 //! The person page: what it asks for, which titles come first and where each opens, and what an
 //! unknown person shows. No command reaches a server.
-use super::super::cards_harness::{title, ReqHost};
+use super::super::cards_harness::{key, title, ReqHost};
 use super::*;
-use plx_machine::machine::{FocusKey, FocusRead, InputEvent, InputOwner, InstanceId, MachineId, Measure, Source, Stamped};
+use plx_machine::machine::{By, FocusKey, FocusRead, InputEvent, InputOwner, InstanceId, MachineId, Measure, Source, Stamped};
 use plx_plex::plex::seerr::{Bio, Credit, Job, Kind, Title};
 use plx_plex::plex::ServerId;
 use plx_platform::i18n::{language_on_this_thread_for_test, Preference, SHIPPED};
 use plx_ui::fixture::FixtureMeasure;
+use plx_ui::screen::Screen;
 use plx_ui::theme::size;
 
 use crate::registry::{PersonCredit, PersonPage};
@@ -120,6 +121,89 @@ fn a_person_with_a_name_and_nothing_else_still_opens() {
     screen.tx.send(RequestsReply::Person { tmdb: 6384, result: Ok(page) }).unwrap();
     step(&mut screen, ScreenEvent::Tick(NOW));
     assert_eq!(sections(&screen), [Sec::Hero]);
+}
+
+/// A page whose biography runs to several pages, with a Films shelf below it.
+fn long_bio() -> PersonScreen {
+    let mut screen = PersonScreen::new(ENTRY, 6384);
+    step(&mut screen, ScreenEvent::Mount);
+    let bio = Bio { biography: "A long biography whose lines must run past the six the block shows. ".repeat(80), ..bio() };
+    let page = PersonPage { bio, credits: vec![credit(1, Kind::Movie, None)], art: Some(ServerId::from_raw(0)) };
+    screen.tx.send(RequestsReply::Person { tmdb: 6384, result: Ok(page) }).unwrap();
+    step(&mut screen, ScreenEvent::Tick(NOW));
+    assert!(screen.ready().unwrap().about_flow.pages > 2, "fixture sanity: the biography pages");
+    screen
+}
+
+/// A key press with focus on `elem`; whether the page took it.
+fn press(screen: &mut PersonScreen, elem: u32, k: Key) -> bool {
+    let mut out = Vec::new();
+    let mut present = plx_machine::present::Present::new();
+    let mut fx = Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present);
+    Machine::<ReqHost>::step(screen, &key(k), &cx(Some(elem)), &mut fx) == Handled::Yes
+}
+
+fn ok(screen: &mut PersonScreen) {
+    step(screen, ScreenEvent::Activate(ABOUT));
+}
+
+/// Focus lands on `to`, as the engine reports it after a move from `from`.
+fn land(screen: &mut PersonScreen, from: u32, to: u32) {
+    let key = |elem| FocusKey { entry: ENTRY, elem };
+    let mut out = Vec::new();
+    let mut present = plx_machine::present::Present::new();
+    let mut fx = Effects::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present);
+    let ev = ScreenEvent::FocusMoved { from: Some(key(from)), to: key(to), by: By::Dir };
+    Machine::<ReqHost>::step(screen, &ev, &cx(Some(to)), &mut fx);
+}
+
+#[test]
+fn the_biography_is_one_stop_and_down_then_up_returns_to_the_top_of_the_page() {
+    let mut screen = long_bio();
+    assert!(!press(&mut screen, ABOUT, Key::Down), "Down passes the block rather than reading it");
+    assert!(!press(&mut screen, ABOUT, Key::Up));
+    assert_eq!(screen.about_scroll.page, 1);
+
+    let mut links = Vec::new();
+    Screen::<ReqHost>::links(&screen, &mut links);
+    let (about, films) = (Sec::About.group(), Sec::Shelf(Shelf::Films).group());
+    assert!(links.iter().any(|l| l.from == about && l.dir == Dir::Down && l.to == films), "Down leaves the biography for the shelf");
+    assert!(links.iter().any(|l| l.from == films && l.dir == Dir::Up && l.to == about), "and Up comes back to it");
+
+    let card = Shelf::Films.base();
+    land(&mut screen, ABOUT, card);
+    assert!(screen.stack.target() > 0.0, "the shelf scrolls the header away");
+    land(&mut screen, card, ABOUT);
+    assert_eq!(screen.stack.target(), 0.0, "the portrait, name and facts are back in view");
+}
+
+#[test]
+fn ok_enters_the_biography_then_up_and_down_page_it_and_back_or_ok_leaves_it() {
+    let mut screen = long_bio();
+    let pages = screen.ready().unwrap().about_flow.pages;
+    ok(&mut screen);
+    assert!(screen.reading);
+    for _ in 0..pages + 3 {
+        assert!(press(&mut screen, ABOUT, Key::Down), "reading holds Down at the last page");
+    }
+    assert_eq!(screen.about_scroll.page, pages);
+    for _ in 0..pages + 3 {
+        assert!(press(&mut screen, ABOUT, Key::Up));
+    }
+    assert_eq!(screen.about_scroll.page, 1, "and Up at the first");
+
+    let back = |screen: &mut PersonScreen| {
+        step(screen, ScreenEvent::Input(InputEvent {
+            at: NOW, source: Source::Sdl, kind: InputKind::Key { key: Key::Back, sym: 0, wcode: 0, edge: Edge::Down, at_edge: false },
+        }))
+    };
+    assert_eq!(leaves(&back(&mut screen)), 0, "Back leaves the block, not the page");
+    assert!(!screen.reading);
+    assert!(!press(&mut screen, ABOUT, Key::Down), "and Down moves on again");
+    ok(&mut screen);
+    ok(&mut screen);
+    assert!(!screen.reading, "OK again leaves it too");
+    assert_eq!(leaves(&back(&mut screen)), 1, "Back from the box leaves the page");
 }
 
 /// Every label and heading fits the room it is drawn in, in every shipped language.

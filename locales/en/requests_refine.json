@@ -40,22 +40,22 @@
   },
   "requests.moods": {
     "value": "Moods",
-    "description": "Requests area. Heading of the row of ready-made searches, such as Whodunits or Road trips."
+    "description": "Requests area. Name of the pill beside Refine, and title of the sheet it opens: ready-made searches, such as Whodunits or Road trips. One short word."
   },
   "requests.moods_all": {
     "value": "All themes",
-    "description": "Requests area, Moods row. Last card; opens the full list of themes."
+    "description": "Requests area, Moods sheet. Last row; opens the full list of themes."
   },
   "requests.moods_all_sub": {
     "value": "{count} to choose from",
-    "description": "Requests area, Moods row. Second line of the All themes card.",
+    "description": "Requests area, Moods sheet. Second line of the All themes row.",
     "args": {
       "count": "str"
     }
   },
   "requests.mood_sub": {
     "value": "{genre} + {theme}",
-    "description": "Requests area, Moods row. Second line of a mood card: the genre and the theme it searches for, such as Comedy + Caper.",
+    "description": "Requests area, Moods sheet. Second line of a mood: the genre and the theme it searches for, such as Comedy + Caper.",
     "args": {
       "genre": "str",
       "theme": "str"
@@ -63,55 +63,55 @@
   },
   "requests.moodcard_caper": {
     "value": "Capers",
-    "description": "Requests area, Moods row. Name of a ready-made search card: a light crime story about a clever scheme. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: a light crime story about a clever scheme. Short."
   },
   "requests.moodcard_heist": {
     "value": "Heists",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies about a robbery being planned and carried out. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies about a robbery being planned and carried out. Short."
   },
   "requests.moodcard_noir": {
     "value": "Noir",
-    "description": "Requests area, Moods row. Name of a ready-made search card: dark, moody crime stories. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: dark, moody crime stories. Short."
   },
   "requests.moodcard_whodunit": {
     "value": "Whodunits",
-    "description": "Requests area, Moods row. Name of a ready-made search card: mysteries where the culprit is found at the end. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: mysteries where the culprit is found at the end. Short."
   },
   "requests.moodcard_time": {
     "value": "Time travel",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies about travelling to the past or future. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies about travelling to the past or future. Short."
   },
   "requests.moodcard_dark": {
     "value": "Dark comedies",
-    "description": "Requests area, Moods row. Name of a ready-made search card: comedies with a grim sense of humour. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: comedies with a grim sense of humour. Short."
   },
   "requests.moodcard_road": {
     "value": "Road trips",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies about a journey by car. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies about a journey by car. Short."
   },
   "requests.moodcard_true": {
     "value": "True stories",
-    "description": "Requests area, Moods row. Name of a ready-made search card: dramas based on real events. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: dramas based on real events. Short."
   },
   "requests.moodcard_coming": {
     "value": "Coming of age",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies about growing up. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies about growing up. Short."
   },
   "requests.moodcard_survival": {
     "value": "Survival",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies about staying alive against the odds. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies about staying alive against the odds. Short."
   },
   "requests.moodcard_haunted": {
     "value": "Haunted houses",
-    "description": "Requests area, Moods row. Name of a ready-made search card: horror movies set in a house with ghosts. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: horror movies set in a house with ghosts. Short."
   },
   "requests.moodcard_spy": {
     "value": "Spy games",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies about secret agents. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies about secret agents. Short."
   },
   "requests.moodcard_xmas": {
     "value": "Christmas",
-    "description": "Requests area, Moods row. Name of a ready-made search card: movies set around Christmas. Short."
+    "description": "Requests area, Moods sheet. Name of a ready-made search: movies set around Christmas. Short."
   },
   "requests.family_capers": {
     "value": "Capers and crime",

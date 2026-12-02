@@ -86,6 +86,8 @@ fn fault_note(fault: Fault) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pane {
     Main,
+    /// The ready-made searches, which the header's Moods pill opens.
+    Moods,
     Genre,
     Years,
     Range,
@@ -104,7 +106,7 @@ impl Pane {
     /// The page this one is opened from; Back returns to it.
     pub(super) fn parent(self) -> Option<Pane> {
         match self {
-            Pane::Main => None,
+            Pane::Main | Pane::Moods => None,
             Pane::Genre | Pane::Years | Pane::Themes | Pane::Rating | Pane::Language | Pane::Length | Pane::Floor(_) => Some(Pane::Main),
             Pane::Range => Some(Pane::Years),
             Pane::Decades(_) => Some(Pane::Range),
@@ -125,6 +127,7 @@ impl Pane {
     pub(super) fn title(self) -> &'static str {
         match self {
             Pane::Main => msg::requests_refine(),
+            Pane::Moods => msg::requests_moods(),
             Pane::Genre => msg::requests_filter_genre(),
             Pane::Years => msg::requests_filter_years(),
             Pane::Range => msg::requests_filter_custom_years(),
@@ -144,6 +147,7 @@ impl Pane {
     pub(super) fn word(self) -> &'static str {
         match self {
             Pane::Main => "main",
+            Pane::Moods => "moods",
             Pane::Genre => "genre",
             Pane::Years => "years",
             Pane::Range => "range",
@@ -455,7 +459,7 @@ impl RequestsScreen {
         words.join(" · ")
     }
 
-    /// Rebuild every word the header and the moods carry, and what the sheet shows of the filter.
+    /// Rebuild every word the header carries, and what the sheet shows of the filter.
     pub(super) fn relabel(&mut self) {
         let c = |text: &str| CString::new(text).unwrap_or_default();
         let n = self.filter_count();
@@ -463,21 +467,21 @@ impl RequestsScreen {
         self.sort_label = c(sort_label(self.films.sort));
         self.undo_label = self.undo.as_ref().map(|u| c(u.label()));
         self.words = c(&self.filter_words());
-        self.mood_subs = moods::MOODS
-            .iter()
-            .map(|mood| {
-                let theme = (mood.theme_name)();
-                let genre = mood.genre.and_then(|id| match &self.genres {
-                    Genres::Loaded(list) => list.iter().find(|g| g.id == id).map(|g| g.name.as_str()),
-                    _ => None,
-                });
-                c(&genre.map_or_else(|| theme.to_owned(), |genre| msg::requests_mood_sub(genre, theme)))
-            })
-            .chain([c(&msg::requests_moods_all_sub(&theme_count().to_string()))])
-            .collect();
         self.head_stamp = self.head_stamp.wrapping_add(1);
         self.rev = self.rev.wrapping_add(1);
         self.rebuild_layer(None, true);
+    }
+
+    /// A mood's second line: the genre and the theme it searches for, the theme alone while the
+    /// genres are not known.
+    fn mood_sub(&self, n: usize) -> String {
+        let mood = &moods::MOODS[n];
+        let theme = (mood.theme_name)();
+        let genre = mood.genre.and_then(|id| match &self.genres {
+            Genres::Loaded(list) => list.iter().find(|g| g.id == id).map(|g| g.name.as_str()),
+            _ => None,
+        });
+        genre.map_or_else(|| theme.to_owned(), |genre| msg::requests_mood_sub(genre, theme))
     }
 
     pub(super) fn want_genres<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
@@ -589,6 +593,23 @@ impl RequestsScreen {
                 out.section("");
                 out.line(Line::new(msg::requests_refine_show()), Value::Show);
                 out.line(Line::new(msg::requests_refine_clear()).dim(!self.is_filtered()), Value::ClearAll);
+            }
+            Pane::Moods => {
+                for family in &FAMILIES {
+                    let mut named = false;
+                    for n in moods::of_family(family) {
+                        if !named {
+                            out.section((family.name)());
+                            named = true;
+                        }
+                        out.line(Line::new((moods::MOODS[n].title)()).detail(self.mood_sub(n)), Value::Mood(n));
+                    }
+                }
+                out.section("");
+                out.line(
+                    Line::new(msg::requests_moods_all()).detail(msg::requests_moods_all_sub(&theme_count().to_string())).chevron(true),
+                    Value::Open(Pane::Themes),
+                );
             }
             Pane::Genre => {
                 out.section("");
@@ -832,6 +853,7 @@ impl RequestsScreen {
                 self.rebuild_layer(None, true);
                 return Handled::Yes;
             }
+            Value::Mood(n) => return self.pick_mood(n, fx),
             Value::Note | Value::Sort(_) | Value::Hold(_) => return Handled::No,
         }
         // A single choice sets the filter and steps back to the main list, on the row it came from.

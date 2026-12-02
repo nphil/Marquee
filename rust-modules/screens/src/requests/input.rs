@@ -3,7 +3,6 @@ use super::*;
 use crate::registry::{HomeTab, SearchReq};
 use plx_machine::machine::{Edge, InputKind, InputOwner, Machine, TextEdit, Tick};
 use plx_ui::cards::{CardEvent, StackEvent};
-use plx_ui::consts::K_SCROLL;
 use plx_ui::screen::{At, Focusable};
 use taste::History;
 
@@ -53,10 +52,9 @@ impl RequestsScreen {
     /// What lies under the search field: where Down from it goes.
     fn below_field(&self) -> Option<GroupId> {
         match self.mode() {
-            Mode::Landing => Some(moods::GROUP),
             Mode::Films if self.films.row.cards.is_empty() => Some(NOTE_GROUP),
             Mode::Films => Some(Lane::Films.group()),
-            Mode::Search => self.shown().next().map(|r| r.lane.group()),
+            Mode::Landing | Mode::Search => self.shown().next().map(|r| r.lane.group()),
         }
     }
 
@@ -91,9 +89,6 @@ impl RequestsScreen {
                 _ => Handled::Yes,
             };
         }
-        if let Some(n) = moods::place(elem) {
-            return self.pick_mood(n, fx);
-        }
         match elem {
             FIELD => {
                 self.keyboard(!self.editing, true, fx);
@@ -103,9 +98,13 @@ impl RequestsScreen {
                 self.open_sheet(refine::Pane::Main, REFINE, fx);
                 return Handled::Yes;
             }
+            MOODS => {
+                self.open_sheet(refine::Pane::Moods, MOODS, fx);
+                return Handled::Yes;
+            }
             SORT => {
                 let top = -self.stack.scroll();
-                let anchor = self.head_rect(cx.measure, SORT, top, false).unwrap_or_default();
+                let anchor = self.head_rect(cx.measure, SORT, top, self.field_open()).unwrap_or_default();
                 self.open_sort(anchor, fx);
                 return Handled::Yes;
             }
@@ -179,8 +178,6 @@ impl RequestsScreen {
         if self.layer.is_some() {
             self.layer_tick(dt, cx);
         }
-        self.mood_scroll.step(self.mood_target, K_SCROLL, dt);
-        self.mood_scroll.land_if_still(self.mood_target, dt);
         if changed {
             fx.invalidate(Provenance::Landing(fx.from()));
         }
@@ -391,9 +388,6 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                 }
                 if let (Some(layer), Some(row)) = (self.layer.as_mut(), layer::row_of(elem)) {
                     layer.table.sel = row as i32;
-                }
-                if let Some(n) = moods::place(elem) {
-                    self.mood_target = moods::scroll_for(n, self.mood_target);
                 }
                 self.score_wait = self.find_card(elem).map(|_| (elem, self.now_ms));
                 if self.editing && !self.theme_editing() {
