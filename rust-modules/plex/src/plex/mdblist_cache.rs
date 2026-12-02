@@ -87,7 +87,7 @@ impl Book {
         self.entries(kind).get(&tmdb).filter(|e| e.good(now)).map(|e| e.ratings)
     }
 
-    pub fn put(&mut self, kind: Kind, tmdb: u32, ratings: Ratings, now: u64) {
+    pub fn record(&mut self, kind: Kind, tmdb: u32, ratings: Ratings, now: u64) {
         self.entries_mut(kind).insert(tmdb, Entry { at: now, ratings });
         self.dirty = true;
     }
@@ -301,8 +301,8 @@ mod tests {
     #[test]
     fn scores_are_served_for_a_week_and_nothing_for_a_day_and_movies_and_shows_do_not_mix() {
         let mut book = Book::new();
-        book.put(Kind::Movie, 603, imdb(87), NOW);
-        book.put(Kind::Movie, 7, Ratings::default(), NOW);
+        book.record(Kind::Movie, 603, imdb(87), NOW);
+        book.record(Kind::Movie, 7, Ratings::default(), NOW);
         assert_eq!(book.get(Kind::Movie, 603, NOW + SCORES_TTL_SECS - 1), Some(imdb(87)));
         assert_eq!(book.get(Kind::Movie, 603, NOW + SCORES_TTL_SECS), None, "a week is the end");
         assert_eq!(book.get(Kind::Movie, 7, NOW + NONE_TTL_SECS - 1), Some(Ratings::default()), "known to have none");
@@ -316,8 +316,8 @@ mod tests {
     fn the_file_round_trips_drops_the_expired_and_keeps_the_days_count() {
         let (dir, paths) = paths("round");
         let mut book = Book::new();
-        book.put(Kind::Movie, 1, Ratings { imdb: Some(70), tomatoes: Some(88), audience: Some(90), metacritic: Some(61), letterboxd: Some(76) }, NOW);
-        book.put(Kind::Tv, 2, imdb(81), NOW - SCORES_TTL_SECS - 5);
+        book.record(Kind::Movie, 1, Ratings { imdb: Some(70), tomatoes: Some(88), audience: Some(90), metacritic: Some(61), letterboxd: Some(76) }, NOW);
+        book.record(Kind::Tv, 2, imdb(81), NOW - SCORES_TTL_SECS - 5);
         assert!(save(&paths, &mut book, (NOW / 86_400, 17)));
         assert!(!book.dirty, "what was written is no longer pending");
         let back = load(&paths, NOW);
@@ -354,7 +354,7 @@ mod tests {
         for i in 0..ENTRIES_MAX as u32 + 7 {
             // Seven pairs of equal age at the cut, then newer ones.
             let kind = if i % 2 == 0 { Kind::Movie } else { Kind::Tv };
-            book.put(kind, i, imdb(50), NOW + u64::from(i / 2));
+            book.record(kind, i, imdb(50), NOW + u64::from(i / 2));
         }
         book.trim();
         assert_eq!(book.len(), ENTRIES_MAX);
@@ -369,8 +369,8 @@ mod tests {
         let cache = Cache::new();
         {
             let mut book = cache.book(&paths, NOW);
-            book.put(Kind::Movie, 1, imdb(70), NOW);
-            book.put(Kind::Movie, 2, imdb(80), NOW + SCORES_TTL_SECS / 2);
+            book.record(Kind::Movie, 1, imdb(70), NOW);
+            book.record(Kind::Movie, 2, imdb(80), NOW + SCORES_TTL_SECS / 2);
         }
         cache.flush(&paths, NOW);
         assert!(paths[0].exists());
@@ -389,7 +389,7 @@ mod tests {
         let cache = Cache::new();
         {
             let mut book = cache.book(&paths, NOW);
-            book.put(Kind::Movie, 1, imdb(70), NOW);
+            book.record(Kind::Movie, 1, imdb(70), NOW);
         }
         assert_eq!(cache.budget().admit(NOW), Ok(()));
         cache.flush(&paths, NOW);
@@ -401,7 +401,7 @@ mod tests {
         // The budget survives a restart through the file, and a key change forgets it with the scores.
         let again = Cache::new();
         again.budget().admit(NOW).unwrap();
-        again.book(&paths, NOW).put(Kind::Movie, 9, imdb(60), NOW);
+        again.book(&paths, NOW).record(Kind::Movie, 9, imdb(60), NOW);
         again.flush(&paths, NOW);
         let restarted = Cache::new();
         drop(restarted.book(&paths, NOW));

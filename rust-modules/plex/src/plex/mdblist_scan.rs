@@ -157,7 +157,7 @@ fn rate<M: mdblist::Transport + Sync>(
                 Ok(found) => {
                     let mut found: HashMap<u32, Ratings> = found.into_iter().collect();
                     for id in chunk {
-                        held.put(Kind::Movie, *id, found.remove(id).unwrap_or_default(), at);
+                        held.record(Kind::Movie, *id, found.remove(id).unwrap_or_default(), at);
                     }
                 }
                 Err(e) => {
@@ -429,7 +429,7 @@ mod tests {
         {
             let mut held = book.lock().unwrap();
             for id in 1..=100 {
-                held.put(Kind::Movie, id, Ratings { imdb: Some(99), ..Ratings::default() }, NOW - 60);
+                held.record(Kind::Movie, id, Ratings { imdb: Some(99), ..Ratings::default() }, NOW - 60);
             }
         }
         let run = Run { seerr: &seerr, mdb: &mdb, book: &book, budget: &budget };
