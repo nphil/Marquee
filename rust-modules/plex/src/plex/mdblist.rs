@@ -22,6 +22,7 @@
 use super::bazarr::{enc, int, text};
 pub use super::bazarr::TransportError;
 use super::seerr::{tenths, Kind};
+use super::session::ListEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -310,13 +311,6 @@ impl ListRef {
             None => format!("/lists/{}", self.0),
         }
     }
-}
-
-/// A list the viewer follows: the address it is read at and the name it is shown under.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListEntry {
-    pub key: String,
-    pub name: String,
 }
 
 /// A list's own facts.

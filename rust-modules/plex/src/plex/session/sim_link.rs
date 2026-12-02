@@ -1,7 +1,7 @@
 //! The screenshot harness's runtime-only integration links. Each points at the harness's
 //! loopback listener, with fixed synthetic identities. No user credential enters this path.
 
-use super::{ArrKind, ArrLink, NzbGetLink, SeerrLink};
+use super::{ArrKind, ArrLink, ListEntry, MdbListLink, NzbGetLink, SeerrLink};
 
 pub const ACCOUNT: &str = "demo-sim-account";
 pub const PLEX_TOKEN: &str = "demo-sim-plextv-token";
@@ -19,6 +19,17 @@ pub fn base() -> Option<&'static str> {
 
 pub(super) fn seerr() -> Option<SeerrLink> {
     Some(SeerrLink { url: base()?.into(), enabled: true, ..Default::default() })
+}
+
+/// The mock MDBList's base: the harness's loopback listener, when the scene turns MDBList on.
+pub fn mdblist_base() -> Option<&'static str> {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| plx_base::devtrig::read("mdblist").is_some_and(|v| v == "on"));
+    (*ON).then(base).flatten()
+}
+
+pub(super) fn mdblist() -> Option<MdbListLink> {
+    mdblist_base()?;
+    Some(MdbListLink { key: "demo-mdblist-key".into(), enabled: true, lists: vec![ListEntry { key: "demo/staff-picks".into(), name: "Staff picks".into() }] })
 }
 
 pub(super) fn arr(kind: ArrKind) -> Option<ArrLink> {

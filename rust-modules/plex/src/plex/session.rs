@@ -58,6 +58,8 @@ mod bazarr_link;
 pub use bazarr_link::{BazarrChange, BazarrLink, UrlProblem};
 mod seerr_link;
 pub use seerr_link::{SeerrChange, SeerrLink};
+mod mdblist_link;
+pub use mdblist_link::{ListEntry, MdbListChange, MdbListLink};
 mod arr_link;
 #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
 #[doc(hidden)]
@@ -2593,6 +2595,26 @@ impl Session {
             next.extensions.0.remove("seerr");
         } else {
             next.extensions.0.insert("seerr".into(), link.to_value());
+        }
+        next
+    }
+
+    /// The MDBList link (Settings > Integrations > MDBList); empty until the viewer set it.
+    pub fn mdblist(&self) -> MdbListLink {
+        #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
+        if let Some(link) = sim_link::mdblist() {
+            return link;
+        }
+        self.extensions.0.get("mdblist").map(MdbListLink::from_value).unwrap_or_default()
+    }
+
+    /// Preserve every other session field when saving or clearing the MDBList link.
+    pub fn with_mdblist(&self, link: &MdbListLink) -> Self {
+        let mut next = self.clone();
+        if link.is_empty() {
+            next.extensions.0.remove("mdblist");
+        } else {
+            next.extensions.0.insert("mdblist".into(), link.to_value());
         }
         next
     }
