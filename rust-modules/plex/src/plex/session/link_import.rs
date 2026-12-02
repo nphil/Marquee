@@ -1,4 +1,4 @@
-//! **One-shot import of Bazarr's, Radarr's, Sonarr's and NZBGet's address and key from files.**
+//! **One-shot import of Bazarr's, Radarr's, Sonarr's and NZBGet's address and key, and MDBList's key, from files.**
 //!
 //! The links are normally typed on the television (Settings > Integrations). For a set that is
 //! being provisioned from another machine, this is the other door: a JSON file
@@ -9,12 +9,16 @@
 //! [`BazarrLink::normalize_key`], [`NzbGetLink::normalize_username`]), stored in the same sealed session
 //! record, and then deleted.
 //!
+//! MDBList takes `{"api_key": "…"}` alone, in `marquee-mdblist-import.json`, held to [`MdbListLink::normalize_key`]
+//! (the rule the settings page applies to a typed key). Placing the file is the owner's intent to use
+//! MDBList, so **an imported key also switches the add-on on**; a typed key does not.
+//!
 //! The file is read only if it is a regular file (never a link), owned by this process's user, closed to
 //! everyone else (`0600`) and small; anything else is refused and removed. It is kept, unread, while
 //! nobody is signed in, so the next start finds it. Nothing here logs an address or a key: the event log
 //! says only that a link was imported or refused, and why in a word.
 
-use super::{ArrKind, ArrLink, BazarrLink, NzbGetLink, Session};
+use super::{ArrKind, ArrLink, BazarrLink, MdbListChange, MdbListLink, NzbGetLink, Session};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -29,9 +33,10 @@ enum App {
     Bazarr,
     Arr(ArrKind),
     NzbGet,
+    MdbList,
 }
 
-const APPS: [App; 4] = [App::Bazarr, App::Arr(ArrKind::Radarr), App::Arr(ArrKind::Sonarr), App::NzbGet];
+const APPS: [App; 5] = [App::Bazarr, App::Arr(ArrKind::Radarr), App::Arr(ArrKind::Sonarr), App::NzbGet, App::MdbList];
 
 /// What a file held, by the kind of app it links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +44,8 @@ enum Link {
     /// An address and an API key: Bazarr, Radarr, Sonarr.
     Keyed(BazarrLink),
     NzbGet(NzbGetLink),
+    /// MDBList's API key, already normalized.
+    MdbList(String),
 }
 
 impl App {
@@ -48,6 +55,7 @@ impl App {
             App::Arr(ArrKind::Radarr) => "radarr",
             App::Arr(ArrKind::Sonarr) => "sonarr",
             App::NzbGet => "nzbget",
+            App::MdbList => "mdblist",
         }
     }
 
@@ -57,6 +65,7 @@ impl App {
             App::Arr(ArrKind::Radarr) => "marquee-radarr-import.json",
             App::Arr(ArrKind::Sonarr) => "marquee-sonarr-import.json",
             App::NzbGet => "marquee-nzbget-import.json",
+            App::MdbList => "marquee-mdblist-import.json",
         }
     }
 
@@ -66,6 +75,11 @@ impl App {
             (App::Bazarr, Link::Keyed(link)) => session.with_bazarr(link),
             (App::Arr(kind), Link::Keyed(link)) => session.with_arr(kind, &ArrLink { url: link.url, api_key: link.api_key }),
             (App::NzbGet, Link::NzbGet(link)) => session.with_nzbget(&link),
+            // an imported key is the owner's intent to use MDBList, so the add-on is switched on with it
+            (App::MdbList, Link::MdbList(key)) => {
+                let held = session.mdblist();
+                session.with_mdblist(&MdbListChange::Enabled(true).applied(&MdbListChange::Key(key).applied(&held)))
+            }
             // `parse` yields the kind its app takes, so no other pairing exists
             _ => session.clone(),
         }
@@ -100,11 +114,14 @@ impl Refusal {
     }
 }
 
-/// The link `app` takes in `bytes`: `{"url": …, "api_key": …}` (NZBGet: `{"url": …, "username": …,
+/// The link `app` takes in `bytes`: MDBList `{"api_key": …}`, else `{"url": …, "api_key": …}` (NZBGet: `{"url": …, "username": …,
 /// "password": …}`), each normalized as typed values are.
 fn parse(app: App, bytes: &[u8]) -> Result<Link, Refusal> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| Refusal::NotJson)?;
     let field = |name: &str| value.get(name).and_then(|v| v.as_str()).ok_or(Refusal::NotJson);
+    if app == App::MdbList {
+        return MdbListLink::normalize_key(field("api_key")?).map(Link::MdbList).ok_or(Refusal::Key);
+    }
     if app == App::NzbGet {
         let url = NzbGetLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
         // NZBGet may run without a login, so a missing name or password is empty; a wrong type is not JSON we expect
@@ -291,6 +308,36 @@ mod tests {
         assert_eq!(nz(br#"{"url":"http://a.local","username":"a:b"}"#), Refusal::Credentials);
         assert_eq!(nz(br#"{"url":"http://a.local","password":"bell\u0007"}"#), Refusal::Credentials);
         assert_eq!(nz(br#"{"url":"http://a.local","password":5}"#), Refusal::NotJson);
+    }
+
+    #[test]
+    fn an_mdblist_file_is_taken_like_a_typed_key_and_switches_the_add_on_on() {
+        let dir = scratch("mdblist");
+        let path = write_for(App::MdbList, &dir, 0o600, r#"{"api_key":" AbC123xyz9 "}"#);
+        let Ok(Link::MdbList(key)) = read(App::MdbList, &path) else { panic!("a good file") };
+        assert_eq!(key, "AbC123xyz9");
+        let session = App::MdbList.apply(&Session::default(), Link::MdbList(key));
+        assert!(session.mdblist().is_ready());
+        assert!(session.bazarr().is_empty() && session.nzbget().is_empty());
+    }
+
+    #[test]
+    fn an_mdblist_import_keeps_the_lists_already_added() {
+        let held = MdbListLink { key: "old".into(), enabled: false, lists: vec![super::super::ListEntry { key: "14".into(), name: "Top".into(), own: false }] };
+        let session = Session::default().with_mdblist(&held);
+        let next = App::MdbList.apply(&session, Link::MdbList("NewKey1".into())).mdblist();
+        assert!(next.is_ready() && next.key == "NewKey1" && next.lists.len() == 1);
+    }
+
+    #[test]
+    fn an_mdblist_file_is_refused_for_what_a_typed_key_is_refused() {
+        let ml = |body: &[u8]| parse(App::MdbList, body).unwrap_err();
+        assert_eq!(ml(b"nope"), Refusal::NotJson);
+        assert_eq!(ml(br#"{"url":"https://x.example.net"}"#), Refusal::NotJson);
+        assert_eq!(ml(br#"{"api_key":""}"#), Refusal::Key);
+        assert_eq!(ml(br#"{"api_key":"has space"}"#), Refusal::Key);
+        assert_eq!(ml(br#"{"api_key":"bell\u0007"}"#), Refusal::Key);
+        assert_eq!(ml(format!(r#"{{"api_key":"{}"}}"#, "a".repeat(65)).as_bytes()), Refusal::Key);
     }
 
     #[test]

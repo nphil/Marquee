@@ -11,7 +11,7 @@ use super::*;
 use plx_machine::machine::{InputEvent, InputKind, TextEdit};
 use plx_plex::plex::mdblist::{Account, Fault, ListRef};
 use plx_plex::plex::mdblist_lists::AddError;
-use plx_plex::plex::session::{ListEntry, MdbListChange};
+use plx_plex::plex::session::{ListEntry, MdbListChange, MdbListLink};
 use plx_platform::i18n::msg;
 use plx_ui::text_buffer::TextBuffer;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -73,13 +73,6 @@ enum ListNote {
     Adding,
     Added(String),
     Failed(AddError),
-}
-
-/// The key as it may be sent: trimmed, letters and digits only (MDBList's are about 25 of them), so it
-/// can sit in a request address as it is.
-fn key_shape(text: &str) -> Option<String> {
-    let key = text.trim();
-    (!key.is_empty() && key.len() <= 64 && key.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| key.to_string())
 }
 
 /// The page's rows from plain inputs (the text-fit tests call this directly). `typing` is the text being
@@ -347,7 +340,7 @@ impl MdblistPage {
         edit.keyboard_up = false;
         if commit && !edit.buf.text().trim().is_empty() {
             match edit.target {
-                Target::Key => match key_shape(edit.buf.text()) {
+                Target::Key => match MdbListLink::normalize_key(edit.buf.text()) {
                     Some(key) => {
                         self.state.problem = false;
                         self.send(MdbListChange::Key(key), fx);
