@@ -19,7 +19,7 @@ impl RequestsScreen {
     /// How tall the header block is, which depends on what stands under it.
     pub(super) fn head_height(&self) -> f32 {
         let height = match self.mode() {
-            Mode::Landing => layout::HEAD_H,
+            Mode::Landing => layout::LANDING_HEAD_H,
             Mode::Films => layout::FILMS_HEAD_H,
             Mode::Search => layout::SEARCH_HEAD_H,
         };
@@ -27,13 +27,14 @@ impl RequestsScreen {
     }
 
     /// The header's controls, left to right.
-    pub(super) fn head_elems(&self) -> ([u32; 4], usize) {
+    pub(super) fn head_elems(&self) -> ([u32; 5], usize) {
         let mode = self.mode();
-        let mut out = [FIELD; 4];
+        let mut out = [FIELD; 5];
         let mut n = 1;
         if mode != Mode::Search {
             out[n] = REFINE;
-            n += 1;
+            out[n + 1] = MOODS;
+            n += 2;
         }
         if self.undo.is_some() {
             out[n] = UNDO;
@@ -51,28 +52,31 @@ impl RequestsScreen {
         elems[..n].contains(&elem)
     }
 
-    /// Where the header's pills stand, measured again only when a word or the page's mode changes.
-    pub(super) fn head_layout(&self, measure: &dyn Measure) -> layout::Head {
+    /// Where the header's pills stand, measured again only when a word, the page's mode or the
+    /// search field's width changes. `open` is [`field_open`](Self::field_open).
+    pub(super) fn head_layout(&self, measure: &dyn Measure, open: bool) -> layout::Head {
         let mode = self.mode();
-        if let Some((stamp, was, head)) = self.head_cache.get() {
-            if stamp == self.head_stamp && was == mode {
+        if let Some((stamp, was, was_open, head)) = self.head_cache.get() {
+            if stamp == self.head_stamp && was == mode && was_open == open {
                 return head;
             }
         }
         let head = layout::head(
             measure,
+            open,
             (mode != Mode::Search).then_some(self.refine_label.as_c_str()),
+            (mode != Mode::Search).then_some(msg::requests_moods_c()),
             self.undo_label.as_deref(),
             (mode == Mode::Films).then_some(self.sort_label.as_c_str()),
         );
-        self.head_cache.set(Some((self.head_stamp, mode, head)));
+        self.head_cache.set(Some((self.head_stamp, mode, open, head)));
         head
     }
 
-    /// Whether the search field is open: focused, being typed in, or holding a query. Otherwise it
-    /// is the round icon button.
-    pub(super) fn field_open(&self, focus: Option<u32>) -> bool {
-        (self.editing && !self.theme_editing()) || focus == Some(FIELD) || !self.query.text().trim().is_empty()
+    /// Whether the search field is open: being typed in or holding a query. Otherwise it is the
+    /// round icon button, which focus alone does not open.
+    pub(super) fn field_open(&self) -> bool {
+        (self.editing && !self.theme_editing()) || !self.query.text().trim().is_empty()
     }
 
     /// The element of this page that holds focus.
@@ -85,10 +89,11 @@ impl RequestsScreen {
     pub(super) fn head_rect(&self, measure: &dyn Measure, elem: u32, top: f32, open: bool) -> Option<Rect> {
         let at = |r: Rect| Rect::new(r.x, r.y + top - self.lift(), r.w, r.h);
         match elem {
-            FIELD => Some(at(if open { layout::FIELD } else { layout::ICON })),
-            REFINE => self.head_layout(measure).refine.map(at),
-            UNDO => self.head_layout(measure).undo.map(at),
-            SORT => self.head_layout(measure).sort.map(at),
+            FIELD => Some(at(if open { self.head_layout(measure, true).field } else { layout::ICON })),
+            REFINE => self.head_layout(measure, open).refine.map(at),
+            MOODS => self.head_layout(measure, open).moods.map(at),
+            UNDO => self.head_layout(measure, open).undo.map(at),
+            SORT => self.head_layout(measure, open).sort.map(at),
             _ => None,
         }
     }
@@ -159,7 +164,6 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         out.push(SectionSpec::new(Sec::Head, Shape::Custom { height: self.head_height(), focusable: true }, FIELD_GROUP));
         match self.mode() {
             Mode::Landing => {
-                out.push(SectionSpec::new(Sec::Moods, Shape::Custom { height: layout::MOODS_H, focusable: true }, moods::GROUP));
                 out.extend(self.shown().map(|row| self.row_section(row.lane)));
             }
             Mode::Films if self.films.row.cards.is_empty() => {
@@ -198,7 +202,6 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
     fn plain_len(&self, k: Sec) -> usize {
         match k {
             Sec::Head => self.head_elems().1,
-            Sec::Moods => moods::LEN,
             Sec::Note => usize::from(matches!(self.films.note(), Some(films::Note::Failed))),
             Sec::Layer => self.layer.as_ref().map_or(0, |l| l.rows.len()),
             Sec::Grid(_) | Sec::Row(..) => 0,
@@ -211,7 +214,6 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
                 let (elems, len) = self.head_elems();
                 (n < len).then(|| elems[n])
             }
-            Sec::Moods => (n < moods::LEN).then(|| moods::elem(n)),
             Sec::Note => (n == 0 && <Self as StackPage<H>>::plain_len(self, k) == 1).then_some(RETRY),
             Sec::Layer => self.layer.as_ref()?.rows.get(n).map(|row| layer::elem(*row)),
             Sec::Grid(_) | Sec::Row(..) => None,
@@ -232,8 +234,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
 
     fn focus_rect(&self, cx: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
         match k {
-            Sec::Head => self.head_rect(cx.measure, FIELD, section.y, self.field_open(self.focused_elem(cx))).unwrap_or_default(),
-            Sec::Moods => Rect::new(MARGIN_X, section.y + layout::MOODS_ROW, SCR_W - 2.0 * MARGIN_X, layout::MOOD_H),
+            Sec::Head => self.head_rect(cx.measure, FIELD, section.y, self.field_open()).unwrap_or_default(),
             Sec::Note => self.retry_rect(cx.measure, section.y),
             Sec::Layer | Sec::Grid(_) | Sec::Row(..) => section,
         }
@@ -243,9 +244,8 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         match k {
             Sec::Head => {
                 let elem = <Self as StackPage<H>>::plain_elem(self, k, n).unwrap_or(FIELD);
-                self.head_rect(cx.measure, elem, section.y, self.field_open(self.focused_elem(cx))).unwrap_or_default()
+                self.head_rect(cx.measure, elem, section.y, self.field_open()).unwrap_or_default()
             }
-            Sec::Moods => moods::rect(n, self.mood_scroll.pos, section.y),
             Sec::Layer => match self.layer.as_ref().and_then(|l| Some((l, *l.rows.get(n)?))) {
                 Some((layer, row)) => layer.row_rect(section, row),
                 None => section,
@@ -276,10 +276,9 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         let focus = cx.focus.current.map(|key| key.elem);
         // Focus coming down from the header or a mood lands on the poster the viewer last had in
         // the row, not on the one the pill's position projects onto.
-        let from_controls = || focus.is_some_and(|e| self.head_has(e) || moods::place(e).is_some() || e == RETRY);
+        let from_controls = || focus.is_some_and(|e| self.head_has(e) || e == RETRY);
         match k {
             Sec::Head => Some(cx.focus.remembered(FIELD_GROUP).filter(|e| self.head_has(*e)).unwrap_or(FIELD)),
-            Sec::Moods => Some(cx.focus.remembered(moods::GROUP).filter(|e| moods::place(*e).is_some()).unwrap_or_else(|| moods::elem(0))),
             Sec::Note => Some(RETRY),
             Sec::Layer => {
                 let layer = self.layer.as_ref()?;
@@ -295,16 +294,13 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         }
     }
 
-    /// The moods and the note belong to the header block: the search pill stays in view above them.
+    /// The note belongs to the header block: the search pill stays in view above it.
     fn reveal_with(&self, k: Sec) -> Option<Sec> {
-        matches!(k, Sec::Moods | Sec::Note).then_some(Sec::Head)
+        (k == Sec::Note).then_some(Sec::Head)
     }
 
     fn reveal_margin(&self, _k: Sec) -> f32 {
-        match self.mode() {
-            Mode::Landing => self.head_height() + layout::MOODS_H,
-            Mode::Films | Mode::Search => self.head_height(),
-        }
+        self.head_height()
     }
 
     fn shelf_foot(&self, _cx: &Cx<'_, H>, _k: Sec) -> f32 {
@@ -347,7 +343,8 @@ impl<H: ContentLike> Screen<H> for RequestsScreen {
         None
     }
     fn prepare(&mut self, _: &mut Budget, cx: &Cx<'_, H>) {
-        self.render.prepare(self.query.text(), self.query.caret(), cx);
+        let field_w = self.head_layout(cx.measure, true).field.w;
+        self.render.prepare(self.query.text(), self.query.caret(), field_w, cx);
     }
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, H>) {
         render::draw(self, f);
@@ -369,10 +366,7 @@ impl<H: ContentLike> Screen<H> for RequestsScreen {
         };
         let mut above = FIELD_GROUP;
         match self.mode() {
-            Mode::Landing => {
-                link(above, moods::GROUP);
-                above = moods::GROUP;
-            }
+            Mode::Landing => {}
             Mode::Films if self.films.row.cards.is_empty() => {
                 if matches!(self.films.note(), Some(films::Note::Failed)) {
                     link(above, NOTE_GROUP);
@@ -458,7 +452,6 @@ impl LogicalState for RequestsScreen {
             taste::History::Unavailable => 3,
         });
         c.bool(self.taste.feedback.show_watched).u32(self.taste.feedback.signals.len() as u32).bool(self.undo.is_some());
-        c.f32(self.mood_scroll.pos).f32(self.mood_scroll.vel).f32(self.mood_target);
         let rows = self.rows.iter().chain(self.results.iter()).chain([&self.films.row]);
         c.seq(rows.clone().count());
         for row in rows {

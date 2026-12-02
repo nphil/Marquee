@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Discover: the round search button only opens into the field when OK is pressed, so moving across the header no longer expands it; while it is open, Refine and Moods stand to its right. The Moods rail is gone from the landing, whose rows now start right under the header; Moods is a pill beside Refine that opens a sheet of the moods grouped by family, each with its genre and theme, and a pick opens Films as before. A cast member's biography is one stop on the page: Up and Down move past it, OK reads it with Up and Down scrolling the text, and Back or OK leaves it. Not yet checked on the TV.
 - The one-shot import file door (the one Bazarr, Radarr, Sonarr and NZBGet use) also takes MDBList: `marquee-mdblist-import.json` holding `{"api_key": "…"}`. The key is held to the same rule as a typed one and stored in the same sealed record; importing it also switches MDBList on. Not yet checked on the TV.
 
 ## 0.14.0

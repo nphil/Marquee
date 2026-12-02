@@ -2,6 +2,7 @@
 //! it runs long, and label/value facts on the right.
 use plx_machine::machine::Measure;
 use plx_ui::consts::{MARGIN_X, SCR_W};
+use plx_ui::label::{HAlign, Label, VAlign};
 use plx_ui::prose_scroll::{self, ProseScroll};
 use plx_ui::text_view::TextView;
 use plx_ui::theme::{self, hero, size, space};
@@ -67,15 +68,24 @@ pub(super) fn rect(r: Rect, facts: usize) -> Rect {
     Rect::new(MARGIN_X, r.y, w, r.h - space::MD)
 }
 
-pub(super) fn draw(p: Painter, r: Rect, heading: &CStr, text: Option<&str>, facts: &[Fact], flow: &AboutFlow, hot: bool, scroll: &ProseScroll, measure: &dyn Measure) {
+/// `hot`: the block holds focus. `reading`: OK has entered it, so Up and Down turn its pages; the plate
+/// firms up to say so, and a focused block that pages offers MORE where its heading ends.
+pub(super) fn draw(p: Painter, r: Rect, heading: &CStr, text: Option<&str>, facts: &[Fact], flow: &AboutFlow, hot: bool, reading: bool, scroll: &ProseScroll, measure: &dyn Measure) {
     let plate = rect(r, facts.len());
     if hot {
-        let ink = theme::OVERLAY_FOCUS_PILL;
+        let ink = if reading { theme::TAB_PLATE_SELECTED } else { theme::OVERLAY_FOCUS_PILL };
         p.rect(plate, theme::CARD_RING_RAD, ink, ink, 0.0);
     }
     let x = plate.x + space::LG;
     let y = plate.y + space::MD;
     plx_ui::cards::draw_heading_c(p.translate(0.0, y), heading, c"", c"", x, 0.0, 1.0, measure);
+    if hot && !reading && flow.pages > 1 && text.is_some() {
+        let cap = measure.cap_h(size::HEADLINE);
+        Label::new(plx_ui::text_view::more_mark().as_ptr(), size::CAPTION, theme::TEXT_SECONDARY)
+            .v(VAlign::Baseline)
+            .h(HAlign::Right)
+            .draw(p.translate(0.0, y), Rect::new(x, 0.0, flow.w, cap));
+    }
     if let Some(text) = text {
         let view = Rect::new(x, y + HEAD, flow.w, flow.h);
         let prose = prose(text, measure);

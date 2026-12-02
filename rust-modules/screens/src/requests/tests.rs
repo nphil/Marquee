@@ -251,12 +251,38 @@ fn up_from_the_search_field_goes_to_the_strip_unless_the_page_was_pushed_over_a_
 }
 
 #[test]
+fn focusing_the_search_button_does_not_open_it_and_right_goes_to_the_next_pill() {
+    use plx_ui::cards::conformance::{CardHarness, Nb};
+    use plx_ui::screen::{By, Dir};
+    let mut h = Harness::new(vec![1]);
+    h.focus_elem(FIELD, By::Dir);
+    assert!(!h.screen.field_open(), "focus alone leaves the round button as it is");
+    assert_eq!(h.neighbour(FIELD, Dir::Right), Nb::To(REFINE));
+    assert_eq!(h.neighbour(REFINE, Dir::Right), Nb::To(MOODS));
+    assert_eq!(h.neighbour(MOODS, Dir::Left), Nb::To(REFINE));
+}
+
+#[test]
+fn the_typing_field_opens_beside_the_pills_and_closes_again_when_focus_leaves_it_empty() {
+    let mut h = Harness::new(vec![1]);
+    let at_rest = h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, REFINE, 0.0, false).unwrap();
+    h.step_fx(ScreenEvent::Activate(FIELD));
+    assert!(h.screen.editing && h.screen.field_open());
+    let field = h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, FIELD, 0.0, true).unwrap();
+    let (refine, moods) = (h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, REFINE, 0.0, true).unwrap(), h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, MOODS, 0.0, true).unwrap());
+    assert!(refine.x >= field.x + field.w && moods.x >= refine.x + refine.w, "the pills stand clear of the open field");
+    assert!(at_rest.x < refine.x);
+    h.focus_elem(REFINE, plx_ui::screen::By::Dir);
+    assert!(!h.screen.editing && !h.screen.field_open(), "an empty field closes when focus leaves it");
+}
+
+#[test]
 fn a_page_pushed_over_a_title_raises_its_header_to_the_top_margin() {
     let h = Harness::new(vec![1]);
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0, true).map(|r| r.y), Some(layout::FIELD.y));
+    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0, false).map(|r| r.y), Some(layout::FIELD.y));
 
     let h = Harness::themed(Keyword { id: 10051, name: "Heist".into() });
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0, true).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y));
+    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0, false).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y));
     assert_eq!(h.screen.head_height(), layout::FILMS_HEAD_H - layout::PUSHED_LIFT);
 }
 

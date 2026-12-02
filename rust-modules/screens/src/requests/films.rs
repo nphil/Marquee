@@ -150,7 +150,7 @@ impl RequestsScreen {
     pub(super) fn filter_changed<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         self.relabel();
         if !self.films.open {
-            self.films.opener = REFINE;
+            self.films.opener = self.layer.as_ref().map_or(REFINE, |l| l.opener);
             self.films.open = true;
         }
         self.restart_films(None, fx);

@@ -55,6 +55,8 @@ pub struct PersonScreen {
     stack: Stack<Sec>,
     revision: u64,
     about_scroll: ProseScroll,
+    /// OK has entered the biography: Up and Down page it instead of moving focus.
+    reading: bool,
     tx: Sender<RequestsReply>,
     inbox: Receiver<RequestsReply>,
     load: Load,
@@ -64,7 +66,7 @@ impl PersonScreen {
     pub fn new(entry: EntryId, tmdb: u32) -> Self {
         let (tx, inbox) = channel();
         Self {
-            entry, tmdb, stack: Stack::new(entry).reveal_on_move(true), revision: 0, about_scroll: ProseScroll::new(),
+            entry, tmdb, stack: Stack::new(entry).reveal_on_move(true), revision: 0, about_scroll: ProseScroll::new(), reading: false,
             tx, inbox, load: Load::Loading,
         }
     }
@@ -97,6 +99,7 @@ impl PersonScreen {
             Err(error) => Load::Failed(error),
         };
         self.about_scroll = ProseScroll::new();
+        self.reading = false;
         self.revision += 1;
         true
     }
@@ -120,23 +123,30 @@ impl PersonScreen {
         }
     }
 
-    /// Up and Down turn the biography's pages while it is focused; at either end they move on.
-    fn scroll_about<H: ContentLike>(&mut self, key: Key, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> bool {
-        if !cx.focus.current.is_some_and(|k| k.entry == self.entry && k.elem == ABOUT) {
+    /// The biography is ONE focus stop: Up and Down move past it like any other block. OK enters it
+    /// (`reading`), and then they turn its pages, holding at both ends; Back or OK leaves it again.
+    fn page_about<H: ContentLike>(&mut self, key: Key, fx: &mut Effects<'_, H>) -> bool {
+        if !self.reading {
             return false;
         }
-        let Some(ready) = self.ready() else { return false };
+        let Some(pages) = self.ready().map(|r| r.about_flow.pages) else { return false };
         let page = self.about_scroll.page;
-        self.about_scroll.page = match key {
-            Key::Down if page < ready.about_flow.pages => page + 1,
-            Key::Up if page > 1 => page - 1,
-            _ => return false,
-        };
-        fx.invalidate(Provenance::Input);
+        let next = if key == Key::Down { (page + 1).min(pages) } else { page.saturating_sub(1).max(1) };
+        if next != page {
+            self.about_scroll.page = next;
+            fx.invalidate(Provenance::Input);
+        }
         true
     }
 
-    fn activate<H: ContentLike>(&self, elem: u32, fx: &mut Effects<'_, H>) -> Handled {
+    fn activate<H: ContentLike>(&mut self, elem: u32, fx: &mut Effects<'_, H>) -> Handled {
+        if elem == ABOUT {
+            if self.ready().is_some_and(|r| r.about_flow.pages > 1) {
+                self.reading = !self.reading;
+                fx.invalidate(Provenance::Input);
+            }
+            return Handled::Yes;
+        }
         let Some(card) = self.ready().and_then(|r| r.card(elem)) else { return Handled::Yes };
         let arg = match &card.open {
             Open::Library(sid, rk) => ContentArg::Detail { sid: *sid, rk: rk.clone() },
@@ -167,7 +177,8 @@ impl<H: ContentLike> Machine<H> for PersonScreen {
         }
         match ev {
             ScreenEvent::Mount => fx.push(Fx::App(AppFx::Requests(RequestsCmd::Person { tmdb: self.tmdb, reply: self.tx.clone() }))),
-            ScreenEvent::Tick(_) | ScreenEvent::Enter(_) | ScreenEvent::FocusMoved { .. } => {}
+            ScreenEvent::Tick(_) | ScreenEvent::Enter(_) => {}
+            ScreenEvent::FocusMoved { to, .. } => self.reading &= to.entry == self.entry && to.elem == ABOUT,
             ScreenEvent::Activate(elem) => return self.activate(*elem, fx),
             ScreenEvent::PressCommit(_) => {
                 if let Some(StackEvent::Card(_, CardEvent::Activate(elem))) = stack { return self.activate(elem, fx); }
@@ -176,7 +187,11 @@ impl<H: ContentLike> Machine<H> for PersonScreen {
             ScreenEvent::Input(plx_machine::machine::InputEvent {
                 kind: InputKind::Key { key: key @ (Key::Up | Key::Down), edge: Edge::Down | Edge::Repeat, .. }, ..
             }) => {
-                if !self.scroll_about(*key, cx, fx) { return Handled::No; }
+                if !self.page_about(*key, fx) { return Handled::No; }
+            }
+            ScreenEvent::Input(input) if self.reading && matches!(input.kind, InputKind::Key { key: Key::Back, edge: Edge::Down, .. }) => {
+                self.reading = false;
+                fx.invalidate(Provenance::Input);
             }
             ScreenEvent::Input(input) if matches!(input.kind, InputKind::Key { key: Key::Back, edge: Edge::Down, .. }) => {
                 fx.push(Fx::App(AppFx::Content(ContentReq::Back)));
@@ -209,6 +224,8 @@ impl<H: ContentLike> StackPage<H> for PersonScreen {
     fn cards<'a>(&'a self, _: &'a Cx<'_, H>, k: Sec) -> Option<Self::Cards<'a>> { self.cards_of(k) }
     fn card_has_menu(&self, _: &Cx<'_, H>, _: Sec, _: &u32) -> bool { false }
     fn plain_len(&self, k: Sec) -> usize { usize::from(k == Sec::About) }
+    /// The biography is reached from the top of the page: focusing it brings the portrait, name and facts above it into view.
+    fn reveal_with(&self, k: Sec) -> Option<Sec> { (k == Sec::About).then_some(Sec::Hero) }
     fn plain_elem(&self, k: Sec, n: usize) -> Option<u32> { (k == Sec::About && n == 0).then_some(ABOUT) }
     fn focus_rect(&self, _: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
         self.ready().filter(|_| k == Sec::About).map_or(section, |r| about::rect(section, r.facts.len()))
@@ -238,7 +255,7 @@ impl<H: ContentLike> StackPage<H> for PersonScreen {
         match k {
             Sec::Hero => paint::hero(p, r.y, ready, f.cx.measure),
             Sec::About if plx_ui::on_axis(r.y, r.h, plx_ui::consts::SCR_H, 0.0) => about::draw(
-                p, r, msg::requests_person_biography_c(), ready.biography(), &ready.facts, &ready.about_flow, hot == Some(ABOUT),
+                p, r, msg::requests_person_biography_c(), ready.biography(), &ready.facts, &ready.about_flow, hot == Some(ABOUT), self.reading,
                 &self.about_scroll, f.cx.measure,
             ),
             _ => {}
@@ -293,6 +310,7 @@ impl LogicalState for PersonScreen {
         c.u32(self.entry.0).u32(self.tmdb).u64(self.revision);
         c.u32(match self.load { Load::Loading => 0, Load::Ready(_) => 1, Load::Failed(_) => 2 });
         self.about_scroll.write(c);
+        c.u32(u32::from(self.reading));
         self.stack.write_scroll(c);
         for k in Sec::ALL {
             if let Some(shelf) = self.stack.shelf(k) { shelf.write(c); }

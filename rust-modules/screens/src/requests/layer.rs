@@ -38,6 +38,8 @@ pub(super) enum Value {
     /// A row that only says something.
     Note,
     Open(Pane),
+    /// A mood of the Moods page, by its place in the list.
+    Mood(usize),
     HideWatched,
     Show,
     ClearAll,
@@ -236,12 +238,14 @@ impl RequestsScreen {
             self.keyword_search = None;
             self.theme_input = TextBuffer::new(String::new(), 0);
         }
-        if pane == Pane::Genre && matches!(self.genres, Genres::Unknown) {
+        if matches!(pane, Pane::Genre | Pane::Moods) && matches!(self.genres, Genres::Unknown) {
             self.want_genres(fx);
         }
         let Some(layer) = &mut self.layer else { return };
         layer.kind = LayerKind::Sheet(pane);
-        layer.table.set_title((pane != Pane::Main).then(|| pane.title().to_owned()));
+        layer.table.set_title((!matches!(pane, Pane::Main | Pane::Moods)).then(|| pane.title().to_owned()));
+        // The Moods page is a picker of titles over a second line, which the table sets taller and bolder.
+        layer.table.compact = pane != Pane::Moods;
         self.rebuild_layer(prefer, false);
         if pane == Pane::Find && !self.editing {
             self.keyboard(true, false, fx);
@@ -309,6 +313,8 @@ impl RequestsScreen {
     pub(super) fn layer_back<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         let Some(layer) = &self.layer else { return };
         match layer.kind {
+            // The theme list reached from the Moods page goes back to it, not to Refine.
+            LayerKind::Sheet(Pane::Themes) if layer.base == Pane::Moods => self.show_pane(Pane::Moods, Some(Value::Open(Pane::Themes)), fx),
             LayerKind::Sheet(pane) => match pane.parent().filter(|_| pane != layer.base) {
                 Some(parent) => self.show_pane(parent, Some(Value::Open(pane)), fx),
                 None => self.close_layer(fx),
@@ -405,8 +411,9 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
     layer.table.draw(p, frame, measure);
     if layer.is_sheet() {
         let band = Rect::new(panel.x + CONTENT_X, panel.y, panel.w - 2.0 * CONTENT_X, SHEET_BAND);
-        Label::new(msg::requests_refine_c().as_ptr(), size::HEADLINE, theme::TEXT_PRIMARY).bold().draw(p, band);
-        if screen.films.open && screen.films.read > 0 {
+        let title = if layer.base == Pane::Moods { msg::requests_moods_c() } else { msg::requests_refine_c() };
+        Label::new(title.as_ptr(), size::HEADLINE, theme::TEXT_PRIMARY).bold().draw(p, band);
+        if layer.base != Pane::Moods && screen.films.open && screen.films.read > 0 {
             Label::new(screen.count_text.as_ptr(), size::BODY, theme::TEXT_SECONDARY).h(HAlign::Right).draw(p, band);
         }
     }

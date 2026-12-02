@@ -266,6 +266,12 @@ impl Harness {
         self.step_fx(ScreenEvent::Activate(layer::elem(row))).0
     }
 
+    /// Pick mood `n` from the Moods sheet, which the header's pill opens.
+    pub(super) fn pick_mood(&mut self, n: usize) -> Vec<Stamped<ReqHost>> {
+        self.step_fx(ScreenEvent::Activate(MOODS));
+        self.choose(layer::Value::Mood(n))
+    }
+
     /// Answer the Films reads in `out`, and the ones that follow, from a list of `pages` Seerr pages
     /// of twenty films numbered from 1: how many reads were answered.
     pub(crate) fn serve(&mut self, mut out: Vec<Stamped<ReqHost>>, pages: u32) -> u32 {
@@ -284,7 +290,7 @@ impl Harness {
     /// twenty films numbered from 1.
     pub(crate) fn films_read(pages: u32) -> Self {
         let mut h = Self::new(Vec::new());
-        let (out, _) = h.step_fx(ScreenEvent::Activate(moods::elem(2)));
+        let out = h.pick_mood(2);
         h.serve(out, pages);
         h
     }
