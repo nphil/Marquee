@@ -22,7 +22,7 @@ the presets instead of opening a list. The preview is the real renderer: the sam
 scales it into the picture with the page's own look (a pick shows in the frame it is made), so size, line pitch,
 placement, edge, box and the Blend tone are the player's arithmetic. The picture is a gradient (daylight,
 night, snow) whose luma the Blend tone follows; a sixth sample is a script with a look of its own, which shows
-what File styling does.
+what keeping the file's styling does.
 
 Two kinds of effect, by where they happen:
 
