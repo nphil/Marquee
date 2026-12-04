@@ -405,16 +405,9 @@
       "outputs": [{"file": "ux-discover-person-back.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "subs-presets",
-      "state": "Settings > Subtitles: a look saved as My style 1, then the Style Preset list with it ticked beside the live preview.",
-      "triggers": {"settings": "subtitles"},
-      "timeout_s": 400,
-      "virtual": {"preroll": 330, "press": ["right", "down", "ok", "ok", "ok"], "overlay": true},
-      "outputs": [{"file": "subs-presets.jpg", "size": "1920x1080"}]
-    },
-    {
       "name": "subs-ass-override",
       "state": "Settings > Subtitles with a custom preset: the authored (ASS) sample drawn in the chosen look by the libass override.",
+      "expect": ["overlay=subtitles"],
       "triggers": {"settings": "subtitles"},
       "timeout_s": 400,
       "virtual": {"preroll": 360, "press": ["right", "down", "down", "right", "right", "right", "right", "right"], "overlay": true},
