@@ -1045,6 +1045,10 @@ pub fn select_subtitle_position(position: SubtitlePosition, reply: Option<Sender
 
 /// The subtitle look beyond the three quick picks, for the seated profile. Safe from any thread.
 pub fn subtitle_look() -> SubtitleLook { SubtitleLookPref::live() }
+/// The saved looks of the seated profile (Settings > Subtitles > Preset), empty while unseated.
+pub fn saved_subtitle_presets() -> Vec<plx_plex::plex::session::UserPreset> {
+    plx_plex::plex::session::own_subtitle_presets(&plx_plex::plex::session::peek(), &plx_plex::plex::session::current_seat())
+}
 pub fn restore_subtitle_look(look: SubtitleLook) { restore_live::<SubtitleLookPref>(look) }
 /// [`select_subtitle_size`] for the whole look: a preset, or one row of the Subtitles page.
 pub fn select_subtitle_look(look: SubtitleLook, reply: Option<Sender<bool>>) {
