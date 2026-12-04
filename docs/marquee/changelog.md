@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Subtitles: one style for every kind of subtitle. A custom style now also restyles ASS/SSA subtitles; "Keep the file's styling" (off by default) leaves them as authored, and picture subtitles keep their own look. Settings > Subtitles can save the current look as a named preset (up to ten per profile), shown with the built-in presets and in the player's Style menu; a saved preset can be renamed, updated or deleted, with Undo. Not yet checked on the TV.
+
 ## 0.14.2
 
 - Discover: the round search button only opens into the field when OK is pressed, so moving across the header no longer expands it; while it is open, Refine and Moods stand to its right. The Moods rail is gone from the landing, whose rows now start right under the header; Moods is a pill beside Refine that opens a sheet of the moods grouped by family, each with its genre and theme, and a pick opens Films as before. A cast member's biography is one stop on the page: Up and Down move past it, OK reads it with Up and Down scrolling the text, and Back or OK leaves it. Not yet checked on the TV.

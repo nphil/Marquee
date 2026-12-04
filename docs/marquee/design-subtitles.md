@@ -9,7 +9,7 @@ of the Marquee design.
 One stored setting per profile, `subtitle_look` (`plx_plex::plex::session::SubtitleLook`): preset, font,
 bold, size, colour, opacity, edge and its width, background (none, line box, window) with colour, opacity,
 corner radius and padding, anchor (bottom or top) and nudge, line spacing, Blend with video, Reveal as
-spoken, and how authored ASS is treated. The Size, Position and Color ladders of the player's Style pages
+spoken, and whether authored ASS keeps its own styling (`keep_file_style`). The Size, Position and Color ladders of the player's Style pages
 stay and win: a ladder pick clears the matching field of the look and the preset reads Custom.
 
 Built: Preset, Font, Edge, Background, Reveal as spoken and Blend with video on the player's Style pages,
@@ -79,12 +79,21 @@ missing or mismatched alignment must retain estimated reveal rather than apply a
 - **Sidecar readiness**: native ABI 6 requires at least one authored cue with positive duration. An empty
   render window before or between cues is valid. Renderer publication carries an epoch so an older load
   cannot report readiness for a newer selection.
-- **Authored ASS** is kept as authored unless the look's `ass` field says `Mine` (Settings > Subtitles > File
-  styling): libass (`ass_set_selective_style_override`, `plx_ass_set_style_override`) then replaces the
-  font, size, weight and edge of every event that is not explicitly placed with the header's own, in white
-  letters (the look's colour and opacity are painted over the frame as for a text subtitle), and inline
-  `\fn \fs \c` tags are ignored on those events. A positioned event (a sign) keeps the file's look. A karaoke
-  line keeps its timing and loses its two colours.
+- **Authored ASS** follows the look whenever the look is custom (any preset but Marquee), unless Settings >
+  Subtitles > "Keep the file's styling" is on: libass (`ass_set_selective_style_override`,
+  `plx_ass_set_style_override`) then replaces the font, size, weight and edge of every event that is not
+  explicitly placed with the header's own, in white letters (the look's colour and opacity are painted over
+  the frame as for a text subtitle), and inline `\fn \fs \c` tags are ignored on those events. A positioned
+  event (a sign) keeps the file's look. A karaoke line keeps its timing and loses its two colours. Picture
+  subtitles (PGS, VobSub) are bitmaps and always keep their own look.
+
+### Saved presets
+
+A profile keeps up to ten named looks (`ProfilePrefs.subtitle_presets`, `UserPreset`; erased with the
+account's settings). They store the styling only, never the "keep the file's styling" switch. Settings >
+Subtitles > Preset opens the list (built-ins, then "Yours"); RIGHT on a saved one opens Rename / Update to the
+current look / Delete, and a delete, update or rename can be undone from the list's Undo row. The player's
+Style > Preset picker lists and applies them but does not manage them.
 
 ## Wrong subtitles?
 
