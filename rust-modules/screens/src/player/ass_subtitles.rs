@@ -33,17 +33,6 @@ impl Mapping {
     }
 }
 
-/// The look a script's own styling is overridden with, if any. Only an authored script is (text
-/// subtitles are converted in the look already); image subtitles are bitmaps, never scripts, so
-/// they never come here and keep their own look.
-pub fn file_override(
-    authored: bool,
-    look: &plx_plex::plex::session::SubtitleLook,
-    style: impl FnOnce() -> text_style::TextStyle,
-) -> Option<text_style::TextStyle> {
-    (authored && look.restyles_files()).then(style)
-}
-
 #[derive(Default)]
 pub struct AssSubtitles {
     frame: Option<Arc<ass::Frame>>,
@@ -162,7 +151,7 @@ impl AssSubtitles {
         );
         // A script with its own styling is drawn in the viewer's look when that look is a custom
         // one and they have not asked to keep the file's own.
-        let mine = file_override(!source.origin.is_text(), &plx_media::route::subtitle_look(), text_style::TextStyle::current);
+        let mine = text_style::file_override(!source.origin.is_text(), &plx_media::route::subtitle_look(), text_style::TextStyle::current);
         let accepted = self.follow(&source, clock, viewport, coded, mine, plx_media::player::subtitle_pace(ps, tick_ms));
         ass::accept_word_timing(&source, accepted.then(|| self.frame.as_deref()).flatten(), clock,
             viewport.width, viewport.height, coded.0, coded.1, mine);

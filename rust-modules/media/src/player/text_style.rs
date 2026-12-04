@@ -484,6 +484,17 @@ pub fn today_layout(lines: usize, scale: f32, baseline: f32) -> TodayLayout {
     }
 }
 
+/// The look a script's own styling is overridden with, if any. Only an authored script is (text
+/// subtitles are converted in the look already); image subtitles are bitmaps, never scripts, so
+/// they never come here and keep their own look.
+pub fn file_override(
+    authored: bool,
+    look: &plx_plex::plex::session::SubtitleLook,
+    style: impl FnOnce() -> TextStyle,
+) -> Option<TextStyle> {
+    (authored && look.restyles_files()).then(style)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

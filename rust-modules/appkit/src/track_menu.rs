@@ -914,7 +914,7 @@ impl TrackMenuState {
             size: plx_media::route::subtitle_size(),
             position: plx_media::route::subtitle_position(),
             look: plx_media::route::subtitle_look(),
-            saved: plx_plex::plex::session::own_subtitle_presets(&plx_plex::plex::session::peek(), &plx_plex::plex::session::current_seat()),
+            saved: plx_media::route::saved_subtitle_presets(),
             pages: PageStack::new(),
             renderer: SubRenderer::Text,
             sub_sig: None,

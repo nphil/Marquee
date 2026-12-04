@@ -557,7 +557,7 @@ fn the_look_is_one_value_whatever_the_subtitle_kind() {
 
 #[test]
 fn a_custom_look_restyles_scripts_and_keeping_the_files_styling_leaves_them() {
-    use crate::player::ass_subtitles::file_override;
+    use plx_media::player::text_style::file_override;
     let style = TextStyle::default();
     let custom = SubtitleLook { preset: LookPreset::Custom, font: SubFont::Serif, ..SubtitleLook::DEFAULT };
     assert!(file_override(true, &custom, || style).is_some(), "a custom look overrides a script's own styling");

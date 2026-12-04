@@ -510,7 +510,7 @@ impl Preview {
         let clock = if look.reveal == Reveal::Off { HELD_MS } else { i64::from(now.wrapping_sub(self.since) % LOOP_MS) };
         if let Some(held) = &self.source {
             // a script with its own styling is drawn in a custom look unless the file's own is kept
-            let mine = crate::player::ass_subtitles::file_override(held.authored(), look, || style);
+            let mine = plx_media::player::text_style::file_override(held.authored(), look, || style);
             self.ass.preview(held.source.clone(), clock, CANVAS, SCENES[choices.scene].luma, now, mine);
         }
     }
