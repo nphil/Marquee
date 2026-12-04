@@ -638,6 +638,8 @@ pub struct TrackMenuState {
     /// The whole caption look the Preset, Font, Edge, Background, Reveal and Blend rows read out and
     /// check, seeded from the route on open (the same rule as `tone`).
     look: SubtitleLook,
+    /// The profile's saved looks, listed after the built-in presets in the Preset picker.
+    saved: Vec<plx_plex::plex::session::UserPreset>,
     /// The pages pushed above the Subtitles root, outermost first (empty = the root). Each entry
     /// carries the opener and scroll of the page beneath it.
     pages: PageStack<TrackPage, TrackRow>,
@@ -912,6 +914,7 @@ impl TrackMenuState {
             size: plx_media::route::subtitle_size(),
             position: plx_media::route::subtitle_position(),
             look: plx_media::route::subtitle_look(),
+            saved: plx_plex::plex::session::own_subtitle_presets(&plx_plex::plex::session::peek(), &plx_plex::plex::session::current_seat()),
             pages: PageStack::new(),
             renderer: SubRenderer::Text,
             sub_sig: None,
@@ -1678,11 +1681,17 @@ impl TrackMenuState {
             }
             StyleField::Preset => {
                 // the last rung, Custom, is a label for what a hand edit leaves, not a choice
-                let Some(preset) = LookPreset::PICKER.get(rung).copied() else { return TrackOk::Inert };
-                if self.look.preset == preset {
-                    return TrackOk::Inert;
-                }
-                self.look = preset.applied(&self.look);
+                let next = match LookPreset::PICKER.get(rung) {
+                    Some(preset) if self.look.preset == *preset && !self.saved.iter().any(|u| u.is_in_use(&self.look)) => {
+                        return TrackOk::Inert;
+                    }
+                    Some(preset) => preset.applied(&self.look),
+                    None => match self.saved.get(rung - LookPreset::PICKER.len()) {
+                        Some(user) if !user.is_in_use(&self.look) => user.applied(&self.look),
+                        _ => return TrackOk::Inert,
+                    },
+                };
+                self.look = next;
                 TrackCommit::SubtitleLook(self.look)
             }
             StyleField::Brightness => {
@@ -1707,13 +1716,33 @@ impl TrackMenuState {
         TrackOk::Commit { commit, keep_open: true }
     }
 
+    /// How many rungs `field` has here: the Preset ladder lists the saved looks between the built-in
+    /// presets and the Custom label.
+    fn rung_count(&self, field: StyleField) -> usize {
+        field.rungs() + if field == StyleField::Preset { self.saved.len() } else { 0 }
+    }
+
+    /// [`StyleField::rung_text`], naming a saved look's rung by its own name.
+    fn rung_text(&self, field: StyleField, i: usize) -> String {
+        let builtin = LookPreset::PICKER.len();
+        match (field, i.checked_sub(builtin).and_then(|k| self.saved.get(k))) {
+            (StyleField::Preset, Some(user)) => user.name.clone(),
+            // past the saved looks the last rung is still Custom
+            (StyleField::Preset, None) if i > builtin => preset_label(LookPreset::Custom).to_string(),
+            _ => field.rung_text(i),
+        }
+    }
+
     /// The rung of `field` the panel currently reads out and checks.
     fn current_rung(&self, field: StyleField) -> usize {
         let rung = match field {
             StyleField::Size => self.size.index() as usize,
             StyleField::Position => self.position.index() as usize,
             StyleField::Color => self.tone.index() as usize,
-            StyleField::Preset => LookPreset::PICKER.iter().position(|p| *p == self.look.preset).unwrap_or(LookPreset::PICKER.len()),
+            StyleField::Preset => match self.saved.iter().position(|u| u.is_in_use(&self.look)) {
+                Some(i) => LookPreset::PICKER.len() + i,
+                None => LookPreset::PICKER.iter().position(|p| *p == self.look.preset).unwrap_or(LookPreset::PICKER.len() + self.saved.len()),
+            },
             StyleField::Font => self.look.font.index(),
             StyleField::Edge => self.look.edge.index(),
             StyleField::Background => self.look.back.index(),
@@ -2178,9 +2207,16 @@ impl TrackMenuState {
     fn style_form(&self) -> TrackForm {
         let field_row = |field: StyleField| {
             Row::new(field.label())
-                .value(self.exact_readout(field).unwrap_or_else(|| field.rung_text(self.current_rung(field))))
+                .value(self.exact_readout(field).unwrap_or_else(|| self.rung_text(field, self.current_rung(field))))
         };
-        let reaches = self.renderer == SubRenderer::Text;
+        // A styled script follows a custom look (and so its Size and Position) once one is chosen; the
+        // look's own rows stay open there, since choosing a preset is what makes it custom.
+        let reaches = match self.renderer {
+            SubRenderer::Text => true,
+            SubRenderer::Image => false,
+            SubRenderer::Styled => self.look.restyles_files(),
+        };
+        let looks = self.renderer != SubRenderer::Image;
         let mut sec = FormSection::new("")
             .item(
                 TrackRow::OpenField(StyleField::Size),
@@ -2208,7 +2244,7 @@ impl TrackMenuState {
             .into_iter()
             .fold(FormSection::new(""), |sec, field| {
                 sec.item(TrackRow::OpenField(field), RowKind::Nav(TrackPage::Picker(field)), (), field_row(field))
-                    .disabled(!reaches)
+                    .disabled(!looks)
             })
             .item(
                 TrackRow::OpenField(StyleField::Blend),
@@ -2216,7 +2252,7 @@ impl TrackMenuState {
                 (),
                 field_row(StyleField::Blend),
             );
-        if let Some(note) = self.renderer.note() {
+        if let Some(note) = self.renderer.note().filter(|_| !reaches) {
             sec = sec.note(note);
         }
         Form::new().section(sec).section(look)
@@ -2227,8 +2263,8 @@ impl TrackMenuState {
     fn picker_form(&self, field: StyleField) -> TrackForm {
         // while an exact value rules, no rung is the caption's: the nearest is only where focus lands
         let current = TrackRow::Choice(field, if self.exact_readout(field).is_some() { usize::MAX } else { self.current_rung(field) });
-        let sec = (0..field.rungs()).fold(FormSection::new(""), |sec, rung| {
-            sec.choice(TrackRow::Choice(field, rung), (), Row::new(field.rung_text(rung)), |id| *id == current)
+        let sec = (0..self.rung_count(field)).fold(FormSection::new(""), |sec, rung| {
+            sec.choice(TrackRow::Choice(field, rung), (), Row::new(self.rung_text(field, rung)), |id| *id == current)
         });
         let form = Form::new().section(sec);
         if field != StyleField::Color {
@@ -6548,6 +6584,7 @@ mod focus_tests {
             size: SubtitleSize::Medium,
             position: SubtitlePosition::Low,
             look: SubtitleLook::default(),
+            saved: Vec::new(),
             pages: PageStack::new(),
             renderer: SubRenderer::Text,
             sub_sig: None,
@@ -7284,6 +7321,31 @@ mod style_page_tests {
                 teardown(&ps);
             }
         }
+    }
+
+    /// **Saved looks sit after the built-in presets and before Custom; picking one applies it.**
+    #[test]
+    fn saved_looks_follow_the_built_in_presets_and_picking_one_applies_it() {
+        use plx_plex::plex::session::UserPreset;
+        let _g = plx_base::testlock::serial();
+        let (mut menu, ps, _store) = open_text();
+        let night = UserPreset {
+            id: 1,
+            name: "Night".to_string(),
+            look: SubtitleLook { preset: LookPreset::Custom, size_pct: 130, ..LookPreset::HighContrast.look() },
+        };
+        menu.saved = vec![night.clone()];
+        let builtin = LookPreset::PICKER.len();
+        assert_eq!(menu.rung_count(StyleField::Preset), builtin + 2);
+        assert_eq!(menu.rung_text(StyleField::Preset, builtin), "Night");
+        assert_eq!(menu.rung_text(StyleField::Preset, builtin + 1), preset_label(LookPreset::Custom));
+        let TrackOk::Commit { commit: TrackCommit::SubtitleLook(look), .. } = menu.pick_style(StyleField::Preset, builtin) else {
+            panic!("a saved look is a pick")
+        };
+        assert!(night.is_in_use(&look));
+        assert_eq!(menu.current_rung(StyleField::Preset), builtin, "and it is the rung checked");
+        assert!(matches!(menu.pick_style(StyleField::Preset, builtin), TrackOk::Inert), "picking it again changes nothing");
+        teardown(&ps);
     }
 
     /// The title band is a pointer-only stop: its key is recognised, no row owns it.

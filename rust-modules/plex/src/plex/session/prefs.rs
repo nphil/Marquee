@@ -46,6 +46,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 mod profile_prefs;
 #[cfg(test)]
 mod profile_prefs_tests;
+mod subtitle_presets;
 mod title_feedback;
 #[cfg(test)]
 mod title_feedback_tests;
@@ -58,7 +59,9 @@ pub use profile_prefs::{
     effective, effective_hud, own_prefs, persist_profile_hud, persist_profile_pref, persist_profile_tour_seen, put_own_hud, put_own_tour_seen, stored_effective_hud, put_own, stored_effective, tour_seen, ProfilePrefs, ProfilePrefsPref,
     ProfilePrefsRecord, ProfileSetting, ProfileWrite, persist_profile_rewatch_hide, put_own_rewatch_hidden, rewatch_hidden, RewatchHide, REWATCH_HIDDEN_MAX,
     own_title_feedback, persist_profile_title_feedback, put_own_title_feedback,
+    own_subtitle_presets, persist_profile_subtitle_presets, put_own_subtitle_presets_change,
 };
+pub use subtitle_presets::{clean_name, default_name, PresetChange, UserPreset, PRESET_NAME_MAX, USER_PRESETS_MAX};
 pub use title_feedback::{FeedbackChange, Signal, TitleFeedback, TitleSignal, TITLE_SIGNALS_MAX};
 pub use track_memory::{
     AudioMemo, SubtitleMemo, SubtitleTrackMemo, TrackMemoryEntry, TrackMemoryPref, CAP as TRACK_MEMORY_CAP,

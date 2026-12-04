@@ -188,7 +188,7 @@
   "widgets.tracks.style_size": "Tamaño",
   "widgets.tracks.style_position": "Posición",
   "widgets.tracks.style_image_note": "Subtítulos de imagen: solo color y brillo.",
-  "widgets.tracks.style_styled_note": "Los subtítulos con estilo mantienen su propio tamaño y posición.",
+  "widgets.tracks.style_styled_note": "Tamaño y posición solo cambian con un aspecto propio.",
   "widgets.tracks.timing": "Sincronización",
   "widgets.tracks.tone_white": "Blanco",
   "widgets.tracks.tone_silver": "Plateado",

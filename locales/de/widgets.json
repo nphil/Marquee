@@ -184,7 +184,7 @@
   "widgets.tracks.style_size": "Größe",
   "widgets.tracks.style_position": "Position",
   "widgets.tracks.style_image_note": "Bilduntertitel: nur Farbe und Helligkeit änderbar.",
-  "widgets.tracks.style_styled_note": "Formatierte Untertitel behalten Größe und Position.",
+  "widgets.tracks.style_styled_note": "Größe und Position gelten nur mit eigenem Look.",
   "widgets.tracks.timing": "Timing",
   "widgets.tracks.tone_white": "Weiß",
   "widgets.tracks.tone_silver": "Silber",

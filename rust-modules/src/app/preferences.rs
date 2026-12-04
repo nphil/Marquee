@@ -137,6 +137,23 @@ pub(super) fn execute(command: PreferenceCmd) {
                 },
             );
         }
+        PreferenceCmd::SubtitlePresets { change, reply } => {
+            use plx_plex::plex::session::{persist_profile_subtitle_presets, ProfileWrite};
+            let Some(write) = ProfileWrite::capture() else {
+                let _ = reply.send(false);
+                plx_machine::idle::invalidate();
+                return;
+            };
+            let _ = plx_base::storage_worker::submit_retained(move || {
+                let _ = reply.send(persist_profile_subtitle_presets(&write, &change));
+                plx_machine::idle::invalidate();
+            });
+        }
+        PreferenceCmd::SubtitlePresetsRead { reply } => {
+            let session = plx_plex::plex::session::peek();
+            let _ = reply.send(plx_plex::plex::session::own_subtitle_presets(&session, &plx_plex::plex::session::current_seat()));
+            plx_machine::idle::invalidate();
+        }
         PreferenceCmd::BazarrRead { reply } => {
             let session = plx_plex::plex::session::peek();
             let link = session.bazarr();

@@ -229,7 +229,7 @@ struct Key {
     height: i32,
     storage_width: i32,
     storage_height: i32,
-    /// The viewer's look laid over an authored script (`AssMode::Mine`), `None` for everything else.
+    /// The viewer's look laid over an authored script (a look that restyles files), `None` for everything else.
     /// A change of it is a new frame, and the worker re-applies it to the held renderer.
     mine: Option<super::text_style::TextStyle>,
 }

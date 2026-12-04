@@ -42,6 +42,7 @@ use crate::plex::session::{
     SubtitlePosition, SubtitleSize, SubtitleTone, UnderPosters,
 };
 use crate::plex::AudioEnhancements;
+use super::subtitle_presets::{sanitized, PresetChange, UserPreset};
 use super::title_feedback::{FeedbackChange, TitleFeedback};
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +105,10 @@ pub struct ProfilePrefs {
     /// and absent reads as an empty record. Unreadable reads as absent.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
     pub title_feedback: Option<TitleFeedback>,
+    /// The subtitle looks this profile saved under a name, in the order saved. Not a [`Setting`]: no
+    /// legacy key, and absent reads as none. Unreadable reads as absent.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::de_soft_opt")]
+    pub subtitle_presets: Option<Vec<UserPreset>>,
 }
 
 /// A show whose next-episode entry the profile removed: the show's catalog id (24 hex digits) and
@@ -307,6 +312,36 @@ pub fn put_own_title_feedback_change(records: &mut Vec<ProfilePrefsRecord>, user
     held.apply(change, now) && put_own_title_feedback(records, user, stamp, &held)
 }
 
+/// The subtitle looks the profile `seat` names saved. Nobody seated: none.
+pub fn own_subtitle_presets(session: &Session, seat: &Seat) -> Vec<UserPreset> {
+    match seat {
+        Seat::Seated { user, stamp } => sanitized(
+            own_prefs(&session.prefs.profile_prefs, user, stamp).and_then(|p| p.subtitle_presets.clone()).unwrap_or_default(),
+        ),
+        Seat::Unseated => Vec::new(),
+    }
+}
+
+/// [`put_own_title_feedback_change`] for the saved subtitle looks: one change applied to the list the
+/// profile holds in `records`; an emptied list is stored as no list.
+pub fn put_own_subtitle_presets_change(records: &mut Vec<ProfilePrefsRecord>, user: &str, stamp: &str, change: &PresetChange) -> bool {
+    if stamp.is_empty() {
+        return false;
+    }
+    let mut list = own_prefs(records, user, stamp).and_then(|p| p.subtitle_presets.clone()).unwrap_or_default();
+    if !change.apply(&mut list) {
+        return false;
+    }
+    records.prune_foreign(stamp);
+    let at = records.position_of(user, stamp).unwrap_or_else(|| {
+        records.push(ProfilePrefsRecord { user: user.to_string(), account: stamp.to_string(), ..Default::default() });
+        records.len() - 1
+    });
+    records[at].prefs.subtitle_presets = (!list.is_empty()).then_some(list);
+    records.prune_empty();
+    true
+}
+
 /// What a profile reads for [`HudSelectionPref`]: its own pick, else the legacy install-wide key; empty is the
 /// built-in. [`effective`]'s counterpart for a `String` value, which no [`Setting`] can carry.
 pub fn effective_hud(legacy: &Preferences, own: Option<&ProfilePrefs>) -> String {
@@ -459,6 +494,12 @@ pub fn persist_profile_rewatch_hide(w: &ProfileWrite, hide: &RewatchHide) -> boo
 /// is applied inside the read-modify-write, to the record stored at that moment.
 pub fn persist_profile_title_feedback(w: &ProfileWrite, change: &FeedbackChange, now: u64) -> bool {
     persist_profile_with(w, |records| put_own_title_feedback_change(records, &w.user, &w.stamp, change, now))
+}
+
+/// [`persist_profile_rewatch_hide`] for one change of the saved subtitle looks, under the same
+/// guards; the change is applied to the list stored at that moment.
+pub fn persist_profile_subtitle_presets(w: &ProfileWrite, change: &PresetChange) -> bool {
+    persist_profile_with(w, |records| put_own_subtitle_presets_change(records, &w.user, &w.stamp, change))
 }
 
 /// The read-modify-write both doors share: `put` edits the record list and says whether it changed.

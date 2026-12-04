@@ -13,7 +13,6 @@ use plx_ui::{
     consts::{SCR_H, SCR_W},
     Painter, Rect,
 };
-use plx_plex::plex::session::AssMode;
 use std::sync::Arc;
 
 /// Where a frame's pixels land on the screen: `x`, `y` the origin and `s` the scale. The player draws
@@ -32,6 +31,17 @@ impl Mapping {
     fn rect(self, x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::new(self.x + x * self.s, self.y + y * self.s, w * self.s, h * self.s)
     }
+}
+
+/// The look a script's own styling is overridden with, if any. Only an authored script is (text
+/// subtitles are converted in the look already); image subtitles are bitmaps, never scripts, so
+/// they never come here and keep their own look.
+pub fn file_override(
+    authored: bool,
+    look: &plx_plex::plex::session::SubtitleLook,
+    style: impl FnOnce() -> text_style::TextStyle,
+) -> Option<text_style::TextStyle> {
+    (authored && look.restyles_files()).then(style)
 }
 
 #[derive(Default)]
@@ -150,9 +160,9 @@ impl AssSubtitles {
             plx_media::player::video_viewport(SCR_W as i32, SCR_H as i32),
             plx_media::player::video_raster(),
         );
-        // A script with its own styling is drawn in the viewer's look when they asked for that.
-        let mine = (!source.origin.is_text() && plx_media::route::subtitle_look().ass == AssMode::Mine)
-            .then(text_style::TextStyle::current);
+        // A script with its own styling is drawn in the viewer's look when that look is a custom
+        // one and they have not asked to keep the file's own.
+        let mine = file_override(!source.origin.is_text(), &plx_media::route::subtitle_look(), text_style::TextStyle::current);
         let accepted = self.follow(&source, clock, viewport, coded, mine, plx_media::player::subtitle_pace(ps, tick_ms));
         ass::accept_word_timing(&source, accepted.then(|| self.frame.as_deref()).flatten(), clock,
             viewport.width, viewport.height, coded.0, coded.1, mine);
@@ -311,8 +321,8 @@ impl AssSubtitles {
         }
         let origin = self.frame_origin;
         let text_frame = origin.is_text();
-        // A look the viewer asked to apply to authored scripts too (`Mine`) paints like a text frame.
-        let styled = text_frame || look.ass == AssMode::Mine;
+        // A look that restyles authored scripts too paints them like a text frame.
+        let styled = text_frame || look.restyles_files();
         let placement = if text_frame { Placement::of(look) } else { Placement::DEFAULT };
         let aligns = if (lift || placement != Placement::DEFAULT) && text_frame {
             aligns_for(&mut self.aligns, frame.serial, || ass::published_aligns(frame.serial))

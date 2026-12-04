@@ -6,6 +6,9 @@ use plx_machine::machine::Measure;
 use plx_machine::present::Present;
 use plx_platform::i18n::{language_on_this_thread_for_test, SHIPPED};
 use plx_plex::plex::session::SubFont;
+use presets::{actions_form, naming_form, presets_form};
+use plx_plex::plex::session::PresetChange;
+use plx_ui::text_buffer::TextBuffer;
 
 /// Holds the live look cell on `look` for the test and puts the default back after it.
 struct Live;
@@ -74,21 +77,24 @@ fn every_field_has_its_own_key_and_a_row() {
     for field in Field::ALL {
         assert!(page.form.index_of_key(field.key()).is_some(), "{field:?} has a row");
     }
-    assert_eq!(keys_for_test().len(), 23);
-    assert_eq!(Field::Brightness.key(), RowKey(23), "the newest row takes the next key");
+    assert_eq!(keys_for_test().len(), 24);
+    assert_eq!(Field::SavePreset.key(), RowKey(24), "the newest row takes the next key");
 }
 
 #[test]
-fn a_hand_edit_turns_the_preset_to_custom_and_a_preset_pick_keeps_the_ass_choice() {
+fn a_hand_edit_turns_the_preset_to_custom_and_a_preset_pick_keeps_the_file_styling_choice() {
     let look = LookPreset::Blend.look();
     let bolder = adjust(look, Field::Bold, 1, false);
     assert!(bolder.bold && bolder.preset == LookPreset::Custom);
     // a change that changes nothing keeps the label
     assert_eq!(adjust(SubtitleLook { opacity: 100, ..look }, Field::Opacity, 1, false).preset, look.preset);
-    let mine = SubtitleLook { ass: AssMode::Mine, ..LookPreset::Classic.look() };
-    let next = adjust(mine, Field::Preset, 1, false);
+    let kept = SubtitleLook { keep_file_style: true, ..LookPreset::Classic.look() };
+    let next = step_preset(&kept, &[], 1);
     assert_eq!(next.preset, LookPreset::Netflix);
-    assert_eq!(next.ass, AssMode::Mine);
+    assert!(next.keep_file_style);
+    // the switch is the viewer's own: flipping it is not a hand edit of the look
+    let flipped = adjust(LookPreset::Netflix.look(), Field::Styled, 1, false);
+    assert!(flipped.keep_file_style && flipped.preset == LookPreset::Netflix);
 }
 
 #[test]
@@ -96,14 +102,14 @@ fn the_preset_row_steps_through_the_picker_and_custom_enters_at_either_end() {
     let mut look = LookPreset::Blend.look();
     let mut seen = vec![look.preset];
     for _ in 0..LookPreset::PICKER.len() - 1 {
-        look = adjust(look, Field::Preset, 1, false);
+        look = step_preset(&look, &[], 1);
         seen.push(look.preset);
     }
     assert_eq!(seen, LookPreset::PICKER.to_vec(), "RIGHT walks the picker in order");
-    assert_eq!(adjust(look, Field::Preset, 1, false).preset, LookPreset::Blend, "and wraps");
+    assert_eq!(step_preset(&look, &[], 1).preset, LookPreset::Blend, "and wraps");
     let custom = adjust(LookPreset::Blend.look(), Field::Bold, 1, false);
-    assert_eq!(adjust(custom, Field::Preset, 1, false).preset, LookPreset::PICKER[0]);
-    assert_eq!(adjust(custom, Field::Preset, -1, false).preset, *LookPreset::PICKER.last().unwrap());
+    assert_eq!(step_preset(&custom, &[], 1).preset, LookPreset::PICKER[0]);
+    assert_eq!(step_preset(&custom, &[], -1).preset, *LookPreset::PICKER.last().unwrap());
 }
 
 #[test]
@@ -135,7 +141,7 @@ fn brightness_steps_its_four_rungs_and_keeps_the_preset() {
     assert_eq!(adjust(dimmest, Field::Brightness, -1, false), dimmest);
     assert_eq!(adjust(dimmest, Field::Brightness, 1, false).brightness, 70);
     assert_eq!(adjust(look, Field::Brightness, 1, true).brightness, 55, "OK wraps");
-    assert_eq!(value_of(&dimmer, Choices { sample: 0, scene: 0 }, Field::Brightness).as_deref(), Some("85%"));
+    assert_eq!(value_of(&dimmer, &[], Choices { sample: 0, scene: 0 }, Field::Brightness).as_deref(), Some("85%"));
 }
 
 #[test]
@@ -198,13 +204,13 @@ fn the_rows_read_the_look_in_words() {
     assert_eq!(read(Field::Color).as_deref(), Some("#EDEBF4"), "a colour off the palette reads as its number");
     assert_eq!(read(Field::Font).as_deref(), Some("Default"));
     assert_eq!(read(Field::Anchor).as_deref(), Some("Bottom"));
-    assert_eq!(read(Field::Styled).as_deref(), Some("Keep"));
+    assert_eq!(read(Field::Styled), None, "the file-styling row is a switch");
     assert_eq!(read(Field::BackRadius).as_deref(), Some("8 px"));
     assert_eq!(read(Field::Bold), None, "a switch states itself as a toggle");
     let auto = SubtitlesPage::new(EntryId(0));
     assert_eq!(value(&auto, Field::Size).as_deref(), Some("130%"));
-    assert_eq!(value_of(&SubtitleLook::DEFAULT, Choices { sample: 0, scene: 0 }, Field::Size).as_deref(), Some("Automatic"));
-    assert_eq!(value_of(&SubtitleLook { back_radius: 0, ..SubtitleLook::DEFAULT }, Choices { sample: 0, scene: 0 }, Field::BackRadius).as_deref(), Some("Square"));
+    assert_eq!(value_of(&SubtitleLook::DEFAULT, &[], Choices { sample: 0, scene: 0 }, Field::Size).as_deref(), Some("Automatic"));
+    assert_eq!(value_of(&SubtitleLook { back_radius: 0, ..SubtitleLook::DEFAULT }, &[], Choices { sample: 0, scene: 0 }, Field::BackRadius).as_deref(), Some("Square"));
 }
 
 #[test]
@@ -329,30 +335,60 @@ fn every_subtitles_string_fits_in_every_language() {
     let _guard = plx_base::testlock::serial();
     let layout = page_layout();
     let mut looks: Vec<SubtitleLook> = LookPreset::PICKER.iter().map(|p| p.look()).collect();
-    looks.push(SubtitleLook { size_pct: 130, color: Some(COLORS[2]), back: SubBack::Window, back_color: BACK_COLORS[3], back_radius: 0, ass: AssMode::Mine, reveal: Reveal::Line, anchor: SubAnchor::Top, ..LookPreset::HighContrast.look() });
+    looks.push(SubtitleLook { size_pct: 130, color: Some(COLORS[2]), back: SubBack::Window, back_color: BACK_COLORS[3], back_radius: 0, keep_file_style: true, reveal: Reveal::Line, anchor: SubAnchor::Top, ..LookPreset::HighContrast.look() });
     looks.push(SubtitleLook { font: SubFont::Legible, edge: SubEdge::Depressed, reveal: Reveal::Word, preset: LookPreset::Custom, ..SubtitleLook::DEFAULT });
+    // the most a name can be, in wide capitals, and the most presets there can be
+    // a long name of everyday letters (a column of capital Ws is not a name)
+    let wide = "Movie night, big letters".to_string();
+    assert!(wide.chars().count() <= plx_plex::plex::session::PRESET_NAME_MAX);
+    let users: Vec<UserPreset> = (1..=USER_PRESETS_MAX as u32)
+        .map(|id| UserPreset { id, name: wide.clone(), look: LookPreset::HighContrast.look() })
+        .collect();
     let mut out = Vec::new();
     for language in SHIPPED {
         let _lang = language_on_this_thread_for_test(language);
         let tag = language.tag();
+        let undo = Undo::deleted_for_test(&wide);
+        let table_w = layout.sectioned_table().w;
+        for (name, form) in [
+            ("presets", presets_form(&looks[0], &users, Some(&undo))),
+            ("actions", actions_form(&looks[0], &users[0])),
+            ("naming", naming_form(&wide)),
+        ] {
+            let mut page = FormTable::<RowId, RowId, SettingsPage>::new(crate::registry::BAND);
+            page.table.compact = false;
+            page.set(form, None);
+            out.extend(page.table.app_fit_failures(table_w, &format!("{tag} subtitles {name}")));
+        }
         for look in &looks {
             for sample in 0..SAMPLE_COUNT {
-                let mut page = FormTable::<Field, Field, SettingsPage>::new(crate::registry::BAND);
+                let mut page = FormTable::<RowId, RowId, SettingsPage>::new(crate::registry::BAND);
                 page.table.compact = false;
-                page.set(subtitles_form(look, Choices { sample, scene: sample % SCENES.len() }), None);
+                page.set(subtitles_form(look, &users, Choices { sample, scene: sample % SCENES.len() }), None);
                 out.extend(page.table.app_fit_failures(layout.sectioned_table().w, &format!("{tag} subtitles {:?} {sample}", look.preset)));
             }
         }
-        for preset in LookPreset::PICKER.iter().chain([&LookPreset::Custom]) {
-            let title = msg::subtitles_title();
+        let lines: Vec<(String, &str, String)> = LookPreset::PICKER
+            .iter()
+            .chain([&LookPreset::Custom])
+            .map(|p| (msg::subtitles_title().to_string(), about(*p), format!("{p:?}")))
+            .chain([
+                (msg::subtitles_title().to_string(), msg::subtitles_about_saved(), "saved".to_string()),
+                (msg::subtitles_presets_title().to_string(), msg::subtitles_presets_copy(), "presets".to_string()),
+                (wide.clone(), msg::subtitles_actions_copy(), "actions".to_string()),
+                (msg::subtitles_name_title().to_string(), msg::subtitles_name_copy(), "naming".to_string()),
+            ])
+            .collect();
+        for (title, copy, preset) in &lines {
+            let title = title.as_str();
             let frame = layout.narrative_copy_frame(true, title, layout.action.y, &ShippedMeasure);
-            let copy_h = TextView::new(about(*preset), theme::size::LABEL, theme::TEXT_READING)
+            let copy_h = TextView::new(copy, theme::size::LABEL, theme::TEXT_READING)
                 .leading(theme::size::LABEL as f32 + theme::space::XS)
                 .max_lines(12)
                 .with_measure(&ShippedMeasure)
                 .measure_h(layout.narrative.w);
             if frame.y + copy_h + theme::space::MD > preview_frame(layout).y {
-                out.push(format!("{tag}: the copy about {preset:?} ends at {:.0}, under the preview at {:.0}", frame.y + copy_h, preview_frame(layout).y));
+                out.push(format!("{tag}: the copy about {preset} ends at {:.0}, under the preview at {:.0}", frame.y + copy_h, preview_frame(layout).y));
             }
         }
         let c = Choices { sample: 0, scene: 0 };
@@ -362,4 +398,170 @@ fn every_subtitles_string_fits_in_every_language() {
         }
     }
     plx_ui::table::assert_no_fit_failures(&out);
+}
+
+fn preset_changes(effects: &[Stamped<InnerHost>]) -> Vec<PresetChange> {
+    effects
+        .iter()
+        .filter_map(|e| match &e.fx {
+            Fx::App(AppFx::Preferences(crate::registry::PreferenceCmd::SubtitlePresets { change, .. })) => Some(change.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn saved(id: u32, name: &str, look: SubtitleLook) -> UserPreset {
+    UserPreset { id, name: name.to_string(), look: SubtitleLook { preset: LookPreset::Custom, brightness: 100, keep_file_style: false, ..look } }
+}
+
+fn type_name(page: &mut SubtitlesPage, name: &str) {
+    page.naming.as_mut().expect("the name box is open").buf = TextBuffer::new(name.to_string(), name.len());
+}
+
+#[test]
+fn saving_names_the_look_and_makes_it_the_one_in_use() {
+    let _guard = plx_base::testlock::serial();
+    let _en = language_on_this_thread_for_test(plx_platform::i18n::Preference::En);
+    let netflix = SubtitleLook { size_pct: 130, ..LookPreset::Netflix.look() };
+    let _live = Live::set(netflix);
+    let mut page = SubtitlesPage::new(EntryId(0));
+    let out = run(&mut page, |p, fx| {
+        p.adjust_row(Field::SavePreset.key().0, 1, true, fx);
+        assert_eq!(p.state.mode, Mode::Naming);
+        assert_eq!(p.naming.as_ref().unwrap().buf.text(), "My style 1", "the box opens on a default name");
+        p.finish_naming(true, fx);
+    });
+    assert_eq!(page.state.mode, Mode::Main);
+    let changes = preset_changes(&out);
+    assert!(matches!(changes.as_slice(), [PresetChange::Save { name, look }] if name == "My style 1" && look.size_pct == 130));
+    let (sent, _) = write_request(out).expect("the saved look becomes the one in use");
+    assert_eq!((sent.preset, sent.size_pct), (LookPreset::Custom, 130));
+    assert_eq!(value(&page, Field::Preset).as_deref(), Some("My style 1"), "the Preset row names it");
+    // the next default name is another one
+    let out = run(&mut page, |p, fx| p.begin_naming(None, Mode::Main, fx));
+    drop(out);
+    assert_eq!(page.naming.as_ref().unwrap().buf.text(), "My style 2");
+}
+
+#[test]
+fn an_empty_name_is_not_saved_and_cancelling_changes_nothing() {
+    let _guard = plx_base::testlock::serial();
+    let _live = Live::set(LookPreset::Netflix.look());
+    let mut page = SubtitlesPage::new(EntryId(0));
+    let out = run(&mut page, |p, fx| {
+        p.begin_naming(None, Mode::Main, fx);
+        type_name(p, "   ");
+        p.finish_naming(true, fx);
+        assert_eq!(p.state.mode, Mode::Naming, "an empty name keeps the box open");
+        p.finish_naming(false, fx);
+    });
+    assert_eq!(page.state.mode, Mode::Main);
+    assert!(preset_changes(&out).is_empty() && page.state.users.is_empty());
+    assert_eq!(page.form.selected_id(), Some(&RowId::Field(Field::SavePreset)), "focus returns to the row that opened it");
+}
+
+#[test]
+fn ten_presets_are_the_most_and_the_save_row_says_so() {
+    let _guard = plx_base::testlock::serial();
+    let _en = language_on_this_thread_for_test(plx_platform::i18n::Preference::En);
+    let _live = Live::set(LookPreset::Netflix.look());
+    let mut page = SubtitlesPage::new(EntryId(0));
+    page.state.users = (1..=USER_PRESETS_MAX as u32).map(|id| saved(id, &format!("Style {id}"), LookPreset::Classic.look())).collect();
+    page.rebuild();
+    run(&mut page, |p, fx| p.adjust_row(Field::SavePreset.key().0, 1, true, fx));
+    assert_eq!((page.state.mode, page.naming.is_none()), (Mode::Main, true), "no box opens at the limit");
+    assert!(page.form.binding_at(page.form.index_of_key(Field::SavePreset.key()).unwrap()).unwrap().disabled);
+}
+
+#[test]
+fn a_saved_preset_can_be_updated_renamed_and_deleted_and_each_is_taken_back() {
+    let _guard = plx_base::testlock::serial();
+    let _live = Live::set(LookPreset::Blend.look());
+    let mut page = SubtitlesPage::new(EntryId(0));
+    let night = saved(1, "Night", LookPreset::HighContrast.look());
+    let film = saved(2, "Film", LookPreset::Classic.look());
+    page.state.users = vec![night.clone(), film.clone()];
+    let before = page.state.users.clone();
+
+    // delete, then undo: the preset returns where it was
+    let out = run(&mut page, |p, fx| {
+        p.go(Mode::Actions(1), RowId::Delete, fx);
+        p.activate_row(RowId::Delete, fx);
+    });
+    assert_eq!(page.state.users, vec![film.clone()]);
+    assert_eq!(page.state.mode, Mode::Presets);
+    assert_eq!(page.form.selected_id(), Some(&RowId::Undo), "focus lands on Undo");
+    assert!(matches!(preset_changes(&out).as_slice(), [PresetChange::Delete { id: 1 }]));
+    let out = run(&mut page, |p, fx| p.activate_row(RowId::Undo, fx));
+    assert_eq!(page.state.users, before);
+    assert!(matches!(preset_changes(&out).as_slice(), [PresetChange::Restore { index: 0, .. }]));
+    assert!(page.undo.is_none(), "one undo, taken once");
+
+    // rename, then undo
+    run(&mut page, |p, fx| {
+        p.go(Mode::Actions(2), RowId::Rename, fx);
+        p.activate_row(RowId::Rename, fx);
+        type_name(p, "  Late   show ");
+        p.finish_naming(true, fx);
+    });
+    assert_eq!(page.state.users[1].name, "Late show", "spaces are tidied");
+    assert_eq!(page.state.mode, Mode::Presets);
+    run(&mut page, |p, fx| p.activate_row(RowId::Undo, fx));
+    assert_eq!(page.state.users, before);
+
+    // update to the look in use, then undo
+    run(&mut page, |p, fx| {
+        p.go(Mode::Actions(1), RowId::Update, fx);
+        p.activate_row(RowId::Update, fx);
+    });
+    assert!(page.state.users[0].look.same_style(&LookPreset::Blend.look()));
+    run(&mut page, |p, fx| p.activate_row(RowId::Undo, fx));
+    assert_eq!(page.state.users, before);
+}
+
+#[test]
+fn the_list_previews_the_focused_preset_and_ticks_only_the_one_in_use() {
+    let _guard = plx_base::testlock::serial();
+    let _live = Live::set(LookPreset::Classic.look());
+    let mut page = SubtitlesPage::new(EntryId(0));
+    let night = saved(1, "Night", LookPreset::HighContrast.look());
+    page.state.users = vec![night.clone()];
+    run(&mut page, |p, fx| p.go(Mode::Presets, RowId::User(1), fx));
+    assert!(page.shown_look().same_style(&night.look), "the focused saved look is on the preview");
+    assert_eq!(page.state.look.preset, LookPreset::Classic, "and nothing is chosen yet");
+    run(&mut page, |p, fx| p.go(Mode::Presets, RowId::Builtin(1), fx));
+    assert_eq!(page.shown_look().preset, LookPreset::PICKER[1]);
+
+    // chosen: the saved preset is the one ticked, and the built-in it was made from is not
+    let chosen = night.applied(&page.state.look);
+    let mut table = FormTable::<RowId, RowId, SettingsPage>::new(crate::registry::BAND);
+    table.set(presets_form(&chosen, &page.state.users, None), None);
+    let ticked = |id: RowId| {
+        let i = table.index_of_key(id.key()).unwrap();
+        table.table.sections.iter().flat_map(|s| s.rows.iter()).nth(i).unwrap().checked
+    };
+    assert!(ticked(RowId::User(1)));
+    let built_from = LookPreset::PICKER.iter().position(|p| *p == LookPreset::HighContrast).unwrap();
+    assert!(!ticked(RowId::Builtin(built_from)));
+}
+
+#[test]
+fn the_look_is_one_value_whatever_the_subtitle_kind() {
+    // text subtitles (SRT, WebVTT, mov_text, sidecars) are drawn from the one look
+    let look = SubtitleLook { size_pct: 140, font: SubFont::Serif, preset: LookPreset::Custom, ..SubtitleLook::DEFAULT };
+    let text = TextStyle::of(plx_media::route::subtitle_size(), plx_media::route::subtitle_position(), &look);
+    let sidecar = TextStyle::of(plx_media::route::subtitle_size(), plx_media::route::subtitle_position(), &look);
+    assert_eq!(text.generation(), sidecar.generation());
+    assert_ne!(text.generation(), TextStyle::of(plx_media::route::subtitle_size(), plx_media::route::subtitle_position(), &SubtitleLook::DEFAULT).generation());
+}
+
+#[test]
+fn a_custom_look_restyles_scripts_and_keeping_the_files_styling_leaves_them() {
+    use crate::player::ass_subtitles::file_override;
+    let style = TextStyle::default();
+    let custom = SubtitleLook { preset: LookPreset::Custom, font: SubFont::Serif, ..SubtitleLook::DEFAULT };
+    assert!(file_override(true, &custom, || style).is_some(), "a custom look overrides a script's own styling");
+    assert!(file_override(true, &SubtitleLook { keep_file_style: true, ..custom }, || style).is_none(), "kept: drawn as authored");
+    assert!(file_override(true, &SubtitleLook::DEFAULT, || style).is_none(), "the app's own look leaves a script alone");
+    assert!(file_override(false, &custom, || style).is_none(), "text subtitles are built in the look already");
 }

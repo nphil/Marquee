@@ -184,7 +184,7 @@
   "widgets.tracks.style_size": "Méret",
   "widgets.tracks.style_position": "Pozíció",
   "widgets.tracks.style_image_note": "Képfeliratok: csak a szín és a fényerő módosítható.",
-  "widgets.tracks.style_styled_note": "A formázott feliratok mérete és helye rögzített.",
+  "widgets.tracks.style_styled_note": "A méret és a hely csak saját megjelenéssel változik.",
   "widgets.tracks.timing": "Időzítés",
   "widgets.tracks.tone_white": "Fehér",
   "widgets.tracks.tone_silver": "Ezüst",

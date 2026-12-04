@@ -184,7 +184,7 @@
   "widgets.tracks.style_size": "Grootte",
   "widgets.tracks.style_position": "Positie",
   "widgets.tracks.style_image_note": "Beeldondertitels: alleen kleur en helderheid.",
-  "widgets.tracks.style_styled_note": "Opgemaakte ondertitels houden grootte en positie.",
+  "widgets.tracks.style_styled_note": "Grootte en positie werken alleen met een eigen stijl.",
   "widgets.tracks.timing": "Timing",
   "widgets.tracks.tone_white": "Wit",
   "widgets.tracks.tone_silver": "Zilver",

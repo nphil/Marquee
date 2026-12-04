@@ -836,8 +836,8 @@
     "description": "Note under the Style rows when the subtitle on screen is a picture (PGS, VobSub): only its color and brightness can change, so the other rows are dimmed. Plain words, no jargon."
   },
   "widgets.tracks.style_styled_note": {
-    "value": "Styled subtitles keep their own size and position.",
-    "description": "Note under the Style rows when the subtitle on screen is a styled script (ASS/SSA) that positions and sizes its own text: the Size and Position rows are dimmed. No jargon."
+    "value": "Size and position change only with a custom look.",
+    "description": "Note under the Style rows when the subtitle on screen is a styled script (ASS/SSA) and the look in use is the app's own plain one: the Size and Position rows are dimmed until a custom look is chosen. No jargon."
   },
   "widgets.tracks.timing": {
     "value": "Timing",

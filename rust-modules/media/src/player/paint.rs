@@ -15,12 +15,12 @@ use plx_plex::plex::session::{SubAnchor, SubBack, SubEdge, SubtitleLook};
 /// `level` the Blend with video brightness when the look asks for it.
 ///
 /// An authored ASS/SSA frame keeps its own colours (the ladder's tint applies as it always did)
-/// unless the look says `Mine`; a text frame takes the look's colour, opacity and Blend level.
+/// unless the look restyles files ([`SubtitleLook::restyles_files`]); a text frame takes the look's colour, opacity and Blend level.
 /// The viewer's brightness dims both, since it answers glare, not taste.
 pub fn compose_ink(base: [f32; 4], look: &SubtitleLook, text_frame: bool, level: f32) -> [f32; 4] {
     let dim = f32::from(look.brightness) / 100.0;
     let mut ink = base;
-    if !text_frame && look.ass == plx_plex::plex::session::AssMode::Keep {
+    if !text_frame && !look.restyles_files() {
         for channel in &mut ink[..3] {
             *channel *= dim;
         }
@@ -229,7 +229,7 @@ pub fn wants_soft_shadow(look: &SubtitleLook) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plx_plex::plex::session::{AssMode, LookPreset};
+    use plx_plex::plex::session::LookPreset;
     use std::sync::Arc;
 
     fn rect(x: i32, y: i32, w: i32, h: i32, inked: &[(i32, i32, i32)]) -> Rect {
@@ -252,8 +252,10 @@ mod tests {
         assert_eq!(ink[3], 0.8);
         assert!((ink[0] - 1.0).abs() < 1e-6 && (ink[1] - 0.902).abs() < 1e-3 && (ink[2] - 0.502).abs() < 1e-3, "{ink:?}");
         assert_eq!(compose_ink(white, &look, false, 1.0), white, "authored colours are not repainted");
-        let mine = SubtitleLook { ass: AssMode::Mine, ..look };
-        assert_eq!(compose_ink(white, &mine, false, 1.0)[3], 0.8, "Mine takes over an authored frame");
+        let mine = SubtitleLook { preset: LookPreset::Custom, ..look };
+        assert_eq!(compose_ink(white, &mine, false, 1.0)[3], 0.8, "a custom look takes over an authored frame");
+        let kept = SubtitleLook { keep_file_style: true, ..mine };
+        assert_eq!(compose_ink(white, &kept, false, 1.0), white, "unless the file's own styling is kept");
         let blend = LookPreset::Blend.look();
         let soft = compose_ink(white, &blend, true, 0.8);
         assert!(soft[0] < 0.8 && soft[3] < 1.0, "Blend scales the colour by its level: {soft:?}");

@@ -144,8 +144,8 @@
     "description": "Settings > Subtitles page. Row label on the Settings > Subtitles page. A short label; its value is on the right. Show each word or line as it is spoken. Same name as the player's Style page."
   },
   "subtitles.row_styled": {
-    "value": "File styling",
-    "description": "Settings > Subtitles page. Row label on the Settings > Subtitles page. A short label; its value is on the right. What happens to subtitle files that bring their own styling."
+    "value": "Keep the file's styling",
+    "description": "Settings > Subtitles page. Row label on the Settings > Subtitles page. A short label. Switch: subtitle files that bring their own styling (ASS/SSA) are drawn as their author set them, instead of in the viewer's look. Off by default."
   },
   "subtitles.row_reset": {
     "value": "Reset to preset",
@@ -215,14 +215,6 @@
     "value": "Top",
     "description": "Settings > Subtitles page. Value shown on the right of a row on the Settings > Subtitles page. The caption hangs from the top of the screen."
   },
-  "subtitles.styled_keep": {
-    "value": "Keep",
-    "description": "Settings > Subtitles page. Value shown on the right of a row on the Settings > Subtitles page. A subtitle file's own fonts, colours and sizes are drawn as its author set them."
-  },
-  "subtitles.styled_mine": {
-    "value": "My look",
-    "description": "Settings > Subtitles page. Value shown on the right of a row on the Settings > Subtitles page. A subtitle file's own fonts, colours and sizes are replaced by the viewer's look."
-  },
   "subtitles.sample_accents": {
     "value": "Accents",
     "description": "Settings > Subtitles page. Sample text name on the Settings > Subtitles page: what the sample caption shows. Latin accents."
@@ -267,5 +259,108 @@
       "number": "i64",
       "total": "i64"
     }
+  },
+  "subtitles.keep_file_detail": {
+    "value": "Picture subtitles keep their own look",
+    "description": "Settings > Subtitles page. Line under the Keep the file's own styling row. Picture subtitles (Blu-ray and DVD discs) are images and cannot be restyled."
+  },
+  "subtitles.row_save_preset": {
+    "value": "Save as preset…",
+    "description": "Settings > Subtitles page. Row label. Action: keep the current look as a preset the viewer names. The ellipsis says a name is asked for next."
+  },
+  "subtitles.save_preset_detail": {
+    "value": "Keep this look under a name",
+    "description": "Settings > Subtitles page. Line under the Save as preset row."
+  },
+  "subtitles.presets_title": {
+    "value": "Presets",
+    "description": "Settings > Subtitles page. Title of the list of presets, built in and the viewer's own."
+  },
+  "subtitles.presets_copy": {
+    "value": "OK uses a preset. Right opens one of yours to rename, update or delete.",
+    "description": "Settings > Subtitles page. Sentence under the presets list title. OK uses the focused preset; Right (the arrow key) opens one of the viewer's own saved presets."
+  },
+  "subtitles.presets_builtin": {
+    "value": "Built in",
+    "description": "Settings > Subtitles page. Heading over the presets that come with the app."
+  },
+  "subtitles.presets_yours": {
+    "value": "Yours",
+    "description": "Settings > Subtitles page. Heading over the presets the viewer saved."
+  },
+  "subtitles.presets_full": {
+    "value": "{max} saved. Delete one to save another.",
+    "description": "Settings > Subtitles page. Line under the Save as preset row when no more can be saved. {max} is the most presets that can be saved.",
+    "args": {
+      "max": "i64"
+    }
+  },
+  "subtitles.undo": {
+    "value": "Undo",
+    "description": "Settings > Subtitles page. Row label. Action: undo the last change to a saved preset."
+  },
+  "subtitles.undo_deleted": {
+    "value": "Deleted “{name}”",
+    "description": "Settings > Subtitles page. Line under the Undo row after a saved preset was deleted. {name} is its name.",
+    "args": {
+      "name": "str"
+    }
+  },
+  "subtitles.undo_updated": {
+    "value": "Updated “{name}”",
+    "description": "Settings > Subtitles page. Line under the Undo row after a saved preset took the current look. {name} is its name.",
+    "args": {
+      "name": "str"
+    }
+  },
+  "subtitles.undo_renamed": {
+    "value": "Old name: “{name}”",
+    "description": "Settings > Subtitles page. Line under the Undo row after a saved preset was renamed. {name} is its old name.",
+    "args": {
+      "name": "str"
+    }
+  },
+  "subtitles.action_rename": {
+    "value": "Rename…",
+    "description": "Settings > Subtitles page. Row label. Action on a saved preset: rename it. The ellipsis says a name is asked for next."
+  },
+  "subtitles.action_update": {
+    "value": "Update to the current look",
+    "description": "Settings > Subtitles page. Row label. Action on a saved preset: replace its look with the look in use now."
+  },
+  "subtitles.action_update_same": {
+    "value": "Already the current look",
+    "description": "Settings > Subtitles page. Line under the Update row when the preset already has the look in use."
+  },
+  "subtitles.action_delete": {
+    "value": "Delete",
+    "description": "Settings > Subtitles page. Row label. Action on a saved preset: delete it (it can be undone)."
+  },
+  "subtitles.actions_copy": {
+    "value": "Rename it, update it to the look in use now, or delete it.",
+    "description": "Settings > Subtitles page. Sentence under the title of a saved preset's options page."
+  },
+  "subtitles.name_title": {
+    "value": "Name your preset",
+    "description": "Settings > Subtitles page. Title of the page where a preset's name is typed."
+  },
+  "subtitles.name_copy": {
+    "value": "Type a name, then press OK on the keyboard.",
+    "description": "Settings > Subtitles page. Sentence under the title of the page where a preset's name is typed. The television's keyboard is up."
+  },
+  "subtitles.name_row": {
+    "value": "Name",
+    "description": "Settings > Subtitles page. Row label of the field where a preset's name is typed."
+  },
+  "subtitles.preset_default_name": {
+    "value": "My style {number}",
+    "description": "Settings > Subtitles page. The name offered for a new preset. {number} makes it different from the names already used.",
+    "args": {
+      "number": "i64"
+    }
+  },
+  "subtitles.about_saved": {
+    "value": "One of your saved presets.",
+    "description": "Settings > Subtitles page. Sentence under the page title when the look in use is one of the viewer's saved presets."
   }
 }

@@ -10,6 +10,7 @@ use super::super::{
 };
 use super::profile_prefs::*;
 use super::{Fallback, Parse, Preferences, Scope, Setting, DESCRIPTORS};
+use super::subtitle_presets::{PresetChange, UserPreset};
 use super::title_feedback::TitleFeedback;
 use crate::plex::session::test_support::STAMP;
 use crate::plex::AudioEnhancements;
@@ -72,12 +73,14 @@ fn the_record_has_one_field_for_each_setting_with_a_legacy_fallback() {
         tour_seen: Some(true),
         rewatch_hidden: Some(vec![RewatchHide { guid: "5d776831151a1a001f4d2a1b".into(), viewed_at: 1 }]),
         title_feedback: Some(TitleFeedback { show_watched: true, ..TitleFeedback::default() }),
+        subtitle_presets: Some(vec![UserPreset { id: 1, name: "Night".into(), look: Default::default() }]),
     };
     let mut fields: BTreeSet<String> = serde_json::to_value(&full).unwrap().as_object().unwrap().keys().cloned().collect();
     // Not settings: no legacy install key to fall back to, so no descriptor row.
     assert!(fields.remove("tour_seen"));
     assert!(fields.remove("rewatch_hidden"));
     assert!(fields.remove("title_feedback"));
+    assert!(fields.remove("subtitle_presets"));
     let rows: BTreeSet<String> = DESCRIPTORS
         .iter()
         .filter(|d| d.fallback == Fallback::LegacyInstallKey)
@@ -658,4 +661,39 @@ fn a_profile_keeps_one_rewatch_hide_per_show() {
     assert_eq!(own_prefs(&records, "a", STAMP).and_then(|p| p.rewatch_hidden.clone()), Some(vec![hide("aa", 2)]));
     assert_eq!(own_prefs(&records, "b", STAMP).and_then(|p| p.rewatch_hidden.clone()), None);
     assert!(!put_own_rewatch_hidden(&mut records, "a", "", &hide("bb", 1)), "an empty stamp records nothing");
+}
+
+/// Saved subtitle looks are a profile's own: another profile, and the same profile after a new
+/// sign-in, do not see them; an emptied list leaves no record behind.
+#[test]
+fn a_profile_keeps_its_own_saved_subtitle_looks() {
+    let save = |name: &str| PresetChange::Save { name: name.into(), look: Default::default() };
+    let mut records = Vec::new();
+    assert!(put_own_subtitle_presets_change(&mut records, "a", STAMP, &save("Night")));
+    assert!(!put_own_subtitle_presets_change(&mut records, "a", "", &save("Day")), "an empty stamp records nothing");
+    let names = |records: &[ProfilePrefsRecord], user: &str, stamp: &str| -> Vec<String> {
+        own_prefs(records, user, stamp).and_then(|p| p.subtitle_presets.clone()).unwrap_or_default().into_iter().map(|p| p.name).collect()
+    };
+    assert_eq!(names(&records, "a", STAMP), ["Night"]);
+    assert!(names(&records, "b", STAMP).is_empty());
+    assert!(names(&records, "a", "other-sign-in").is_empty());
+    assert!(put_own_subtitle_presets_change(&mut records, "a", STAMP, &PresetChange::Delete { id: 1 }));
+    assert!(records.is_empty(), "an emptied list leaves no record");
+}
+
+/// The saved looks survive a restart (are on disk) beside the look in use, which stays one value.
+#[test]
+fn saved_subtitle_looks_are_durable_and_leave_the_look_in_use_alone() {
+    let _g = plx_base::testlock::serial();
+    let session = TempSession::new("subtitle-presets");
+    session.seated("kid", "account-token");
+    let w = ProfileWrite::capture().expect("a seated profile");
+    let look = crate::plex::session::LookPreset::Netflix.look();
+    assert!(persist_profile_pref::<crate::plex::session::SubtitleLookPref>(&w, look));
+    assert!(persist_profile_subtitle_presets(&w, &PresetChange::Save { name: "Night".into(), look }));
+    let on_disk = stored();
+    let own = own_subtitle_presets(&on_disk, &current_seat());
+    assert_eq!(own.len(), 1);
+    assert!(own[0].look.same_style(&look));
+    assert_eq!(stored_effective::<crate::plex::session::SubtitleLookPref>(&on_disk, &current_seat()), look, "the look in use is untouched");
 }
