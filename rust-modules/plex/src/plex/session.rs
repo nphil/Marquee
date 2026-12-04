@@ -71,7 +71,7 @@ mod link_import;
 pub use link_import::import_once as import_link_files;
 mod subtitle_look;
 pub use subtitle_look::{
-    AssMode, LookPreset, Reveal, SubAnchor, SubBack, SubEdge, SubFont, SubtitleLook, BACK_COLORS, BRIGHTNESS_STEPS, COLORS,
+    LookPreset, Reveal, SubAnchor, SubBack, SubEdge, SubFont, SubtitleLook, BACK_COLORS, BRIGHTNESS_STEPS, COLORS,
     SIZE_STEPS,
 };
 
@@ -79,6 +79,8 @@ pub use prefs::{IntroSkipDelayPref, CreditsSkipDelayPref, DolbyVisionModePref, I
     DeckPressPref, DirectPlayModePref, HdrOverlayBrightnessPref, NextEpisodeModePref, Preferences, ProfilePrefs, ProfilePrefsPref,
     ProfilePrefsRecord, ProfileSetting, ProfileWrite, persist_profile_rewatch_hide, rewatch_hidden, RewatchHide, QualityPref, Row, Setting, SkipIntervalPref,
     own_title_feedback, persist_profile_title_feedback, FeedbackChange, Signal, TitleFeedback, TitleSignal, TITLE_SIGNALS_MAX,
+    own_subtitle_presets, persist_profile_subtitle_presets, clean_name as clean_preset_name, default_name as default_preset_name, PresetChange, UserPreset,
+    PRESET_NAME_MAX, USER_PRESETS_MAX,
     SubtitleLookPref, SubtitlePositionPref, SubtitleSizePref, SubtitleTonePref, TrailerAutoplayPref, UiResolutionPref, UnderPostersPref};
 use prefs::ProfileMemory;
 use serde::de::DeserializeOwned;

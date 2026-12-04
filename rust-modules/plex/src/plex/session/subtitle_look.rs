@@ -133,15 +133,6 @@ lenient_enum! {
     } default Off
 }
 
-lenient_enum! {
-    /// What a file's own ASS/SSA styling does: `Keep` draws it as authored, `Mine` replaces its
-    /// fonts, colours, edges and sizes with the viewer's look (placement and karaoke stay).
-    AssMode {
-        Keep = "keep",
-        Mine = "mine",
-    } default Keep
-}
-
 /// The exact sizes the Size row steps through, in percent of the Medium face.
 pub const SIZE_STEPS: [u16; 15] = [50, 60, 70, 80, 90, 100, 110, 120, 130, 150, 175, 200, 225, 250, 300];
 /// The colours the Colour row offers, as `0xRRGGBB`: white, soft white, yellow, cyan, green, pink.
@@ -191,7 +182,11 @@ pub struct SubtitleLook {
     /// peak (the preset's name carries the reference).
     pub blend: bool,
     pub reveal: Reveal,
-    pub ass: AssMode,
+    /// "Keep the subtitle file's own styling": a file that brings its own fonts, colours and sizes
+    /// (ASS/SSA) is drawn as its author set it. Off, a custom look restyles it (see
+    /// [`SubtitleLook::restyles_files`]). A behaviour of the player, not part of a look: a preset
+    /// pick keeps it.
+    pub keep_file_style: bool,
 }
 impl SubtitleLook {
     /// The look every build before the Subtitles page drew: Inter Bold, white, a 2 px black
@@ -217,7 +212,7 @@ impl SubtitleLook {
         line_pct: 100,
         blend: false,
         reveal: Reveal::Off,
-        ass: AssMode::Keep,
+        keep_file_style: false,
     };
 }
 
@@ -244,7 +239,7 @@ impl<'de> Deserialize<'de> for SubtitleLook {
         }
         take!(
             preset, font, bold, size_pct, color, opacity, brightness, edge, edge_w, back, back_opacity, back_color,
-            back_radius, back_pad, anchor, nudge, line_pct, blend, reveal, ass
+            back_radius, back_pad, anchor, nudge, line_pct, blend, reveal, keep_file_style
         );
         Ok(look.clamped())
     }
@@ -325,7 +320,7 @@ impl SubtitleLook {
         mix(u64::from(self.line_pct));
         mix(u64::from(self.blend));
         mix(self.reveal.index() as u64);
-        mix(self.ass.index() as u64);
+        mix(u64::from(self.keep_file_style));
         h
     }
 
@@ -416,7 +411,26 @@ impl LookPreset {
     /// styling does (a behaviour of the player, not a look) and the brightness left as the viewer
     /// had them.
     pub fn applied(self, current: &SubtitleLook) -> SubtitleLook {
-        SubtitleLook { ass: current.ass, brightness: current.brightness, ..self.look() }
+        SubtitleLook { keep_file_style: current.keep_file_style, brightness: current.brightness, ..self.look() }
+    }
+}
+
+impl SubtitleLook {
+    /// Whether the viewer's look replaces the fonts, sizes, weights and edges of a subtitle file that
+    /// brings its own styling. On for any look but the stock one (a preset the viewer picked, a saved
+    /// one, or a field they edited) unless they ask to keep the file's own; the stock look leaves
+    /// authored typesetting alone, as every earlier build did. Picture subtitles are never restyled.
+    pub fn restyles_files(&self) -> bool {
+        !self.keep_file_style && self.preset != LookPreset::Marquee
+    }
+
+    /// The same styling, whatever the look is named and whatever the viewer's brightness and
+    /// file-styling choice are: what a saved preset stores and is matched by.
+    pub fn same_style(&self, other: &SubtitleLook) -> bool {
+        let own = |l: &SubtitleLook| SubtitleLook {
+            preset: LookPreset::Custom, brightness: BRIGHTNESS_STEPS[0], keep_file_style: false, ..*l
+        };
+        own(self) == own(other)
     }
 }
 
@@ -449,17 +463,35 @@ mod tests {
         let d = SubtitleLook::default();
         assert!(d.bold && d.size_pct == 0 && d.color.is_none() && d.opacity == 100);
         assert_eq!((d.edge, d.edge_w, d.back, d.anchor, d.nudge), (SubEdge::Outline, 2, SubBack::Off, SubAnchor::Bottom, 0));
-        assert!(!d.blend && d.reveal == Reveal::Off && d.ass == AssMode::Keep);
+        assert!(!d.blend && d.reveal == Reveal::Off && !d.keep_file_style && !d.restyles_files());
     }
 
     #[test]
     fn a_preset_keeps_how_the_viewer_treats_a_files_own_styling_and_the_brightness() {
-        let mine = SubtitleLook { ass: AssMode::Mine, brightness: 70, ..SubtitleLook::default() };
+        let kept = SubtitleLook { keep_file_style: true, brightness: 70, ..SubtitleLook::default() };
         for p in LookPreset::PICKER {
-            let next = p.applied(&mine);
-            assert_eq!((next.ass, next.brightness), (AssMode::Mine, 70), "{p:?}");
-            assert_eq!(SubtitleLook { ass: AssMode::Keep, brightness: 100, ..next }, p.look(), "{p:?} styles everything else");
+            let next = p.applied(&kept);
+            assert_eq!((next.keep_file_style, next.brightness), (true, 70), "{p:?}");
+            assert_eq!(SubtitleLook { keep_file_style: false, brightness: 100, ..next }, p.look(), "{p:?} styles everything else");
         }
+    }
+
+    #[test]
+    fn a_custom_look_restyles_files_unless_they_are_kept() {
+        assert!(!SubtitleLook::default().restyles_files(), "the stock look leaves authored typesetting alone");
+        for p in LookPreset::PICKER.into_iter().filter(|p| *p != LookPreset::Marquee) {
+            assert!(p.look().restyles_files(), "{p:?}");
+            assert!(!SubtitleLook { keep_file_style: true, ..p.look() }.restyles_files(), "{p:?} kept");
+        }
+        assert!(SubtitleLook::default().edited(|l| l.bold = false).restyles_files(), "an edited field counts");
+    }
+
+    #[test]
+    fn the_same_style_ignores_the_name_the_brightness_and_the_file_choice() {
+        let a = LookPreset::Netflix.look();
+        let b = SubtitleLook { preset: LookPreset::Custom, brightness: 55, keep_file_style: true, ..a };
+        assert!(a.same_style(&b));
+        assert!(!a.same_style(&LookPreset::Classic.look()));
     }
 
     #[test]

@@ -188,7 +188,7 @@
   "widgets.tracks.style_size": "Dimensione",
   "widgets.tracks.style_position": "Posizione",
   "widgets.tracks.style_image_note": "Sottotitoli immagine: solo colore e luminosità.",
-  "widgets.tracks.style_styled_note": "Sottotitoli stilizzati: misure e posizione fisse.",
+  "widgets.tracks.style_styled_note": "Misure e posizione: solo con un aspetto personalizzato.",
   "widgets.tracks.timing": "Sincronizzazione",
   "widgets.tracks.tone_white": "Bianco",
   "widgets.tracks.tone_silver": "Argento",

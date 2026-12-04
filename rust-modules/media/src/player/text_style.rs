@@ -7,7 +7,7 @@
 //! mirror the maths `player_hud::caption_geometry_for`/`caption_layout` use, kept with hard-coded
 //! constants so a tie test in appkit can pin that the two cannot drift apart.
 
-use plx_plex::plex::session::{AssMode, Reveal, SubEdge, SubFont, SubtitleLook, SubtitlePosition, SubtitleSize};
+use plx_plex::plex::session::{Reveal, SubEdge, SubFont, SubtitleLook, SubtitlePosition, SubtitleSize};
 
 /// The logical canvas a text-origin subtitle frame is rendered into (`PlayResX/Y` of the header).
 /// `plx_base::surface::LOGICAL_*` is the one definition of the canvas; they are whole numbers.
@@ -278,7 +278,8 @@ pub struct Layout {
     pub edge_w: u8,
     pub line_pct: u8,
     pub reveal: Reveal,
-    pub ass: AssMode,
+    /// The look replaces an authored script's own styling ([`SubtitleLook::restyles_files`]).
+    pub restyle_files: bool,
 }
 
 impl Layout {
@@ -291,7 +292,7 @@ impl Layout {
             edge_w: look.edge_w,
             line_pct: look.line_pct,
             reveal: look.reveal,
-            ass: look.ass,
+            restyle_files: look.restyles_files(),
         }
     }
 }
@@ -332,7 +333,7 @@ impl TextStyle {
                 edge_w: 2,
                 line_pct: 100,
                 reveal: Reveal::Off,
-                ass: AssMode::Keep,
+                restyle_files: false,
             },
         }
     }
@@ -385,7 +386,7 @@ impl TextStyle {
         mix(u32::from(l.edge_w));
         mix(u32::from(l.line_pct));
         mix(l.reveal.index() as u32);
-        mix(l.ass.index() as u32);
+        mix(u32::from(l.restyle_files));
         h
     }
 }
@@ -703,7 +704,7 @@ mod tests {
             SubtitleLook { edge_w: 4, ..base },
             SubtitleLook { line_pct: 120, ..base },
             SubtitleLook { reveal: Reveal::Word, ..base },
-            SubtitleLook { ass: AssMode::Mine, ..base },
+            SubtitleLook { preset: LookPreset::Custom, ..base },
         ] {
             assert_ne!(style(&changed).generation(), g, "{changed:?}");
         }
@@ -713,7 +714,7 @@ mod tests {
             SubtitleLook { back: SubBack::Window, back_opacity: 90, back_radius: 20, back_pad: 20, ..base },
             SubtitleLook { nudge: 120, ..base },
             SubtitleLook { blend: true, ..base },
-            SubtitleLook { preset: LookPreset::Custom, ..base },
+            SubtitleLook { keep_file_style: true, ..base },
         ] {
             assert_eq!(style(&painted).generation(), g, "{painted:?} must not restyle");
         }

@@ -24,7 +24,8 @@ use plx_media::player::text_style::TextStyle;
 use plx_media::player::video_geometry::Viewport;
 use plx_media::player::{ass, text_ass};
 use plx_plex::plex::session::{
-    AssMode, LookPreset, Reveal, SubAnchor, SubBack, SubEdge, SubtitleLook, BACK_COLORS, BRIGHTNESS_STEPS, COLORS,
+    LookPreset, Reveal, SubAnchor, SubBack, SubEdge, SubtitleLook, UserPreset, BACK_COLORS, BRIGHTNESS_STEPS, COLORS,
+    USER_PRESETS_MAX,
 };
 use plx_platform::i18n::msg;
 use std::sync::Arc;
@@ -59,18 +60,19 @@ enum Field {
     Reveal,
     Styled,
     Reset,
+    SavePreset,
 }
 
 impl Field {
     /// A row's key is its place here, so a new row goes last and no other row's key moves.
-    const ALL: [Field; 23] = [
+    const ALL: [Field; 24] = [
         Field::Preset, Field::Sample, Field::Scene,
         Field::Font, Field::Size, Field::Color, Field::Opacity, Field::Bold,
         Field::Edge, Field::EdgeWidth,
         Field::Back, Field::BackOpacity, Field::BackRadius, Field::BackPad, Field::BackColor,
         Field::Anchor, Field::Nudge, Field::LineSpacing,
         Field::Blend, Field::Reveal, Field::Styled, Field::Reset,
-        Field::Brightness,
+        Field::Brightness, Field::SavePreset,
     ];
 
     fn index(self) -> u32 {
@@ -129,11 +131,8 @@ fn applies(look: &SubtitleLook, field: Field) -> bool {
 fn adjust(look: SubtitleLook, field: Field, delta: i32, wrap: bool) -> SubtitleLook {
     let n = |v: u8, step: i32, lo: i32, hi: i32| ladder(i32::from(v), step, lo, hi, delta, wrap);
     match field {
-        Field::Preset => {
-            let next = cycle(&LookPreset::PICKER, &look.preset, delta);
-            LookPreset::PICKER[next].applied(&look)
-        }
-        Field::Sample | Field::Scene => look,
+        // the Preset row steps through built-in and saved presets, which only the page knows
+        Field::Preset | Field::SavePreset | Field::Sample | Field::Scene => look,
         Field::Font => edit(look, |l| l.font = l.font.step(delta)),
         Field::Size => edit(look, |l| l.size_pct = SubtitleLook::size_step(l.size_pct, delta)),
         Field::Color => {
@@ -167,7 +166,8 @@ fn adjust(look: SubtitleLook, field: Field, delta: i32, wrap: bool) -> SubtitleL
         Field::LineSpacing => edit(look, |l| l.line_pct = n(l.line_pct, 5, 70, 200) as u8),
         Field::Blend => edit(look, |l| l.blend = !l.blend),
         Field::Reveal => edit(look, |l| l.reveal = l.reveal.step(delta)),
-        Field::Styled => edit(look, |l| l.ass = l.ass.step(delta)),
+        // the viewer's own, kept across presets, so not an edit of the look
+        Field::Styled => SubtitleLook { keep_file_style: !look.keep_file_style, ..look },
         // a hand-edited look has no preset to return to: it returns to the app's own
         Field::Reset => match look.preset {
             LookPreset::Custom => LookPreset::Marquee.applied(&look),
@@ -217,13 +217,6 @@ fn anchor_label(anchor: SubAnchor) -> &'static str {
     }
 }
 
-fn styled_label(mode: AssMode) -> &'static str {
-    match mode {
-        AssMode::Keep => msg::subtitles_styled_keep(),
-        AssMode::Mine => msg::subtitles_styled_mine(),
-    }
-}
-
 /// The sentence under the page title: what the previewed preset is. A hand-edited look says so.
 fn about(preset: LookPreset) -> &'static str {
     match preset {
@@ -237,6 +230,16 @@ fn about(preset: LookPreset) -> &'static str {
         LookPreset::Marquee => msg::subtitles_about_marquee(),
         LookPreset::Custom => msg::subtitles_about_custom(),
     }
+}
+
+/// The sentence under the page title for the look in use: a saved preset says so.
+fn about_look(look: &SubtitleLook, users: &[UserPreset]) -> &'static str {
+    if users.iter().any(|u| u.is_in_use(look)) { msg::subtitles_about_saved() } else { about(look.preset) }
+}
+
+/// The name the Preset row reads out: a saved preset's own while the look in use is that preset.
+fn preset_name(look: &SubtitleLook, users: &[UserPreset]) -> String {
+    users.iter().find(|u| u.is_in_use(look)).map_or_else(|| preset_label(look.preset).to_string(), |u| u.name.clone())
 }
 
 /// The Settings root's value for the Subtitles row: the preset the look carries.
@@ -275,9 +278,9 @@ fn scene_name(scene: usize) -> &'static str {
 }
 
 /// The value a row reads out.
-fn value_of(look: &SubtitleLook, choices: Choices, field: Field) -> Option<String> {
+fn value_of(look: &SubtitleLook, users: &[UserPreset], choices: Choices, field: Field) -> Option<String> {
     Some(match field {
-        Field::Preset => preset_label(look.preset).to_string(),
+        Field::Preset => preset_name(look, users),
         Field::Sample => sample_name(choices.sample).to_string(),
         Field::Scene => scene_name(choices.scene).to_string(),
         Field::Font => font_label(look.font).to_string(),
@@ -286,7 +289,7 @@ fn value_of(look: &SubtitleLook, choices: Choices, field: Field) -> Option<Strin
         Field::Color => text_color(look.color),
         Field::Opacity => percent(look.opacity),
         Field::Brightness => percent(look.brightness),
-        Field::Bold | Field::Blend => return None,
+        Field::Bold | Field::Blend | Field::Styled | Field::SavePreset => return None,
         Field::Edge => edge_label(look.edge).to_string(),
         Field::EdgeWidth => pixels(look.edge_w),
         Field::Back => back_label(look.back).to_string(),
@@ -299,7 +302,6 @@ fn value_of(look: &SubtitleLook, choices: Choices, field: Field) -> Option<Strin
         Field::Nudge => pixels(look.nudge),
         Field::LineSpacing => percent(look.line_pct),
         Field::Reveal => reveal_label(look.reveal).to_string(),
-        Field::Styled => styled_label(look.ass).to_string(),
         Field::Reset => return None,
     })
 }
@@ -327,35 +329,44 @@ fn label_of(field: Field) -> &'static str {
         Field::Reveal => msg::subtitles_row_reveal(),
         Field::Styled => msg::subtitles_row_styled(),
         Field::Reset => msg::subtitles_row_reset(),
+        Field::SavePreset => msg::subtitles_row_save_preset(),
     }
 }
 
-/// The page's rows from plain inputs (the text-fit tests call this directly).
-fn subtitles_form(look: &SubtitleLook, choices: Choices) -> Form<Field, Field, SettingsPage> {
+/// The look's own rows, from plain inputs (the text-fit tests call this directly).
+fn subtitles_form(look: &SubtitleLook, users: &[UserPreset], choices: Choices) -> Form<RowId, RowId, SettingsPage> {
     let row = |field: Field| {
         let mut row = Row::new(label_of(field));
         match field {
+            Field::Preset => row = row.chevron(true),
+            Field::SavePreset if users.len() >= USER_PRESETS_MAX => {
+                row = row.detail(msg::subtitles_presets_full(USER_PRESETS_MAX as i64)).dim(true);
+            }
+            Field::SavePreset => row = row.detail(msg::subtitles_save_preset_detail()),
             Field::Bold => row = row.toggle(look.bold),
             Field::Blend => row = row.toggle(look.blend).detail(msg::subtitles_blend_detail()),
+            Field::Styled => row = row.toggle(look.keep_file_style).detail(msg::subtitles_keep_file_detail()),
             Field::Reset => row = row.detail(msg::subtitles_reset_detail()).dim(adjust(*look, Field::Reset, 1, true) == *look),
             _ => {}
         }
-        if let Some(value) = value_of(look, choices, field) {
+        if let Some(value) = value_of(look, users, choices, field) {
             row = row.value(value);
         }
         row.dim(!applies(look, field))
     };
     let kind = |field: Field| match field {
-        Field::Bold | Field::Blend => RowKind::Toggle,
+        Field::Bold | Field::Blend | Field::Styled => RowKind::Toggle,
         _ => RowKind::Button,
     };
     let section = |title: &'static str, fields: &[Field]| {
         fields.iter().fold(FormSection::new(title), |section, field| {
-            section.item(*field, kind(*field), *field, row(*field)).disabled(!applies(look, *field))
+            let id = RowId::Field(*field);
+            let full = *field == Field::SavePreset && users.len() >= USER_PRESETS_MAX;
+            section.item(id, kind(*field), id, row(*field)).disabled(!applies(look, *field) || full)
         })
     };
     Form::new()
-        .section(section(msg::subtitles_group_look(), &[Field::Preset, Field::Sample, Field::Scene]))
+        .section(section(msg::subtitles_group_look(), &[Field::Preset, Field::SavePreset, Field::Sample, Field::Scene]))
         .section(section(
             msg::subtitles_group_text(),
             &[Field::Font, Field::Size, Field::Color, Field::Opacity, Field::Brightness, Field::Bold],
@@ -384,7 +395,7 @@ const SAMPLES: [&str; 5] = [
 ];
 
 /// The sixth sample is a script with a look of its own (a bold italic serif, yellow, red edge), so the
-/// Styled subtitles row shows what it does: kept as authored, or drawn in the viewer's look.
+/// Keep the file's own styling row shows what it does: kept as authored, or drawn in the viewer's look.
 const AUTHORED: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 1\n\
 ScaledBorderAndShadow: yes\n\n[V4+ Styles]\n\
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, \
@@ -498,8 +509,8 @@ impl Preview {
         }
         let clock = if look.reveal == Reveal::Off { HELD_MS } else { i64::from(now.wrapping_sub(self.since) % LOOP_MS) };
         if let Some(held) = &self.source {
-            // a script with its own styling is drawn in the viewer's look only when they asked for it
-            let mine = (held.authored() && look.ass == AssMode::Mine).then_some(style);
+            // a script with its own styling is drawn in a custom look unless the file's own is kept
+            let mine = crate::player::ass_subtitles::file_override(held.authored(), look, || style);
             self.ass.preview(held.source.clone(), clock, CANVAS, SCENES[choices.scene].luma, now, mine);
         }
     }
@@ -537,12 +548,46 @@ fn draw_scene(p: Painter, frame: Rect, scene: &Scene) {
 
 pub(super) struct SubtitlesPage {
     entry: EntryId,
-    form: FormTable<Field, Field, SettingsPage>,
+    form: FormTable<RowId, RowId, SettingsPage>,
     state: SubState,
     /// Writes sent and not yet answered; the rows read the stored look again when none is out.
     writes: Vec<std::sync::mpsc::Receiver<bool>>,
+    /// Saved-preset writes not yet answered, and the read of the stored list that follows them.
+    preset_writes: Vec<std::sync::mpsc::Receiver<bool>>,
+    preset_read: Option<std::sync::mpsc::Receiver<Vec<UserPreset>>>,
+    /// The writes are all answered: read the stored list to settle the mirror.
+    reread: bool,
+    /// The one change of a saved preset that can be taken back, shown on the presets list.
+    undo: Option<Undo>,
+    /// The name being typed, while the television's keyboard is up.
+    naming: Option<Naming>,
+    title: String,
+    copy: &'static str,
     preview: Preview,
     tag: std::ffi::CString,
+}
+
+/// Which list the page shows. The look's own rows are the page itself; the rest are its levels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Main,
+    /// Built-in and saved presets, the focused one previewed.
+    Presets,
+    /// What can be done with the saved preset with this id.
+    Actions(u32),
+    /// A name is being typed.
+    Naming,
+}
+
+impl Mode {
+    fn tag(self) -> u32 {
+        match self {
+            Mode::Main => 0,
+            Mode::Presets => 1,
+            Mode::Actions(_) => 2,
+            Mode::Naming => 3,
+        }
+    }
 }
 
 struct SubState {
@@ -550,16 +595,23 @@ struct SubState {
     choices: Choices,
     /// The focused row's key: an identity, not a position.
     sel: RowKey,
+    mode: Mode,
+    /// The profile's saved presets as the page last learned them (the page's own edits applied at
+    /// once, the stored list read again when they are answered).
+    users: Vec<UserPreset>,
+    /// Length of the name being typed, so each key redraws.
+    draft: u32,
 }
 
 impl LogicalState for SubState {
     fn write(&self, w: &mut Canon) {
-        w.u32(self.sel.0).u64(self.look.stamp()).u32(self.choices.sample as u32).u32(self.choices.scene as u32);
+        w.u32(self.sel.0).u64(self.look.stamp()).u32(self.choices.sample as u32).u32(self.choices.scene as u32)
+            .u32(self.mode.tag()).u32(self.users.len() as u32).u32(self.draft);
     }
     fn probe(&self, out: &mut String) {
         out.push_str(&format!(
-            "subtitles sel={} preset={} sample={} scene={}",
-            self.sel.0, self.look.preset.spelling(), self.choices.sample, self.choices.scene
+            "subtitles sel={} preset={} sample={} scene={} mode={} saved={}",
+            self.sel.0, self.look.preset.spelling(), self.choices.sample, self.choices.scene, self.mode.tag(), self.users.len()
         ));
     }
 }
@@ -569,8 +621,22 @@ impl SubtitlesPage {
         let mut page = Self {
             entry,
             form: FormTable::new(super::super::registry::BAND),
-            state: SubState { look: plx_media::route::subtitle_look(), choices: Choices { sample: 0, scene: 0 }, sel: Field::Preset.key() },
+            state: SubState {
+                look: plx_media::route::subtitle_look(),
+                choices: Choices { sample: 0, scene: 0 },
+                sel: RowId::Field(Field::Preset).key(),
+                mode: Mode::Main,
+                users: Vec::new(),
+                draft: 0,
+            },
             writes: Vec::new(),
+            preset_writes: Vec::new(),
+            preset_read: None,
+            reread: false,
+            undo: None,
+            naming: None,
+            title: String::new(),
+            copy: "",
             preview: Preview::new(),
             tag: std::ffi::CString::default(),
         };
@@ -581,18 +647,37 @@ impl SubtitlesPage {
     /// Re-derive the rows and the preview's tag from the shown look, keeping the cursor on its row by
     /// identity.
     fn rebuild(&mut self) {
-        let keep = self.form.selected_id().copied().unwrap_or(Field::Preset);
+        self.rebuild_to(None);
+    }
+
+    /// [`Self::rebuild`] with the cursor sent to `want` when that row exists in the new list (else
+    /// to the row it was on, else the first). Answers the row the cursor landed on.
+    fn rebuild_to(&mut self, want: Option<RowId>) -> RowId {
+        if let Mode::Actions(id) = self.state.mode {
+            if self.user(id).is_none() {
+                self.state.mode = Mode::Presets;
+            }
+        }
+        let held = self.form.selected_id().copied();
+        let (form, title, copy) = self.form_for_mode();
+        let first = form.slots().into_iter().flatten().next().map(|b| b.id);
+        let land = [want, held].into_iter().flatten().find(|id| form.contains(id)).or(first).unwrap_or(RowId::Field(Field::Preset));
         self.form.table.compact = false;
-        self.form.set(subtitles_form(&self.state.look, self.state.choices), Some(&keep));
+        self.form.set(form, Some(&land));
         self.form.table.list_focused = true;
+        self.state.sel = land.key();
+        self.title = title;
+        self.state.draft = self.naming.as_ref().map_or(0, |n| n.buf.text().len() as u32);
+        self.copy = copy;
         let c = self.state.choices;
         let tag = msg::subtitles_sample_tag(sample_name(c.sample), c.sample as i64 + 1, SAMPLE_COUNT as i64);
         self.tag = std::ffi::CString::new(tag).unwrap_or_default();
+        land
     }
 
     fn view(&self) -> TableScreen<'_> {
         TableScreen::new(
-            Header::new(page_layout(), Some(msg::settings_title()), msg::subtitles_title(), about(self.state.look.preset)),
+            Header::new(page_layout(), Some(msg::settings_title()), &self.title, self.copy),
             &self.form.table, GroupId(0), self.entry,
         ).keyed(&self.form).adjusting()
     }
@@ -614,11 +699,28 @@ impl SubtitlesPage {
     /// Step the row with key `key` by `delta`; `wrap` is OK's cycling.
     fn adjust_row(&mut self, key: u32, delta: i32, wrap: bool, fx: &mut Effects<'_, InnerHost>) {
         let Some(field) = Field::ALL.iter().copied().find(|f| f.key().0 == key) else { return };
-        // Reset is OK's alone: a stray LEFT or RIGHT must not wipe the look
-        if !applies(&self.state.look, field) || (field == Field::Reset && !wrap) {
+        // Reset and Save as preset are OK's alone: a stray LEFT or RIGHT must not wipe the look or
+        // raise the keyboard
+        if !applies(&self.state.look, field) || (matches!(field, Field::Reset | Field::SavePreset) && !wrap) {
             return;
         }
         match field {
+            Field::Preset if wrap => {
+                let row = self.current_preset_row();
+                self.go(Mode::Presets, row, fx);
+                return;
+            }
+            Field::SavePreset => {
+                if self.state.users.len() < USER_PRESETS_MAX {
+                    self.begin_naming(None, Mode::Main, fx);
+                }
+                return;
+            }
+            Field::Preset => {
+                let next = step_preset(&self.state.look, &self.state.users, delta);
+                self.send(next, fx);
+                return;
+            }
             Field::Sample => {
                 self.state.choices.sample = (self.state.choices.sample as i32 + delta).rem_euclid(SAMPLE_COUNT as i32) as usize;
                 self.preview.since = self.preview.now;
@@ -655,15 +757,21 @@ impl SubtitlesPage {
     /// for the session, so an answer changes nothing the rows show.
     fn poll(&mut self) -> bool {
         self.writes.retain(|receipt| matches!(receipt.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
-        self.writes.is_empty() && self.follow_stored()
+        let moved = self.writes.is_empty() && self.follow_stored();
+        self.poll_presets() || moved
     }
 }
 
 impl Machine<InnerHost> for SubtitlesPage {
     type Ev = ScreenEvent<InnerHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, InnerHost>, fx: &mut Effects<'_, InnerHost>) -> Handled {
+        use plx_machine::machine::{Edge, InputEvent, InputKind};
+        if let Some(handled) = self.step_naming(ev, fx) {
+            return handled;
+        }
         match ev {
             ScreenEvent::Mount => {
+                self.ask_read(fx);
                 // Seat the cursor explicitly, as the Language page does: the generic Enter runs
                 // before queued mount effects.
                 fx.push(Fx::Deliver(
@@ -680,8 +788,12 @@ impl Machine<InnerHost> for SubtitlesPage {
             }
             ScreenEvent::Tick(t) => {
                 let moved = self.poll();
-                self.preview.tick(t.ms, &self.state.look, self.state.choices);
-                if moved || self.preview.animating(&self.state.look) {
+                if std::mem::take(&mut self.reread) {
+                    self.ask_read(fx);
+                }
+                let shown = self.shown_look();
+                self.preview.tick(t.ms, &shown, self.state.choices);
+                if moved || self.preview.animating(&shown) {
                     fx.invalidate(Provenance::Input);
                 }
                 self.form.table.update(t.dt(), page_layout().sectioned_table().h);
@@ -692,19 +804,34 @@ impl Machine<InnerHost> for SubtitlesPage {
                 if let Some(key) = self.form.key_at(self.form.table.sel.max(0) as usize) {
                     self.state.sel = key;
                 }
+                // the preview follows the focused preset
+                fx.invalidate(Provenance::Input);
                 Handled::Yes
             }
             ScreenEvent::Activate(key) => {
-                if let Some(key) = form_activate(&self.form, *key, fx).map(|field| field.key().0) {
-                    self.adjust_row(key, 1, true, fx);
+                if let Some(row) = form_activate(&self.form, *key, fx) {
+                    self.activate_row(row, fx);
                 }
                 Handled::Yes
             }
-            ScreenEvent::Input(plx_machine::machine::InputEvent {
-                kind: plx_machine::machine::InputKind::Key { key: key @ (Key::Left | Key::Right), at_edge: true, .. }, ..
-            }) => {
-                if let Some(focused) = cx.focus.current {
-                    self.adjust_row(focused.elem, if *key == Key::Left { -1 } else { 1 }, false, fx);
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Back, edge: Edge::Down, .. }, .. })
+                if self.state.mode != Mode::Main =>
+            {
+                self.leave(fx);
+                Handled::Yes
+            }
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: key @ (Key::Left | Key::Right), at_edge: true, .. }, .. }) => {
+                match (self.state.mode, *key) {
+                    (Mode::Main, _) => {
+                        if let Some(focused) = cx.focus.current {
+                            self.adjust_row(focused.elem, if *key == Key::Left { -1 } else { 1 }, false, fx);
+                        }
+                    }
+                    (_, Key::Left) => {
+                        self.leave(fx);
+                    }
+                    (Mode::Presets, _) => self.open_actions(fx),
+                    _ => {}
                 }
                 Handled::Yes
             }
@@ -722,6 +849,7 @@ impl Screen<InnerHost> for SubtitlesPage {
     fn prepare(&mut self, _b: &mut Budget, _cx: &Cx<'_, InnerHost>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, InnerHost>) {
         plx_ui::screen::Part::<InnerHost>::draw(&mut self.view(), f, Rect::FULL);
+        let shown = self.shown_look();
         let frame = preview_frame(page_layout());
         draw_scene(f.painter, frame, &SCENES[self.state.choices.scene]);
         // The caption is drawn in screen space; a page still sliding in or out has no settled
@@ -729,7 +857,7 @@ impl Screen<InnerHost> for SubtitlesPage {
         if f.painter.opacity() >= 0.99 {
             let (on_screen, _, _) = f.painter.to_screen(frame);
             let map = crate::registry::Mapping { x: on_screen.x, y: on_screen.y, s: on_screen.w / CANVAS.width as f32 };
-            self.preview.ass.draw_look(false, plx_media::player::text_style::HudBand::CLASSIC, theme::TEXT_PRIMARY, &self.state.look, map);
+            self.preview.ass.draw_look(false, plx_media::player::text_style::HudBand::CLASSIC, theme::TEXT_PRIMARY, &shown, map);
         }
         draw_tag(f.painter, frame, &self.tag, f.cx.measure);
     }
@@ -753,6 +881,10 @@ fn draw_tag(p: Painter, frame: Rect, tag: &std::ffi::CStr, measure: &dyn plx_mac
 pub(super) fn keys_for_test() -> Vec<(u32, &'static str)> {
     Field::ALL.iter().map(|f| (f.key().0, label_of(*f))).collect()
 }
+
+#[path = "settings_subtitle_presets.rs"]
+mod presets;
+use presets::{step_preset, Naming, RowId, Undo};
 
 #[cfg(test)]
 #[path = "settings_subtitles_tests.rs"]

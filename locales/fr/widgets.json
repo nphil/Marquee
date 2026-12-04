@@ -188,7 +188,7 @@
   "widgets.tracks.style_size": "Taille",
   "widgets.tracks.style_position": "Position",
   "widgets.tracks.style_image_note": "Sous-titres image : seuls couleur et luminosité.",
-  "widgets.tracks.style_styled_note": "Les sous-titres stylisés gardent leur taille et position.",
+  "widgets.tracks.style_styled_note": "Taille et position : seulement avec un style perso.",
   "widgets.tracks.timing": "Synchronisation",
   "widgets.tracks.tone_white": "Blanc",
   "widgets.tracks.tone_silver": "Argent",

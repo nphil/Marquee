@@ -319,6 +319,10 @@ pub enum PreferenceCmd {
     /// Read the stored link as the page may know it: the address and whether a key is set. The key
     /// itself never leaves the app. A screen reads no registry, so the page asks and is answered.
     BazarrRead { reply: std::sync::mpsc::Sender<(String, bool)> },
+    /// One change of the profile's saved subtitle presets. Answers whether it was stored.
+    SubtitlePresets { change: plx_plex::plex::session::PresetChange, reply: std::sync::mpsc::Sender<bool> },
+    /// Read the profile's saved subtitle presets, as the Subtitles page may know them.
+    SubtitlePresetsRead { reply: std::sync::mpsc::Sender<Vec<plx_plex::plex::session::UserPreset>> },
     /// Ask the stored Bazarr who it is: the app reads the stored address and key itself (a screen
     /// never holds them) and answers with Bazarr's status or why it could not.
     BazarrTest { reply: std::sync::mpsc::Sender<Result<plx_plex::plex::bazarr::Status, plx_plex::plex::bazarr::BazarrError>> },
