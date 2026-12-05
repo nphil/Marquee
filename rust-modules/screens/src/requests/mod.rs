@@ -6,6 +6,7 @@
 mod about;
 mod cards;
 mod films;
+mod header;
 mod input;
 mod layer;
 mod layout;
@@ -31,7 +32,8 @@ mod taste_tests;
 #[cfg(test)]
 pub(crate) mod cards_harness; // Tier 2 card conformance (cards_conformance_tests.rs)
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::ffi::CString;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -257,6 +259,16 @@ pub enum Sec {
     Layer,
 }
 
+/// The header row as last built, and what it was built from.
+struct HeadKey {
+    stamp: u64,
+    mode: Mode,
+    open: bool,
+    query: String,
+    caret: usize,
+    head: Rc<header::Head>,
+}
+
 pub struct RequestsScreen {
     entry: EntryId,
     instance: InstanceId,
@@ -286,7 +298,6 @@ pub struct RequestsScreen {
     /// Moves whenever the page's content changes, for [`StackPage::revision`].
     rev: u64,
     stack: Stack<Sec>,
-    render: render::Resources,
     /// The filter the Films page follows.
     browse: Browse,
     /// Separate identities keep turning the Films page from resetting the shelves.
@@ -323,7 +334,10 @@ pub struct RequestsScreen {
     words: CString,
     /// Moves whenever a header word changes, which is when its layout is stale.
     head_stamp: u64,
-    head_cache: Cell<Option<(u64, Mode, bool, layout::Head)>>,
+    head_cache: RefCell<Option<HeadKey>>,
+    /// The header row's focus capsule and press pop, the library header's own motion.
+    capsules: plx_ui::widgets::TabStrip,
+    pop: plx_ui::widgets::CtlPop<1>,
     /// "N films" and the page read-out of the Films page.
     count_text: CString,
     status_text: CString,
@@ -355,7 +369,6 @@ impl RequestsScreen {
             rows_gen: 0,
             rev: 0,
             stack: new_stack(entry),
-            render: Default::default(),
             browse: Browse::default(),
             grid_gen: 0,
             browse_gen: 0,
@@ -381,7 +394,9 @@ impl RequestsScreen {
             undo_label: None,
             words: CString::default(),
             head_stamp: 0,
-            head_cache: Cell::new(None),
+            head_cache: RefCell::new(None),
+            capsules: plx_ui::widgets::TabStrip::new(),
+            pop: plx_ui::widgets::CtlPop::new(),
             count_text: CString::default(),
             status_text: CString::default(),
             status_key: (false, 0, 0, 0, false),

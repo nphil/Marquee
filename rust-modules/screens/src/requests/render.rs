@@ -3,57 +3,19 @@
 use super::*;
 use plx_platform::i18n::msg;
 use plx_ui::consts::MARGIN_X;
-use plx_ui::icons::Icon;
 use plx_ui::label::{HAlign, Label};
-use plx_ui::widgets::{focus_pill, Button, ControlStyle, StatusKind, StatusOverlay, BTN_PILL_AIR, CTRL_FOCUS_SCALE};
+use plx_ui::widgets::{StatusKind, StatusOverlay};
 use plx_ui::{theme, Env, Painter, View};
 use std::ffi::CStr;
 use std::rc::Rc;
 
 const CARET_W: f32 = 4.0;
-const CARET_GAP: f32 = 6.0;
-
-/// The pill's words as drawn, measured once per edit.
-#[derive(Default)]
-pub(super) struct Resources {
-    query: String,
-    caret: usize,
-    /// The open field's width the run was fitted to.
-    width: f32,
-    run: Option<Rc<CStr>>,
-    /// Where the caret stands, from the pill's centre: the button centres its icon and words as one
-    /// run, so the words start at `run / 2 - words` from the centre.
-    caret_dx: f32,
-}
-
-impl Resources {
-    pub(super) fn prepare<H: ContentLike>(&mut self, query: &str, caret: usize, field_w: f32, cx: &Cx<'_, H>) {
-        if self.run.is_some() && self.query == query && self.caret == caret && self.width == field_w {
-            return;
-        }
-        self.width = field_w;
-        self.query.clear();
-        self.query.push_str(query);
-        self.caret = caret;
-        let size = theme::size::BODY;
-        // What the pill carries around its words: the icon, its gap and the air.
-        let chrome = Button::pill_w_measured(c"", size, true, None, cx.measure);
-        let width = field_w - chrome - CARET_W - CARET_GAP;
-        let blank = query.trim().is_empty();
-        let words = if blank { msg::requests_placeholder() } else { query };
-        let (run, words_w) = cx.measure.fit_line_measured(words, width, size, true);
-        let head_w = if blank { 0.0 } else { cx.measure.width_str(query.get(..caret).unwrap_or(query), size, true).min(words_w) };
-        let run_w = Button::pill_w_measured(&run, size, true, None, cx.measure) - BTN_PILL_AIR;
-        self.caret_dx = run_w / 2.0 - words_w + head_w;
-        self.run = Some(run);
-    }
-}
 
 pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>) {
     plx_gfx::gfx::frame_clear(theme::CLEAR_RGB.0, theme::CLEAR_RGB.1, theme::CLEAR_RGB.2);
     let p = f.painter.alpha(f.page_alpha);
     let mode = screen.mode();
-    head(screen, f, p, mode);
+    head(screen, f, p);
     match mode {
         Mode::Landing => {
             if screen.shown().next().is_none() {
@@ -80,105 +42,37 @@ fn fit_in<'a>(measure: &dyn Measure, text: &'a CStr, room: f32, size: i32, bold:
     &**slot.insert(measure.fit_line(text.to_str().unwrap_or_default(), room, size, bold))
 }
 
-fn shift(rect: Rect, dy: f32) -> Rect {
-    Rect::new(rect.x, rect.y + dy, rect.w, rect.h)
-}
-
-/// A control of the page, in the glass pill every control of the app wears.
-struct Pill<'a> {
-    label: &'a CStr,
-    icon: Option<Icon>,
-    trailing: Option<Icon>,
-    selected: bool,
-    focused: bool,
-}
-
-fn control(p: Painter, measure: &dyn Measure, rect: Rect, pill: &Pill<'_>) {
-    let size = theme::size::BODY;
-    let chrome = Button::pill_w_measured(c"", size, pill.icon.is_some(), pill.trailing, measure);
-    let mut slot = None;
-    let label = fit_in(measure, pill.label, (rect.w - chrome).max(0.0), size, true, &mut slot);
-    // Leave half the gap clear on each side even for the widest pill.
-    let scale = if pill.focused { CTRL_FOCUS_SCALE.min(1.0 + theme::space::SM / rect.w) } else { 1.0 };
-    let mut button = Button::new(label.as_ptr(), size, rect)
-        .style(ControlStyle::Glass { selected: pill.selected })
-        .scale(scale)
-        .focused(pill.focused);
-    if let Some(icon) = pill.icon {
-        button = button.icon(icon);
-    }
-    if let Some(icon) = pill.trailing {
-        button = button.trailing_icon(icon);
-    }
-    button.draw(&Env::inert(), p);
-}
-
 fn focus_elem<H: ContentLike>(screen: &RequestsScreen, f: &DrawFrame<'_, '_, H>) -> Option<u32> {
     f.cx.focus.current.filter(|k| k.entry == screen.entry).map(|k| k.elem)
 }
 
-/// The search pill and the controls beside it, with the words of the filter on the Films page.
-fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter, mode: Mode) {
+/// The header row, and the words of the filter under it on the Films page.
+fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
     let top = -screen.stack.scroll();
     let at = top - screen.lift();
     if !plx_ui::on_axis(top, screen.head_height(), SCR_H, 0.0) {
         return;
     }
-    let measure = f.cx.measure;
-    let focus = focus_elem(screen, f);
-    let open = screen.field_open();
-    let head = screen.head_layout(measure, open);
-    field(screen, f, p, open, head.field);
-    if let Some(rect) = head.refine {
-        let pill = Pill { label: &screen.refine_label, icon: None, trailing: None, selected: screen.is_filtered(), focused: focus == Some(REFINE) };
-        control(p, measure, shift(rect, at), &pill);
-        stop(screen, f, p, REFINE);
+    let head = screen.head(f.cx.measure);
+    let pop = screen.pop.scale_with(0, f.press.scale);
+    head.row().draw(p, -at, &screen.capsules, pop, None);
+    if screen.editing && !screen.theme_editing() && screen.blink_us < BLINK_US {
+        if let (Some(x), Some(plate)) = (head.caret_x(), head.plate(FIELD)) {
+            let ink = if f.cx.focus.current == Some(screen.key(FIELD)) { plx_ui::ACCENT_INK } else { theme::TEXT_PRIMARY };
+            caret(p, Rect::new(x, plate.y + at, 0.0, plate.h), 0.0, ink);
+        }
     }
-    if let Some(rect) = head.moods {
-        let pill = Pill { label: msg::requests_moods_c(), icon: None, trailing: None, selected: false, focused: focus == Some(MOODS) };
-        control(p, measure, shift(rect, at), &pill);
-        stop(screen, f, p, MOODS);
-    }
-    // The words give way to the open field, which has the room beside the pills.
-    if mode == Mode::Films && !open && head.words.w > 0.0 && !screen.words.as_bytes().is_empty() {
-        let rect = shift(head.words, at);
-        let mut slot = None;
-        let text = fit_in(measure, &screen.words, rect.w, theme::size::BODY, false, &mut slot);
-        Label::new(text.as_ptr(), theme::size::CAPTION, theme::TEXT_TERTIARY).draw(p, rect);
-    }
-    if let (Some(rect), Some(label)) = (head.undo, screen.undo_label.as_deref()) {
-        control(p, measure, shift(rect, at), &Pill { label, icon: None, trailing: None, selected: false, focused: focus == Some(UNDO) });
-        stop(screen, f, p, UNDO);
-    }
-    if let Some(rect) = head.sort {
-        let pill = Pill { label: &screen.sort_label, icon: None, trailing: Some(Icon::ChevronDown), selected: false, focused: focus == Some(SORT) };
-        control(p, measure, shift(rect, at), &pill);
-        stop(screen, f, p, SORT);
+    for elem in [FIELD, REFINE, MOODS, UNDO, SORT] {
+        if screen.head_has(elem) {
+            stop(screen, f, p, elem);
+        }
     }
 }
 
-fn field<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter, open: bool, field_rect: Rect) {
-    let base = if open { field_rect } else { layout::ICON };
-    let rect = Rect::new(base.x, base.y - screen.lift() - screen.stack.scroll(), base.w, base.h);
-    let editing = screen.editing && !screen.theme_editing();
-    let hot = editing || f.cx.focus.current == Some(screen.key(FIELD));
-    let face = if hot { focus_pill(rect) } else { rect };
-    let run = screen.render.run.as_ref().filter(|_| open);
-    let button = Button::new(run.map_or(c"".as_ptr(), |run| run.as_ptr()), theme::size::BODY, face)
-        .style(ControlStyle::Glass { selected: false })
-        .icon(Icon::Search)
-        .focused(hot);
-    button.draw(&Env::inert(), p);
-    if editing && screen.blink_us < BLINK_US && run.is_some() {
-        caret(p, rect, screen.render.caret_dx);
-    }
-    stop(screen, f, p, FIELD);
-}
-
-pub(super) fn caret(p: Painter, rect: Rect, dx: f32) {
+pub(super) fn caret(p: Painter, rect: Rect, dx: f32, ink: [f32; 4]) {
     let (cap_top, cap_base) = plx_gfx::text::text_cap_band(theme::size::BODY, 1);
     let y = plx_gfx::text::text_vcenter_y(theme::size::BODY, 1, rect.cy());
-    p.rect(Rect::new(rect.cx() + dx, y + cap_top, CARET_W, cap_base - cap_top), 0.0, theme::TEXT_PRIMARY, theme::TEXT_PRIMARY, 0.0);
+    p.rect(Rect::new(rect.cx() + dx, y + cap_top, CARET_W, cap_base - cap_top), 0.0, ink, ink, 0.0);
 }
 
 /// The browse rows, or a search's results.
@@ -217,7 +111,14 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
         let after = measure.width(count, size, false) + theme::space::LG;
         let rest = Rect::new(line.x + after, line.y, (line.w - after).max(0.0), line.h);
         Label::new(status.as_ptr(), size, ink).draw(p, rest);
-        let reach = after + measure.width(status, size, false) + theme::space::LG;
+        let mut reach = after + measure.width(status, size, false) + theme::space::LG;
+        if !screen.words.as_bytes().is_empty() {
+            let words = Rect::new(line.x + reach, line.y, (line.w - reach).max(0.0), line.h);
+            let mut slot = None;
+            let text = fit_in(measure, &screen.words, words.w, size, false, &mut slot);
+            Label::new(text.as_ptr(), size, ink).draw(p, words);
+            reach += measure.width(text, size, false) + theme::space::LG;
+        }
         let room = line.w - reach;
         if screen.films.pages() > films::NARROW_PAGES && room > 0.0 {
             let mut slot = None;

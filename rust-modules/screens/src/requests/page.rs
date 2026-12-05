@@ -5,10 +5,10 @@ use crate::registry::PageMemory;
 use plx_platform::i18n::msg;
 use plx_ui::cards::{GridSpec, StackPage};
 use plx_ui::consts::MARGIN_X;
-use plx_ui::frame::Budget;
 use plx_ui::screen::{AxisMask, Dir, EdgeRule, ElemKind, GroupKind, GroupSpec, Link, Placed, RenderStrategy, Screen, Seat};
 use plx_ui::widgets::{StatusKind, StatusOverlay};
 use std::borrow::Cow;
+use std::rc::Rc;
 
 impl RequestsScreen {
     /// How far the header rises on a page pushed over a title, which has no strip above it.
@@ -52,29 +52,33 @@ impl RequestsScreen {
         elems[..n].contains(&elem)
     }
 
-    /// Where the header's pills stand, measured again only when a word, the page's mode or the
-    /// search field's width changes. `open` is [`field_open`](Self::field_open).
-    pub(super) fn head_layout(&self, measure: &dyn Measure, open: bool) -> layout::Head {
-        let mode = self.mode();
-        if let Some((stamp, was, was_open, head)) = self.head_cache.get() {
-            if stamp == self.head_stamp && was == mode && was_open == open {
-                return head;
-            }
+    /// The header row, built again only when a word, the page's mode, the field's openness or what
+    /// is typed in it changes.
+    pub(super) fn head(&self, measure: &dyn Measure) -> Rc<header::Head> {
+        let (mode, open) = (self.mode(), self.field_open());
+        let (query, caret) = (self.query.text(), self.query.caret());
+        let mut cache = self.head_cache.borrow_mut();
+        if let Some(key) = cache.as_ref().filter(|k| k.stamp == self.head_stamp && k.mode == mode && k.open == open && k.caret == caret && k.query == query) {
+            return key.head.clone();
         }
-        let head = layout::head(
-            measure,
+        let sort = (mode == Mode::Films).then(|| self.sort_label.to_str().unwrap_or_default());
+        let spec = header::Spec {
             open,
-            (mode != Mode::Search).then_some(self.refine_label.as_c_str()),
-            (mode != Mode::Search).then_some(msg::requests_moods_c()),
-            self.undo_label.as_deref(),
-            (mode == Mode::Films).then_some(self.sort_label.as_c_str()),
-        );
-        self.head_cache.set(Some((self.head_stamp, mode, open, head)));
+            pills: mode != Mode::Search,
+            query,
+            caret,
+            refine: self.refine_label.to_str().unwrap_or_default(),
+            filtered: self.is_filtered(),
+            undo: self.undo_label.as_deref().and_then(|u| u.to_str().ok()),
+            sort,
+        };
+        let head = Rc::new(header::Head::new(measure, &spec));
+        *cache = Some(HeadKey { stamp: self.head_stamp, mode, open, query: query.to_owned(), caret, head: head.clone() });
         head
     }
 
     /// Whether the search field is open: being typed in or holding a query. Otherwise it is the
-    /// round icon button, which focus alone does not open.
+    /// Search control, which focus alone does not open.
     pub(super) fn field_open(&self) -> bool {
         (self.editing && !self.theme_editing()) || !self.query.text().trim().is_empty()
     }
@@ -84,18 +88,10 @@ impl RequestsScreen {
         cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem)
     }
 
-    /// Header control `elem`'s rectangle, for a page whose top stands at `top` on the screen;
-    /// `open` is [`field_open`](Self::field_open).
-    pub(super) fn head_rect(&self, measure: &dyn Measure, elem: u32, top: f32, open: bool) -> Option<Rect> {
-        let at = |r: Rect| Rect::new(r.x, r.y + top - self.lift(), r.w, r.h);
-        match elem {
-            FIELD => Some(at(if open { self.head_layout(measure, true).field } else { layout::ICON })),
-            REFINE => self.head_layout(measure, open).refine.map(at),
-            MOODS => self.head_layout(measure, open).moods.map(at),
-            UNDO => self.head_layout(measure, open).undo.map(at),
-            SORT => self.head_layout(measure, open).sort.map(at),
-            _ => None,
-        }
+    /// Header control `elem`'s rectangle, for a page whose top stands at `top` on the screen.
+    pub(super) fn head_rect(&self, measure: &dyn Measure, elem: u32, top: f32) -> Option<Rect> {
+        let r = self.head(measure).plate(elem)?;
+        Some(Rect::new(r.x, r.y + top - self.lift(), r.w, r.h))
     }
 
     /// The Films page's note band, for a page whose note section stands at `top` on the screen.
@@ -234,7 +230,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
 
     fn focus_rect(&self, cx: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
         match k {
-            Sec::Head => self.head_rect(cx.measure, FIELD, section.y, self.field_open()).unwrap_or_default(),
+            Sec::Head => self.head_rect(cx.measure, FIELD, section.y).unwrap_or_default(),
             Sec::Note => self.retry_rect(cx.measure, section.y),
             Sec::Layer | Sec::Grid(_) | Sec::Row(..) => section,
         }
@@ -244,7 +240,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         match k {
             Sec::Head => {
                 let elem = <Self as StackPage<H>>::plain_elem(self, k, n).unwrap_or(FIELD);
-                self.head_rect(cx.measure, elem, section.y, self.field_open()).unwrap_or_default()
+                self.head_rect(cx.measure, elem, section.y).unwrap_or_default()
             }
             Sec::Layer => match self.layer.as_ref().and_then(|l| Some((l, *l.rows.get(n)?))) {
                 Some((layer, row)) => layer.row_rect(section, row),
@@ -342,10 +338,7 @@ impl<H: ContentLike> Screen<H> for RequestsScreen {
     fn crumb(&self, _: &Cx<'_, H>) -> Option<Cow<'_, str>> {
         None
     }
-    fn prepare(&mut self, _: &mut Budget, cx: &Cx<'_, H>) {
-        let field_w = self.head_layout(cx.measure, true).field.w;
-        self.render.prepare(self.query.text(), self.query.caret(), field_w, cx);
-    }
+    fn prepare(&mut self, _: &mut plx_ui::frame::Budget, _: &Cx<'_, H>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, H>) {
         render::draw(self, f);
     }
@@ -404,6 +397,8 @@ impl LogicalState for RequestsScreen {
         self.stack.write_scroll(c);
         c.u32(self.next_elem).u32(self.rows_gen).u32(self.grid_gen).u32(self.browse_gen).u32(self.keyword_gen);
         c.u64(self.head_stamp).u64(self.rev);
+        self.capsules.write_motion(c);
+        self.pop.write_motion(c);
         let b = &self.browse;
         c.u32(b.genre.unwrap_or(0)).u32(u32::from(b.from.unwrap_or(0))).u32(u32::from(b.to.unwrap_or(0)));
         c.str(b.language.unwrap_or("")).u32(u32::from(b.runtime_min.unwrap_or(0))).u32(u32::from(b.runtime_max.unwrap_or(0)));

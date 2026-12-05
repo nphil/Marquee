@@ -94,24 +94,23 @@ fn the_sort_and_hold_menus_fit_their_panels_in_every_language() {
 
 #[test]
 fn the_head_controls_fit_between_the_margins_in_every_language() {
-    let c = |text: &str| CString::new(text).unwrap();
-    let right = SCR_W - layout::FIELD.x + 0.5;
+    use plx_ui::page_header::{OVERHANG, TEXT_X0, TEXT_X1};
     for language in SHIPPED {
         let _guard = language_on_this_thread_for_test(language);
         let tag = language.tag();
-        let refine = c(&msg::requests_refine_count("6"));
-        let moods = msg::requests_moods_c();
-        for (open, undo) in [false, true].into_iter().flat_map(|open| [(open, msg::requests_undo_watched()), (open, msg::requests_undo_hidden())]) {
-            for sort in Sort::ALL {
-                let (undo, sort) = (c(undo), c(refine::sort_label(sort)));
-                let head = layout::head(&ShippedMeasure, open, Some(refine.as_c_str()), Some(moods), Some(undo.as_c_str()), Some(sort.as_c_str()));
-                let (refine, moods, undo, sort) = (head.refine.unwrap(), head.moods.unwrap(), head.undo.unwrap(), head.sort.unwrap());
-                let field = if open { head.field } else { layout::ICON };
-                let after_field = refine.x >= field.x + field.w && (!open || field.w >= layout::FIELD_MIN_W);
-                // An open field hides the filter words, so only the pills have to stand apart.
-                let before_undo = if open { moods.x + moods.w <= undo.x } else { moods.x + moods.w <= head.words.x && head.words.x + head.words.w <= undo.x };
-                let apart = refine.x + refine.w <= moods.x && before_undo && undo.x + undo.w <= sort.x;
-                assert!(after_field && apart && sort.x + sort.w <= right, "{tag}: the head controls overlap or leave the margins (open {open}: refine {refine:?}, moods {moods:?}, words {:?}, undo {undo:?}, sort {sort:?})", head.words);
+        let refine = msg::requests_refine_count("6");
+        for (open, pills) in [(false, true), (true, true), (true, false)] {
+            for undo in [msg::requests_undo_watched(), msg::requests_undo_hidden()] {
+                for sort in Sort::ALL {
+                    let spec = header::Spec { open, pills, query: "a long title of a film", caret: 4, refine: &refine, filtered: true, undo: Some(undo), sort: Some(refine::sort_label(sort)) };
+                    let head = header::Head::new(&ShippedMeasure, &spec);
+                    let elems: &[u32] = if pills { &[FIELD, REFINE, MOODS, UNDO, SORT] } else { &[FIELD, UNDO, SORT] };
+                    let plates: Vec<Rect> = elems.iter().map(|e| head.plate(*e).unwrap()).collect();
+                    let apart = plates.windows(2).all(|w| w[0].x + w[0].w <= w[1].x);
+                    let open_fit = !open || plates[0].w >= 240.0;
+                    let inside = open_fit && plates[0].x + OVERHANG >= TEXT_X0 - 0.5 && plates.last().map(|r| r.x + r.w - OVERHANG).unwrap() <= TEXT_X1 + 0.5;
+                    assert!(apart && inside, "{tag}: the head controls overlap or leave the margins (open {open}, pills {pills}: {plates:?})");
+                }
             }
         }
     }
@@ -120,7 +119,7 @@ fn the_head_controls_fit_between_the_margins_in_every_language() {
 #[test]
 fn the_films_status_line_fits_beside_the_count_in_every_language() {
     // The worst read-out: a six-digit count of films on the last of 8819 pages, as `sync_status` words it.
-    let room = SCR_W - 2.0 * layout::FIELD.x;
+    let room = SCR_W - 2.0 * plx_ui::consts::MARGIN_X;
     for language in SHIPPED {
         let _guard = language_on_this_thread_for_test(language);
         let count = msg::requests_films_count("123456");

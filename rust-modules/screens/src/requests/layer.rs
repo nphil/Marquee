@@ -426,7 +426,7 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
             if let Some(row) = layer.table.row_frame(frame, 0) {
                 let head = measure.width_str(text.get(..screen.theme_input.caret()).unwrap_or(text), size::BODY, false);
                 let x = row.x - plx_ui::table::SIDE + plx_ui::table::LABEL_X + head;
-                render::caret(p, Rect::new(x, row.y, 0.0, row.h), 0.0);
+                render::caret(p, Rect::new(x, row.y, 0.0, row.h), 0.0, theme::TEXT_PRIMARY);
             }
         }
     }

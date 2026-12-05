@@ -143,6 +143,9 @@ pub struct HeaderItem {
     /// item's text); the row keeps its one [`GAP`] between the divider's two neighbours and the
     /// divider adds its own width and two [`DIVIDER_MARGIN`]s to it.
     pub divider: bool,
+    /// A text field: the item is at least this wide (glyph and text, then the air that fills it), so
+    /// its plate holds the typed words; the page draws the caret.
+    pub field_w: Option<f32>,
 }
 
 impl HeaderItem {
@@ -264,6 +267,10 @@ fn parts(item: &HeaderItem, measure: &dyn Measure, budgeted: bool) -> Vec<Item> 
     }
     if item.place { parts.push(Item::new(PLACE_SIZE).before(PLACE_GAP)); }
     if item.fold_glyph { parts.push(fold_item(item.fold_quiet)); }
+    if let Some(field) = item.field_w {
+        let used = HStack::new(&parts, 0.0, Align::Leading(0.0)).width();
+        parts.push(Item::new((field - used).max(0.0)));
+    }
     parts
 }
 
