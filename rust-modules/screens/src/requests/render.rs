@@ -22,6 +22,7 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
         }
         Mode::Films => films(screen, f, p),
         Mode::Search => {
+            search_title(screen, f, p);
             if screen.shown().next().is_none() {
                 search_status(screen, p);
             }
@@ -80,7 +81,7 @@ fn rows<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
         if !plx_ui::on_axis(top, layout::block_h(shelf.under_band()), SCR_H, 0.0) {
             continue;
         }
-        plx_ui::cards::draw_heading_c(p, row.heading(), c"", c"", MARGIN_X, top - shelf.heading_lift(), 1.0, f.cx.measure);
+        plx_ui::cards::draw_heading_c(p, row.heading(), &row.count, c"", MARGIN_X, top - shelf.heading_lift(), 1.0, f.cx.measure);
         if let Some(src) = screen.cards_of(screen.sec(row.lane)) {
             shelf.draw(f, p, &src, frame);
         }
@@ -135,6 +136,20 @@ fn landing_status(screen: &RequestsScreen, p: Painter) {
         }
         _ => StatusOverlay::new(rect, msg::requests_empty_c(), StatusKind::Empty).draw(&env, p),
     }
+}
+
+/// The searched words as the page's title and the line naming what is searched, where the library's
+/// search stands its own.
+fn search_title<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
+    let y = layout::SEARCH_TITLE_Y - screen.lift() - screen.stack.scroll();
+    let w = SCR_W - 2.0 * MARGIN_X;
+    let title = Rect::new(MARGIN_X, y, w, layout::SEARCH_TITLE_H);
+    {
+        let _clip = f.clip(p, title);
+        plx_ui::label::Label::new(screen.search_title.as_ptr(), theme::size::HERO, theme::TEXT_PRIMARY).bold().draw(p, title);
+    }
+    let scope = Rect::new(MARGIN_X, y + layout::SEARCH_TITLE_H, w, layout::SEARCH_SCOPE_H);
+    plx_ui::label::Label::new(screen.search_scope.as_ptr(), theme::size::CAPTION, theme::TEXT_TERTIARY).draw(p, scope);
 }
 
 /// What a search says while it has no rows: it is out, or it found nothing.

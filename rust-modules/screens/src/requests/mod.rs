@@ -3,7 +3,6 @@
 //! Seerr is the app driver's (`AppFx::Requests`); the answers come back down this page's channel and
 //! are read on its tick, so nothing here waits. A title opens the library's detail page
 //! (`detail::DetailScreen::foreign`), where it is asked for.
-mod about;
 mod cards;
 mod films;
 mod header;
@@ -16,7 +15,6 @@ mod progress;
 mod refine;
 mod render;
 mod taste;
-pub mod person;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -77,7 +75,10 @@ pub enum Lane {
     Movies,
     Shows,
     Upcoming,
+    /// A search's films.
     Results,
+    /// A search's series.
+    ResultsTv,
     Films,
     /// The row of the viewer's `n`th MDBList list, below the browse rows.
     List(u16),
@@ -94,6 +95,8 @@ impl Lane {
             Lane::Shows => 3,
             Lane::Upcoming => 4,
             Lane::Results => 5,
+            // past every list row's ordinal
+            Lane::ResultsTv => 8 + u32::from(u16::MAX),
             Lane::Films => 6,
             Lane::List(n) => 7 + u32::from(n),
         }
@@ -109,7 +112,9 @@ impl Lane {
             Lane::Movies => msg::requests_movies_c(),
             Lane::Shows => msg::requests_shows_c(),
             Lane::Upcoming => msg::requests_upcoming_c(),
-            Lane::Results | Lane::Films => msg::requests_results_c(),
+            Lane::Results => msg::requests_movies_c(),
+            Lane::ResultsTv => msg::requests_shows_c(),
+            Lane::Films => msg::requests_results_c(),
             // a list row is headed by the list's own name: `Row::heading`
             Lane::List(_) => c"",
         }
@@ -120,7 +125,7 @@ impl Lane {
             Lane::Movies => Some(Discover::Movies),
             Lane::Shows => Some(Discover::Shows),
             Lane::Upcoming => Some(Discover::Upcoming),
-            Lane::Mine | Lane::Results | Lane::Films | Lane::List(_) => None,
+            Lane::Mine | Lane::Results | Lane::ResultsTv | Lane::Films | Lane::List(_) => None,
         }
     }
     fn of(shelf: Discover) -> Lane {
@@ -134,7 +139,7 @@ impl Lane {
     /// Whether the titles the viewer hides are left off this lane. The viewer's own requests and a
     /// typed search list everything, with what the viewer watched marked.
     fn hides(self) -> bool {
-        !matches!(self, Lane::Mine | Lane::Results)
+        !matches!(self, Lane::Mine | Lane::Results | Lane::ResultsTv)
     }
 }
 
@@ -179,6 +184,8 @@ pub(crate) struct Row {
     epoch: u32,
     /// The MDBList list a [`Lane::List`] row shows.
     list: Option<ListSource>,
+    /// A search section's count beside its heading, as the library's search heads its own.
+    count: CString,
 }
 
 /// An MDBList list as a row knows it: the address it is read at, and the heading it is shown under.
@@ -201,6 +208,7 @@ impl Row {
             skip: 0,
             epoch: 0,
             list: None,
+            count: CString::default(),
         }
     }
 
@@ -222,6 +230,9 @@ impl Row {
         if cards != self.cards {
             self.cards = cards;
             self.epoch = self.epoch.wrapping_add(1);
+            if matches!(self.lane, Lane::Results | Lane::ResultsTv) {
+                self.count = CString::new(plx_platform::i18n::msg::browse_search_count(self.cards.len() as i64)).unwrap_or_default();
+            }
         }
     }
 }
@@ -291,7 +302,11 @@ pub struct RequestsScreen {
     searching: bool,
     rows: Vec<Row>,
     progress: progress::Poll,
-    results: Option<Row>,
+    /// A search's sections, films then series; empty while no search shows.
+    results: Vec<Row>,
+    /// The searched words as the page's title, and the line under it naming what is searched.
+    search_title: CString,
+    search_scope: CString,
     keys: Vec<(Lane, Kind, u32, u32)>,
     next_elem: u32,
     rows_gen: u32,
@@ -361,7 +376,9 @@ impl RequestsScreen {
             searching: false,
             rows: Lane::BROWSE.into_iter().map(Row::new).collect(),
             progress: Default::default(),
-            results: None,
+            results: Vec::new(),
+            search_title: CString::default(),
+            search_scope: CString::default(),
             keys: Vec::new(),
             next_elem: FIRST_ELEM,
             rows_gen: 0,
@@ -454,7 +471,7 @@ impl RequestsScreen {
     /// viewer is on stay where they are: only the badges change.
     fn apply_owned(&mut self) -> bool {
         let mut changed = false;
-        let rows = self.rows.iter_mut().chain(self.results.as_mut()).chain(std::iter::once(&mut self.films.row));
+        let rows = self.rows.iter_mut().chain(self.results.iter_mut()).chain(std::iter::once(&mut self.films.row));
         for card in rows.flat_map(|r| r.held.iter_mut()) {
             let lifted = plx_plex::plex::owned::lift(card.kind, card.tmdb, card.badge);
             if lifted != card.badge {
@@ -470,14 +487,14 @@ impl RequestsScreen {
 
     fn row_mut(&mut self, lane: Lane) -> Option<&mut Row> {
         match lane {
-            Lane::Results => self.results.as_mut(),
+            Lane::Results | Lane::ResultsTv => self.results.iter_mut().find(|r| r.lane == lane),
             Lane::Films => Some(&mut self.films.row),
             _ => self.rows.iter_mut().find(|r| r.lane == lane),
         }
     }
 
     fn mode(&self) -> Mode {
-        if self.results.is_some() {
+        if !self.results.is_empty() {
             Mode::Search
         } else if self.films.open {
             Mode::Films
@@ -620,11 +637,14 @@ impl RequestsScreen {
                 match result {
                     Ok(p) => {
                         let more = p.more();
-                        let cards = p.items.iter().map(|t| (t, None)).collect();
-                        self.land(Lane::Results, page <= 1, cards, more, page, 0);
+                        for (lane, kind) in [(Lane::Results, Kind::Movie), (Lane::ResultsTv, Kind::Tv)] {
+                            let cards = p.items.iter().filter(|t| t.kind == kind).map(|t| (t, None)).collect();
+                            self.land(lane, page <= 1, cards, more, page, 0);
+                        }
                     }
                     Err(_) => {
                         self.fail(Lane::Results);
+                        self.fail(Lane::ResultsTv);
                     }
                 }
                 true
@@ -710,7 +730,7 @@ impl RequestsScreen {
         let hides = lane.hides();
         let taste = &self.taste;
         let row = match lane {
-            Lane::Results => self.results.as_mut(),
+            Lane::Results | Lane::ResultsTv => self.results.iter_mut().find(|r| r.lane == lane),
             Lane::Films => None,
             _ => self.rows.iter_mut().find(|r| r.lane == lane),
         };
@@ -795,11 +815,13 @@ impl RequestsScreen {
         self.rev = self.rev.wrapping_add(1);
         self.stack.scroll_to(0.0);
         if self.searched.is_empty() {
-            self.results = None;
+            self.results.clear();
             self.searching = false;
             return;
         }
-        self.results = Some(Row::new(Lane::Results));
+        self.results = vec![Row::new(Lane::Results), Row::new(Lane::ResultsTv)];
+        self.search_title = CString::new(self.searched.as_str()).unwrap_or_default();
+        self.search_scope = CString::new(plx_platform::i18n::msg::browse_search_searching(plx_platform::i18n::msg::requests_title())).unwrap_or_default();
         self.searching = true;
         self.ask(RequestsCmd::Search { query: self.searched.clone(), page: 1, reply: self.tx.clone() }, fx);
     }

@@ -168,7 +168,7 @@ impl RequestsScreen {
     fn cards_in(&self, lane: Lane) -> &[Card] {
         match lane {
             Lane::Films => &self.films.row.cards,
-            Lane::Results => self.results.as_ref().map_or(&[], |r| &r.cards),
+            Lane::Results | Lane::ResultsTv => self.results.iter().find(|r| r.lane == lane).map_or(&[], |r| &r.cards),
             _ => self.rows.iter().find(|r| r.lane == lane).map_or(&[], |r| &r.cards),
         }
     }
@@ -217,7 +217,7 @@ impl RequestsScreen {
             let hides = row.lane.hides();
             row.relist(taste, hides);
         }
-        if let Some(row) = &mut self.results {
+        for row in &mut self.results {
             row.relist(taste, false);
         }
         self.films.relist(taste, !self.browse.all_films);
@@ -358,7 +358,7 @@ impl RequestsScreen {
         let Some(undo) = self.undo.take() else { return };
         self.unmark_title(undo.kind, undo.tmdb, undo.signal, fx);
         self.relabel();
-        let lanes = [Lane::Films, Lane::Results].into_iter().chain(self.rows.iter().map(|r| r.lane));
+        let lanes = [Lane::Films, Lane::Results, Lane::ResultsTv].into_iter().chain(self.rows.iter().map(|r| r.lane));
         let shown = lanes
             .into_iter()
             .find_map(|lane| self.cards_in(lane).iter().find(|c| (c.kind, c.tmdb) == (undo.kind, undo.tmdb)))

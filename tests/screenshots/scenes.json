@@ -379,7 +379,7 @@
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "virtual": {"preroll": 560, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "right", "right", "right", "ok"]},
-      "expect_focus": {"route": "request_title", "tmdb": "5003", "ready": "1"},
+      "expect_focus": {"route": "person", "tmdb": "5003", "ready": "1"},
       "expect_http": [{"path": "/api/v1/person/5003"}, {"path": "/api/v1/person/5003/combined_credits"}],
       "outputs": [{"file": "ux-discover-person.jpg", "size": "1920x1080"}]
     },
@@ -389,7 +389,7 @@
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "virtual": {"preroll": 620, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "right", "right", "right", "ok", "down"]},
-      "expect_focus": {"route": "request_title", "tmdb": "5003", "ready": "1"},
+      "expect_focus": {"route": "person", "tmdb": "5003", "ready": "1"},
       "expect_http": [{"path": "/api/v1/person/5003"}, {"path": "/api/v1/person/5003/combined_credits"}],
       "outputs": [{"file": "ux-discover-person-films.jpg", "size": "1920x1080"}]
     },

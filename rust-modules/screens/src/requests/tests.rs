@@ -230,7 +230,7 @@ fn the_requests_and_a_search_list_a_watched_title_with_its_mark_while_the_other_
     with_fx(&mut h, |s, fx| s.commit(fx));
     h.screen.receive(RequestsReply::Search { query: "seven".into(), page: 1, result: Ok(Page { items: vec![title(7)], page: 1, pages: 1 }) });
     assert_eq!(names(&h), [(Lane::Results, vec![7])]);
-    assert!(h.screen.results.as_ref().unwrap().cards[0].watched);
+    assert!(h.screen.results[0].cards[0].watched);
 }
 
 #[test]
@@ -248,8 +248,22 @@ fn committing_words_searches_and_empty_words_end_the_search() {
     assert_eq!(names(&h), [(Lane::Results, vec![44])]);
     h.screen.query.clear();
     with_fx(&mut h, |s, fx| s.commit(fx));
-    assert!(h.screen.results.is_none());
+    assert!(h.screen.results.is_empty());
     assert_eq!(names(&h), [(Lane::Trending, vec![1, 2])], "the browse rows are back");
+}
+
+#[test]
+fn a_search_shows_its_films_and_series_as_counted_sections() {
+    let mut h = Harness::new(vec![1]);
+    h.screen.query = TextBuffer::new("dune".into(), 4);
+    with_fx(&mut h, |s, fx| s.commit(fx));
+    let show = Title { kind: Kind::Tv, ..title(9) };
+    let items = vec![title(44), show, title(45)];
+    h.screen.receive(RequestsReply::Search { query: "dune".into(), page: 1, result: Ok(Page { items, page: 1, pages: 1 }) });
+    assert_eq!(names(&h), [(Lane::Results, vec![44, 45]), (Lane::ResultsTv, vec![9])]);
+    let counts: Vec<_> = h.screen.results.iter().map(|r| r.count.to_str().unwrap().to_owned()).collect();
+    assert_eq!(counts, [plx_platform::i18n::msg::browse_search_count(2), plx_platform::i18n::msg::browse_search_count(1)]);
+    assert_eq!(h.screen.search_title.to_str().unwrap(), "dune");
 }
 
 #[test]
@@ -257,9 +271,9 @@ fn back_leaves_a_shown_search_first_and_the_page_second() {
     let mut h = Harness::new(vec![1]);
     h.screen.query = TextBuffer::new("dune".into(), 4);
     with_fx(&mut h, |s, fx| s.commit(fx));
-    assert!(h.screen.results.is_some());
+    assert!(!h.screen.results.is_empty());
     let (_, out) = h.press_key(Key::Back);
-    assert!(h.screen.results.is_none() && h.screen.query.text().is_empty());
+    assert!(h.screen.results.is_empty() && h.screen.query.text().is_empty());
     assert!(seats(&out, FIELD));
     assert!(!app(&out).iter().any(|a| matches!(a, AppFx::Search(SearchReq::Back))), "the page stays");
     let (_, out) = h.press_key(Key::Back);

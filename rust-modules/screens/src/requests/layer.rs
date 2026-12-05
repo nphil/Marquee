@@ -180,7 +180,7 @@ impl Layer {
                 let h = self.table.measured_height().clamp(MIN_H, MAX_H).min(keep.h);
                 plx_ui::popover::cover_opener(pill, (self.table.menu_panel_width_from(measure, pill), h), keep)
             }
-            LayerKind::Hold(_) => crate::item_menu::panel_at(self.anchor, self.table.menu_panel_width(measure), self.table.measured_height()),
+            LayerKind::Hold(_) => crate::registry::item_menu_panel_at(self.anchor, self.table.menu_panel_width(measure), self.table.measured_height()),
         }
     }
 

@@ -3556,13 +3556,12 @@ pub(crate) unsafe fn report(app: &mut App, fr: &mut Frame) {
                 AppArg::Content(plx_screens::registry::ContentArg::Detail { .. } | plx_screens::registry::ContentArg::RequestTitle { .. }) =>
                     crate::focusprobe::Screen::Detail,
                 AppArg::Content(plx_screens::registry::ContentArg::Person { .. }
-                    | plx_screens::registry::ContentArg::Filmography { .. }) => crate::focusprobe::Screen::Person,
+                    | plx_screens::registry::ContentArg::Filmography { .. }
+                    | plx_screens::registry::ContentArg::RequestPerson { .. }) => crate::focusprobe::Screen::Person,
                 AppArg::Content(plx_screens::registry::ContentArg::Collection(_)) =>
                     crate::focusprobe::Screen::Collection,
                 AppArg::Content(plx_screens::registry::ContentArg::Catalog { .. }) =>
                     crate::focusprobe::Screen::Catalog,
-                AppArg::Content(plx_screens::registry::ContentArg::RequestPerson { .. }) =>
-                    crate::focusprobe::Screen::RequestTitle,
                 AppArg::Search => crate::focusprobe::Screen::Search,
                 AppArg::Watchlist => crate::focusprobe::Screen::Watchlist,
                 // A theme's Films page is the Requests screen pushed over a title.

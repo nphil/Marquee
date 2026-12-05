@@ -20,7 +20,7 @@ pub enum ContentArg {
     /// The Films page of a Seerr theme (TMDB keyword), pushed over the title whose theme chip
     /// asked for it. Identified by the keyword; `name` is only what the page calls it.
     RequestTheme { id: u32, name: String },
-    /// A person's page on Seerr's data (`screens::requests::person`), pushed over the title whose
+    /// A person's page on Seerr's data (`screens::person`, seated from TMDB), pushed over the title whose
     /// cast bubble asked for it, or over a Discover title's page. Identified by the TMDB id.
     RequestPerson { tmdb: u32 },
 }
