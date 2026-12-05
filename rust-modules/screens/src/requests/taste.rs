@@ -6,7 +6,7 @@ use plx_ui::table::Row as Line;
 use plx_platform::i18n::msg;
 use plx_ui::widgets::{MarkLayer, ScoreChip};
 use plx_plex::plex::discover_titles::WatchedSet;
-use plx_plex::plex::seerr::{Kind, Scores};
+use plx_plex::plex::seerr::{Badge, Kind, Scores};
 use plx_plex::plex::session::{FeedbackChange, Signal, TitleFeedback};
 use std::sync::Arc;
 
@@ -56,7 +56,8 @@ impl Taste {
     }
 
     pub(super) fn hidden(&self, card: &Card) -> bool {
-        card.rejected || (self.hiding() && card.watched && !self.kept.contains(&card.elem))
+        // Discover is for new titles: one the library already holds is not offered
+        card.rejected || card.badge == Some(Badge::Available) || (self.hiding() && card.watched && !self.kept.contains(&card.elem))
     }
 }
 
@@ -186,7 +187,7 @@ impl RequestsScreen {
     }
 
     /// The poster focus goes to after a mark: the one it was on if the page still shows it, else the
-    /// one that took its place, else the Refine pill.
+    /// one that took its place, else the page's first poster.
     fn seat_after(&self, elem: u32, spot: Option<(Lane, usize)>) -> u32 {
         let Some((lane, at)) = spot else { return self.home_elem() };
         let cards = self.cards_in(lane);
@@ -198,7 +199,12 @@ impl RequestsScreen {
 
     /// The header control focus falls back to.
     pub(super) fn home_elem(&self) -> u32 {
-        if self.mode() == Mode::Search { FIELD } else { REFINE }
+        match self.mode() {
+            Mode::Search => FIELD,
+            // The Films page's own controls: the filtered mark first, which loosens the filter.
+            Mode::Films => self.head_elems().0[0],
+            Mode::Landing => self.shown().find_map(|row| row.cards.first()).map_or(FIELD, |card| card.elem),
+        }
     }
 
     /// Apply one change to the page's copy of the record and send it to the profile, which applies it

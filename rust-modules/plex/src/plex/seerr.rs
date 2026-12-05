@@ -427,6 +427,9 @@ pub struct Browse {
     /// listing Seerr returns, which is why they sit with the filters (same, empty, cleared and
     /// counted like the rest).
     pub floors: Floors,
+    /// List shows (`discover/tv`) rather than films. Shows have no runtime or real-film floor, and
+    /// their dates are first-air dates.
+    pub tv: bool,
 }
 
 impl Browse {
@@ -443,6 +446,9 @@ impl Browse {
             Sort::Newest => "primary_release_date.desc",
             Sort::MostVoted | Sort::Imdb | Sort::Tomatoes => "vote_count.desc",
         };
+        if self.tv {
+            return self.tv_path(order, page);
+        }
         let mut path = format!("/api/v1/discover/movies?page={page}&sortBy={order}");
         if let Some(genre) = self.genre {
             let _ = write!(path, "&genre={genre}");
@@ -475,6 +481,31 @@ impl Browse {
         }
         if !self.all_films {
             let _ = write!(path, "&voteCountGte={REAL_VOTES}");
+        }
+        path
+    }
+
+    /// `GET /api/v1/discover/tv`: the filters a show has (genre, themes, first-air years, language, score).
+    fn tv_path(&self, order: &str, page: u32) -> String {
+        use std::fmt::Write;
+        let order = order.replace("primary_release_date", "first_air_date");
+        let mut path = format!("/api/v1/discover/tv?page={page}&sortBy={order}");
+        if let Some(genre) = self.genre {
+            let _ = write!(path, "&genre={genre}");
+        }
+        if !self.keywords.is_empty() {
+            let _ = write!(path, "&keywords={}", self.keywords.iter().map(u32::to_string).collect::<Vec<_>>().join(","));
+        }
+        if self.from.is_some() || self.to.is_some() {
+            let from = self.from.unwrap_or(1800);
+            let to = self.to.unwrap_or(9999);
+            let _ = write!(path, "&firstAirDateGte={from:04}-01-01&firstAirDateLte={to:04}-12-31");
+        }
+        if let Some(language) = self.language {
+            let _ = write!(path, "&language={language}");
+        }
+        if let Some(score) = self.min_score {
+            let _ = write!(path, "&voteAverageGte={}.{}", score / 10, score % 10);
         }
         path
     }
@@ -926,9 +957,9 @@ impl<'a, T: Transport> Seerr<'a, T> {
         })
     }
 
-    /// The movie genres Seerr offers, with the ids `Browse::genre` takes.
-    pub fn genres(&self) -> Result<Vec<Genre>, SeerrError> {
-        let v = self.get("/api/v1/genres/movie".into())?;
+    /// The movie or show genres Seerr offers, with the ids `Browse::genre` takes.
+    pub fn genres(&self, kind: Kind) -> Result<Vec<Genre>, SeerrError> {
+        let v = self.get(format!("/api/v1/genres/{}", kind.word()))?;
         let list = v.as_array().ok_or(SeerrError::NotSeerr)?;
         Ok(list
             .iter()
@@ -1363,9 +1394,9 @@ mod tests {
             r#"[{"id":28,"name":"Action"},{"id":878,"name":"Science Fiction"},{"id":0,"name":"Bad"},{"id":5,"name":""}]"#,
         )]);
         let seerr = Seerr::new(BASE, SESSION, "plex-token", &fake);
-        assert_eq!(seerr.genres(), Ok(vec![Genre { id: 28, name: "Action".into() }, Genre { id: 878, name: "Science Fiction".into() }]));
+        assert_eq!(seerr.genres(Kind::Movie), Ok(vec![Genre { id: 28, name: "Action".into() }, Genre { id: 878, name: "Science Fiction".into() }]));
         let object = Fake::new(&[("/api/v1/genres/movie", 200, "{}")]);
-        assert_eq!(Seerr::new(BASE, SESSION, "plex-token", &object).genres(), Err(SeerrError::NotSeerr));
+        assert_eq!(Seerr::new(BASE, SESSION, "plex-token", &object).genres(Kind::Movie), Err(SeerrError::NotSeerr));
     }
 
     #[test]

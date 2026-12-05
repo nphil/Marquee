@@ -4,7 +4,7 @@
 use super::*;
 use crate::registry::PageMemory;
 use plx_machine::machine::{
-    Edge, FocusRead, Host, InputEvent, InputKind, InputOwner, Machine, PressId, PressRead, Source, Stamped, TextEdit, Tick,
+    Edge, FocusRead, Host, InputEvent, InputKind, InputOwner, Machine, PressId, PressRead, Source, Stamped, Tick,
 };
 use plx_machine::present::Present;
 use plx_plex::plex::discover_titles::WatchedSet;
@@ -64,11 +64,6 @@ fn input(kind: InputKind<u32>) -> ScreenEvent<ReqHost> {
 /// A key press, as the focus engine hands it to the page.
 pub(crate) fn key(key: Key) -> ScreenEvent<ReqHost> {
     input(InputKind::Key { key, sym: 0, wcode: 0, edge: Edge::Down, at_edge: false })
-}
-
-/// Words typed on the keyboard.
-pub(crate) fn typed(text: &str) -> ScreenEvent<ReqHost> {
-    input(InputKind::Text(TextEdit::Commit(text.into())))
 }
 
 /// Run `f` on the page with an effects queue of its own: what it queued.
@@ -267,10 +262,14 @@ impl Harness {
         self.step_fx(ScreenEvent::Activate(layer::elem(row))).0
     }
 
-    /// Pick mood `n` from the Moods sheet, which the header's pill opens.
+    /// Pick mood `n` from the Moods panel: the page behind it is handed the mood's filter.
     pub(super) fn pick_mood(&mut self, n: usize) -> Vec<Stamped<ReqHost>> {
-        self.step_fx(ScreenEvent::Activate(MOODS));
-        self.choose(layer::Value::Mood(n))
+        let mut filter = crate::registry::find::FindFilter::of_mood(n, false).expect("a listed mood");
+        filter.hide_watched = self.screen.taste.hiding();
+        let out = self.step_fx(ScreenEvent::App(crate::registry::AppMsg::FindApply(filter))).0;
+        // The panel closing hands focus back to the page, which rests on its first poster.
+        self.screen.films.seat = Some((0, 0));
+        out
     }
 
     /// Answer the Films reads in `out`, and the ones that follow, from a list of `pages` Seerr pages

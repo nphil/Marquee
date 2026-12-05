@@ -262,6 +262,12 @@ pub trait Screen<H: Host>: Machine<H, Ev = ScreenEvent<H>> + Focusable<H> {
     fn bar_opener(&self) -> Option<H::Elem> {
         None
     }
+    /// **Whether this page filters its own list from the bar's Refine and Moods marks**, and how
+    /// many filters it holds now: `Some(0)` shows the two marks, `Some(n)` also dots Refine, `None`
+    /// (the default) leaves them off the bar for a page that has no list to narrow.
+    fn find(&self) -> Option<usize> {
+        None
+    }
     /// **Where the bar member this surface hangs from is DRAWN this frame** (its rest rect through
     /// the host page's tuck, the same rect the lift draws at), handed to the surface before every
     /// draw so its morph starts and ends on the live opener, not on a rect measured once at mount.

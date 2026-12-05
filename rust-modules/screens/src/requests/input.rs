@@ -1,6 +1,7 @@
 //! What the Requests page does with a press, a key, a wheel turn, a tick or a move of focus.
 use super::*;
-use crate::registry::{HomeTab, SearchReq};
+use crate::registry::find::{FindMenuArg, FindPane, FindScope};
+use crate::registry::{AppMsg, HomeTab, SearchReq};
 use plx_machine::machine::{Edge, InputKind, InputOwner, Machine, TextEdit, Tick};
 use plx_ui::cards::{CardEvent, StackEvent};
 use plx_ui::screen::{At, Focusable};
@@ -12,23 +13,12 @@ impl RequestsScreen {
         if self.editing == up {
             return;
         }
-        let theme = self.theme_editing();
         if !up && commit {
-            if theme {
-                self.commit_theme(fx);
-            } else {
-                self.commit(fx);
-            }
-        } else if !up && theme {
-            // Backing out of a theme search puts back the words that were searched.
-            let held = self.keyword_search.as_ref().map_or("", |s| s.query.as_str()).to_owned();
-            let end = held.len();
-            self.theme_input = TextBuffer::new(held, end);
-            self.update_theme_field();
+            self.commit(fx);
         }
         self.editing = up;
         self.blink_us = 0;
-        if up && !theme {
+        if up {
             let text = self.query.text().to_string();
             let end = text.len();
             self.query = TextBuffer::new(text, end);
@@ -39,12 +29,7 @@ impl RequestsScreen {
     }
 
     fn edit<H: ContentLike>(&mut self, edit: &TextEdit, fx: &mut Effects<'_, H>) {
-        if self.theme_editing() {
-            self.theme_input.edit(edit);
-            self.update_theme_field();
-        } else {
-            self.query.edit(edit);
-        }
+        self.query.edit(edit);
         self.blink_us = 0;
         fx.invalidate(Provenance::Input);
     }
@@ -60,7 +45,8 @@ impl RequestsScreen {
 
     fn activate<H: ContentLike>(&mut self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
         use plx_ui::widgets::{
-            TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOVIES, TAB_KEY_REQUESTS, TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST,
+            TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOODS, TAB_KEY_MOVIES, TAB_KEY_REFINE, TAB_KEY_REQUESTS, TAB_KEY_SEARCH, TAB_KEY_SHOWS,
+            TAB_KEY_WATCHLIST,
         };
         if elem >= plx_ui::dispatch::STRIP_BASE {
             let request = match elem {
@@ -68,7 +54,27 @@ impl RequestsScreen {
                 TAB_KEY_MOVIES => SearchReq::Tab(HomeTab::Movies),
                 TAB_KEY_SHOWS => SearchReq::Tab(HomeTab::Shows),
                 TAB_KEY_WATCHLIST => SearchReq::Tab(HomeTab::Watchlist),
-                TAB_KEY_SEARCH => SearchReq::Tab(HomeTab::Search),
+                // Discover searches its own titles: the field opens on the header, where its results show.
+                TAB_KEY_SEARCH => {
+                    if !self.editing {
+                        self.keyboard(true, false, fx);
+                    }
+                    self.reseat(FocusTarget::Elem(self.key(FIELD)), fx);
+                    return Handled::Yes;
+                }
+                TAB_KEY_REFINE | TAB_KEY_MOODS => {
+                    let pane = if elem == TAB_KEY_MOODS { FindPane::Moods } else { FindPane::Refine };
+                    self.keyboard(false, true, fx);
+                    let arg = FindMenuArg {
+                        host: self.instance,
+                        scope: FindScope::Discover,
+                        pane,
+                        filter: self.find_filter(),
+                        history_unavailable: matches!(self.taste.history, History::Unavailable),
+                    };
+                    fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
+                    return Handled::Yes;
+                }
                 // The Requests mark is the page the viewer is already on.
                 TAB_KEY_REQUESTS => return Handled::Yes,
                 TAB_KEY_CHIP => SearchReq::Account,
@@ -94,14 +100,8 @@ impl RequestsScreen {
                 self.keyboard(!self.editing, true, fx);
                 return Handled::Yes;
             }
-            REFINE => {
-                let anchor = self.head_rect(cx.measure, REFINE, -self.stack.scroll()).unwrap_or_default();
-                self.open_sheet(refine::Pane::Main, REFINE, anchor, fx);
-                return Handled::Yes;
-            }
-            MOODS => {
-                let anchor = self.head_rect(cx.measure, MOODS, -self.stack.scroll()).unwrap_or_default();
-                self.open_sheet(refine::Pane::Moods, MOODS, anchor, fx);
+            CLEAR => {
+                self.clear_filter(fx);
                 return Handled::Yes;
             }
             SORT => {
@@ -287,7 +287,6 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                 self.now_ms = cx.tick.ms;
                 self.progress.show();
                 self.open(fx);
-                self.want_genres(fx);
                 self.want_mdblist(fx);
                 self.ask_history(fx);
                 self.reseat(FocusTarget::Elem(self.key(FIELD)), fx);
@@ -317,7 +316,7 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
             }
             ScreenEvent::Input(input) => match &input.kind {
                 InputKind::SystemKeyboard(up) => {
-                    if *up && !self.theme_editing() {
+                    if *up {
                         self.stack.scroll_to(0.0);
                     }
                     self.editing = *up;
@@ -354,12 +353,9 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                             Key::Back => self.keyboard(false, false, fx),
                             Key::Ok => self.keyboard(false, true, fx),
                             Key::Down => {
-                                let theme = self.theme_editing();
                                 self.keyboard(false, true, fx);
-                                if !theme {
-                                    if let Some(group) = self.below_field() {
-                                        self.reseat(FocusTarget::ContainerGroup(group), fx);
-                                    }
+                                if let Some(group) = self.below_field() {
+                                    self.reseat(FocusTarget::ContainerGroup(group), fx);
                                 }
                             }
                             _ => {}
@@ -385,24 +381,19 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                 }
                 _ => return Handled::No,
             },
+            // The Refine or Moods panel changed the filter: the grid narrows to it in place.
+            ScreenEvent::App(AppMsg::FindApply(filter)) => self.apply_find(filter.clone(), fx),
             ScreenEvent::Tick(tick) => self.tick(*tick, cx, fx),
             ScreenEvent::FocusMoved { to, .. } => {
                 let elem = to.elem;
-                if self.editing {
-                    if self.theme_editing() {
-                        // Leaving the typing row ends the typing, and a theme search is only made by OK.
-                        if layer::row_of(elem) != Some(0) {
-                            self.keyboard(false, false, fx);
-                        }
-                    } else if elem != FIELD {
-                        self.keyboard(false, true, fx);
-                    }
+                if self.editing && elem != FIELD {
+                    self.keyboard(false, true, fx);
                 }
                 if let (Some(layer), Some(row)) = (self.layer.as_mut(), layer::row_of(elem)) {
                     layer.table.sel = row as i32;
                 }
                 self.score_wait = self.find_card(elem).map(|_| (elem, self.now_ms));
-                if self.editing && !self.theme_editing() {
+                if self.editing {
                     self.stack.scroll_to(0.0);
                 }
                 fx.invalidate(Provenance::Input);

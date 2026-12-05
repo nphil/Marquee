@@ -26,25 +26,33 @@ impl RequestsScreen {
         height - self.lift()
     }
 
-    /// The header's controls, left to right.
-    pub(super) fn head_elems(&self) -> ([u32; 5], usize) {
-        let mode = self.mode();
-        let mut out = [FIELD; 5];
-        let mut n = 1;
-        if mode != Mode::Search {
-            out[n] = REFINE;
-            out[n + 1] = MOODS;
-            n += 2;
+    /// The header's controls, left to right: the search field while it is open, the filtered mark
+    /// that clears the filter, Undo, and the Films page's sort.
+    pub(super) fn head_elems(&self) -> ([u32; 4], usize) {
+        let mut out = [FIELD; 4];
+        let mut n = 0;
+        if self.field_open() {
+            n += 1;
+        }
+        if self.clear_shown() {
+            out[n] = CLEAR;
+            n += 1;
         }
         if self.undo.is_some() {
             out[n] = UNDO;
             n += 1;
         }
-        if mode == Mode::Films {
+        if self.mode() == Mode::Films {
             out[n] = SORT;
             n += 1;
         }
         (out, n)
+    }
+
+    /// The Films page of a filter the viewer set: its header says so and offers to clear it. A page
+    /// pushed over a title is a theme's, whose filter is its whole point.
+    pub(super) fn clear_shown(&self) -> bool {
+        self.mode() == Mode::Films && !self.pushed && self.is_filtered()
     }
 
     pub(super) fn head_has(&self, elem: u32) -> bool {
@@ -64,11 +72,10 @@ impl RequestsScreen {
         let sort = (mode == Mode::Films).then(|| self.sort_label.to_str().unwrap_or_default());
         let spec = header::Spec {
             open,
-            pills: mode != Mode::Search,
             query,
             caret,
-            filters: self.filter_count(),
             readout: (mode == Mode::Films && !self.films.row.cards.is_empty()).then(|| self.count_text.to_str().unwrap_or_default()),
+            clear: self.clear_shown().then(msg::find_filtered_clear),
             undo: self.undo_label.as_deref().and_then(|u| u.to_str().ok()),
             sort,
         };
@@ -80,7 +87,7 @@ impl RequestsScreen {
     /// Whether the search field is open: being typed in or holding a query. Otherwise it is the
     /// Search control, which focus alone does not open.
     pub(super) fn field_open(&self) -> bool {
-        (self.editing && !self.theme_editing()) || !self.query.text().trim().is_empty()
+        self.editing || !self.query.text().trim().is_empty()
     }
 
     /// The element of this page that holds focus.
@@ -139,7 +146,6 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
         h = mix(h, self.mode() as u64);
         h = mix(h, u64::from(self.grid_gen));
         h = mix(h, u64::from(self.editing));
-        h = mix(h, u64::from(self.keyboard_up()));
         h = mix(h, self.films.note().map_or(0, |n| n as u64 + 1));
         h = mix(h, self.films.row.cards.len() as u64);
         if let Some(layer) = &self.layer {
@@ -157,7 +163,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
 
     fn sections(&self, cx: &Cx<'_, H>, out: &mut Vec<SectionSpec<Sec>>) {
         use plx_ui::cards::Kind as Shape;
-        out.push(SectionSpec::new(Sec::Head, Shape::Custom { height: self.head_height(), focusable: true }, FIELD_GROUP));
+        out.push(SectionSpec::new(Sec::Head, Shape::Custom { height: self.head_height(), focusable: self.head_elems().1 > 0 }, FIELD_GROUP));
         match self.mode() {
             Mode::Landing => {
                 out.extend(self.shown().map(|row| self.row_section(row.lane)));
@@ -174,13 +180,20 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
             Mode::Search => out.extend(self.shown().map(|row| self.row_section(row.lane))),
         }
         if let Some(layer) = &self.layer {
-            let rect = layer.panel(cx.measure, self.keyboard_up());
+            let rect = layer.panel(cx.measure);
             out.push(SectionSpec::new(Sec::Layer, Shape::Overlay { rect, focusable: true }, layer::GROUP));
         }
     }
 
     fn fallback(&self, _cx: &Cx<'_, H>, out: &mut Vec<Sec>) {
-        out.push(Sec::Head);
+        if self.head_elems().1 > 0 {
+            out.push(Sec::Head);
+        }
+        match self.mode() {
+            Mode::Films if self.films.row.cards.is_empty() => out.push(Sec::Note),
+            Mode::Films => out.push(Sec::Grid(self.grid_gen)),
+            Mode::Landing | Mode::Search => out.extend(self.shown().map(|row| self.sec(row.lane))),
+        }
     }
 
     fn cards<'a>(&'a self, _cx: &'a Cx<'_, H>, k: Sec) -> Option<RowCards<'a>> {
@@ -332,6 +345,10 @@ impl<H: ContentLike> Screen<H> for RequestsScreen {
     fn name(&self) -> &'static str {
         "requests"
     }
+    /// The Refine and Moods glyphs stand in the pill of a tab page, with a dot while a filter is on.
+    fn find(&self) -> Option<usize> {
+        (!self.pushed).then(|| self.filter_count())
+    }
     fn state(&self) -> &dyn LogicalState {
         self
     }
@@ -395,7 +412,7 @@ impl LogicalState for RequestsScreen {
         c.u32(self.phase as u32).u32(self.mode() as u32).bool(self.editing).u32(self.blink_us).bool(self.searching);
         c.str(self.query.text()).u64(self.query.caret() as u64).str(&self.searched);
         self.stack.write_scroll(c);
-        c.u32(self.next_elem).u32(self.rows_gen).u32(self.grid_gen).u32(self.browse_gen).u32(self.keyword_gen);
+        c.u32(self.next_elem).u32(self.rows_gen).u32(self.grid_gen).u32(self.browse_gen);
         c.u64(self.head_stamp).u64(self.rev);
         self.capsules.write_motion(c);
         self.pop.write_motion(c);
@@ -407,32 +424,16 @@ impl LogicalState for RequestsScreen {
         for id in &b.keywords {
             c.u32(*id);
         }
-        c.str(self.theme_input.text()).u64(self.theme_input.caret() as u64);
-        if let Some(search) = &self.keyword_search {
-            c.str(&search.query).u32(search.page).bool(search.waiting).bool(search.failed);
-            if let Some(page) = &search.found {
-                c.u32(page.pages).seq(page.items.len());
-                for word in &page.items {
-                    c.u32(word.id).str(&word.name);
-                }
-            } else {
-                c.u32(0).seq(0);
-            }
-        } else {
-            c.str("");
-        }
         match &self.layer {
             None => {
                 c.u32(0);
             }
             Some(layer) => {
                 match &layer.kind {
-                    LayerKind::Sheet(pane) => c.u32(1).str(pane.word()),
                     LayerKind::Sort => c.u32(2),
                     LayerKind::Hold(elem) => c.u32(3).u32(*elem),
                 };
-                c.u32(layer.table.sel as u32).u64(layer.stamp).bool(layer.working);
-                c.u32(layer.draft.0.map_or(0, u32::from)).u32(layer.draft.1.map_or(0, u32::from));
+                c.u32(layer.table.sel as u32).u64(layer.stamp);
                 layer.table.write_motion(c);
             }
         }

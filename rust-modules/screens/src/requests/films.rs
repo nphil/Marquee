@@ -108,18 +108,11 @@ impl Films {
 }
 
 impl RequestsScreen {
-    /// Open the page on the current filter; `opener` takes focus back when it closes.
-    pub(super) fn start_films<H: ContentLike>(&mut self, opener: u32, fx: &mut Effects<'_, H>) {
-        self.films.opener = opener;
-        self.films.open = true;
-        self.restart_films(Some((0, 0)), fx);
-    }
-
-    /// The filter changed behind the sheet: show its films, which the sheet's count follows.
+    /// The filter changed: the page shows its films in place of the shelves.
     pub(super) fn filter_changed<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         self.relabel();
         if !self.films.open {
-            self.films.opener = self.layer.as_ref().map_or(REFINE, |l| l.opener);
+            self.films.opener = self.home_elem();
             self.films.open = true;
         }
         self.restart_films(None, fx);
@@ -198,7 +191,7 @@ impl RequestsScreen {
         if n == 0 {
             if self.films.done || self.films.failed {
                 self.films.seat = None;
-                let to = if self.films.failed { RETRY } else { REFINE };
+                let to = if self.films.failed { RETRY } else { self.home_elem() };
                 self.reseat(FocusTarget::Elem(self.key(to)), fx);
             }
             return;
@@ -220,17 +213,33 @@ impl RequestsScreen {
             fx.push(Fx::App(AppFx::Content(ContentReq::Back)));
             return true;
         }
-        let opener = self.films.opener;
+        self.leave_films(true, fx);
+        true
+    }
+
+    /// The filtered mark in the header: drop every filter and return to the landing. Focus goes to
+    /// the first poster there, the control that cleared having left the row.
+    pub(super) fn clear_filter<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
+        if self.films.open && !self.pushed {
+            self.leave_films(true, fx);
+        }
+    }
+
+    /// Close the Films page on a cleared filter. `seat` takes focus to the landing's first poster;
+    /// a panel clearing it from over the page leaves focus with the panel.
+    pub(super) fn leave_films<H: ContentLike>(&mut self, seat: bool, fx: &mut Effects<'_, H>) {
         self.keys.retain(|k| k.0 != Lane::Films);
         self.films = Films::new(Sort::Popular);
         self.browse = Browse::default();
         self.selected_themes.clear();
+        self.genre_name = None;
         self.relabel();
         self.grid_gen = self.grid_gen.wrapping_add(1);
         self.rev = self.rev.wrapping_add(1);
         self.stack.scroll_to(0.0);
-        self.reseat(FocusTarget::Elem(self.key(opener)), fx);
-        true
+        if seat {
+            self.reseat(FocusTarget::Elem(self.key(self.home_elem())), fx);
+        }
     }
 
     pub(super) fn set_sort<H: ContentLike>(&mut self, sort: Sort, fx: &mut Effects<'_, H>) {

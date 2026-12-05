@@ -9,7 +9,6 @@ mod header;
 mod input;
 mod layer;
 mod layout;
-mod moods;
 mod page;
 mod progress;
 mod refine;
@@ -24,7 +23,6 @@ mod fit_tests;
 #[cfg(test)]
 mod mdblist_tests;
 #[cfg(test)]
-mod refine_tests;
 #[cfg(test)]
 mod taste_tests;
 #[cfg(test)]
@@ -51,13 +49,12 @@ use plx_ui::text_buffer::TextBuffer;
 use plx_ui::Rect;
 
 const FIELD: u32 = 1;
-const REFINE: u32 = 2;
 const SORT: u32 = 3;
 const UNDO: u32 = 4;
 const SCRIM: u32 = 5;
 const RETRY: u32 = 6;
 const PANEL: u32 = 7;
-const MOODS: u32 = 8;
+const CLEAR: u32 = 9;
 const FIELD_GROUP: GroupId = GroupId(0x5251_0000);
 const NOTE_GROUP: GroupId = GroupId(0x5251_0002);
 const STRIP: GroupId = plx_ui::containers::tabs::STRIP;
@@ -261,13 +258,13 @@ enum Mode {
 /// search is a new section with a new shelf.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Sec {
-    /// The search pill, with the Refine, Moods, Undo and Sort controls beside it.
+    /// The header row: the open search field, the filtered mark, Undo and Sort.
     Head,
     Grid(u32),
     /// What the Films page says while it has no posters.
     Note,
     Row(Lane, u32),
-    /// The Refine sheet, the sort menu or a poster's hold menu, over the page.
+    /// The sort menu or a poster's hold menu, over the page.
     Layer,
 }
 
@@ -320,10 +317,8 @@ pub struct RequestsScreen {
     grid_gen: u32,
     browse_gen: u32,
     selected_themes: Vec<Keyword>,
-    theme_input: TextBuffer,
-    keyword_search: Option<refine::ThemeSearch>,
-    keyword_gen: u32,
-    genres: refine::Genres,
+    /// The genre's name, which a page of the other kind (a show's genres differ) matches by.
+    genre_name: Option<String>,
     /// MDBList as the driver last answered: the Refine sheet offers its scores only while usable.
     mdblist: plx_plex::plex::mdblist::Setup,
     /// The driver's answer changed what MDBList offers: the list rows are to be matched to it.
@@ -389,10 +384,7 @@ impl RequestsScreen {
             grid_gen: 0,
             browse_gen: 0,
             selected_themes: Vec::new(),
-            theme_input: TextBuffer::new(String::new(), 0),
-            keyword_search: None,
-            keyword_gen: 0,
-            genres: refine::Genres::Unknown,
+            genre_name: None,
             mdblist: Default::default(),
             lists_dirty: false,
             taste: taste::Taste::new(),
@@ -557,18 +549,6 @@ impl RequestsScreen {
         self.rev = self.rev.wrapping_add(1);
     }
 
-    /// Pick a mood: its genre and theme become the filter and the Films page opens on them.
-    fn pick_mood<H: ContentLike>(&mut self, n: usize, fx: &mut Effects<'_, H>) -> Handled {
-        let Some(mood) = moods::MOODS.get(n) else { return Handled::No };
-        let opener = self.layer.as_ref().map_or(MOODS, |l| l.opener);
-        self.drop_layer(fx);
-        self.browse = Browse { genre: mood.genre, keywords: vec![mood.theme], ..Browse::default() };
-        self.selected_themes = vec![Keyword { id: mood.theme, name: (mood.theme_name)().to_owned() }];
-        self.relabel();
-        self.start_films(opener, fx);
-        Handled::Yes
-    }
-
     fn ask<H: ContentLike>(&self, cmd: RequestsCmd, fx: &mut Effects<'_, H>) {
         fx.push(Fx::App(AppFx::Requests(cmd)));
     }
@@ -651,11 +631,6 @@ impl RequestsScreen {
                 true
             }
             RequestsReply::Browse { gen, sort, page, result } => self.land_films(gen, sort, page, result),
-            RequestsReply::Keywords { gen, page, result } => self.land_keywords(gen, page, result),
-            RequestsReply::Genres(result) => {
-                self.land_genres(result);
-                true
-            }
             RequestsReply::Mdblist(setup) => {
                 let changed = self.mdblist != setup;
                 self.mdblist = setup;
@@ -692,7 +667,9 @@ impl RequestsScreen {
                 self.land_history(set);
                 true
             }
-            RequestsReply::Detail { .. }
+            RequestsReply::Keywords { .. }
+            | RequestsReply::Genres(_)
+            | RequestsReply::Detail { .. }
             | RequestsReply::Requested { .. }
             | RequestsReply::Stills { .. }
             | RequestsReply::Trailer { .. }
@@ -842,13 +819,12 @@ impl RequestsScreen {
     pub fn probe_line(&self) -> String {
         let layer = match self.layer.as_ref().map(|l| &l.kind) {
             None => "None".to_owned(),
-            Some(LayerKind::Sheet(pane)) => format!("Sheet:{}", pane.word()),
             Some(LayerKind::Sort) => "Sort".to_owned(),
             Some(LayerKind::Hold(_)) => "Hold".to_owned(),
         };
         let total = if self.films.open && self.films.read > 0 { self.films.count().to_string() } else { "-".to_owned() };
         format!(
-            "requests entry={} editing={} phase={:?} rows={} searching={} films={} total={} layer={} keyword_results={}",
+            "requests entry={} editing={} phase={:?} rows={} searching={} films={} total={} layer={}",
             self.entry.0,
             self.editing,
             self.phase,
@@ -857,7 +833,6 @@ impl RequestsScreen {
             self.films.open,
             total,
             layer,
-            self.keyword_search.as_ref().and_then(|s| s.found.as_ref()).map_or(0, |p| p.items.len()),
         )
     }
 }

@@ -165,7 +165,7 @@ fn the_undo_pill_leaves_after_eight_seconds_and_focus_on_it_falls_back_to_refine
     h.tick_at(UNDO_MS);
     assert!(h.screen.undo.is_none() && undo_text(&h).is_none() && !h.screen.head_has(UNDO));
     h.tick_at(UNDO_MS);
-    assert_eq!(Focusable::<ReqHost>::reconcile(&h.screen, h.key(UNDO), &h.cx()).elem, REFINE);
+    assert_eq!(Focusable::<ReqHost>::reconcile(&h.screen, h.key(UNDO), &h.cx()).elem, h.screen.home_elem());
 }
 
 #[test]

@@ -39,6 +39,7 @@ use plx_ui::screen::{Mounter, ReturnState, Screen};
 
 /// The one conversion from a catalog row to the plain facts `ui` draws a tile from. It lives here
 /// because a screen may name `registry` but never a sibling screen, and `ui` cannot name the row.
+pub mod find;
 pub mod tile_facts;
 
 /// The Under posters setting read once, and the one builder of a focused poster's caption.
@@ -124,8 +125,8 @@ pub enum RequestsCmd {
         gen: u32,
         reply: std::sync::mpsc::Sender<RequestsReply>,
     },
-    /// The movie genres Seerr offers.
-    Genres { reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The movie or show genres Seerr offers.
+    Genres { kind: plx_plex::plex::seerr::Kind, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// Whether MDBList is switched on and working, and the lists the viewer follows: asked when the
     /// page opens and again on coming back to it.
     Mdblist { reply: std::sync::mpsc::Sender<RequestsReply> },
@@ -1392,6 +1393,8 @@ pub enum ContentReq {
     /// own page for it, and BACK from there goes where the Discover page's BACK would have.
     Replace(ContentArg),
     Present(ContentArg),
+    /// The Refine and Moods panel, hung off its glyph in the top-right pill.
+    Find(find::FindMenuArg),
     Back,
     Play { play: PlayIntent, resume_ns: i64 },
     /// Start a hero preview. Does not push the player route.
@@ -1699,6 +1702,8 @@ pub enum AppMsg {
     Library(LibraryCmd),
     LibraryEdit { target: plx_data::stores::browse::SectionAddress, edit: plx_data::stores::browse::QueryEdit },
     LibrarySelect(plx_data::stores::browse::SectionAddress),
+    /// The Refine or Moods panel changed what the page behind it filters by.
+    FindApply(find::FindFilter),
     DetailRestore {
         spot: plx_data::metadata::Spot,
         episode: Option<String>,
@@ -2160,6 +2165,9 @@ pub enum AppArg {
     /// The Watchlist page's Sort & Filter menu (`screens::watchlist::menu`), presented over the
     /// page it edits. Everything it is about travels on the argument.
     WatchlistMenu(WatchlistMenuArg),
+    /// The Refine and Moods panel (`screens::find_menu`), hung off its glyph in the top-right pill
+    /// over the page it filters. Everything it is about travels on the argument.
+    FindMenu(find::FindMenuArg),
     /// One of the player's panels, presented on the PLAYER PAGE's own `ModalStack` (§6.2).
     /// It carries only which panel: the host is the page it is presented over, which the container
     /// already knows, and the panel's own state is the instance's.
@@ -2255,7 +2263,8 @@ pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryC
      TracksPanel{page:i32},AboutPanel,PersonBio,CollectionAbout,AccountMenu,\
      ItemMenu{sid:u32,rk:str,kind:{Card{from_deck:bool,type:u32},Episode{mark:u32},Season{mark:u32},Catalog{state:u32}},\
      host:u32,focus:Option<{entry:u32,elem:u32}>,anchor:[u32;4],loaded_episode:bool,from_home:bool,catalog:Option<{guid:str}>},\
-     WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]}}";
+     WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]},\
+     FindMenu{host:u32,scope:u8,pane:u8,filter:{genre:u32,themes:[u32],from:u32,to:u32,runtime:[u32;2],score:u32,all:bool,tv:bool,floors:[u32;3],language:str,hide:bool},history_unavailable:bool}}";
 
 impl LogicalState for AppArg {
     fn write(&self, c: &mut Canon) {
@@ -2280,6 +2289,8 @@ impl LogicalState for AppArg {
             Self::WatchlistMenu(arg) => { c.u32(13); arg.write(c); }
             // 14, forward of the Watchlist menu's 13.
             Self::VersionsPanel(arg) => { c.u32(14); arg.write(c); }
+            // 15, forward of the Versions panel's 14.
+            Self::FindMenu(arg) => { c.u32(15); arg.write(c); }
             // The seven PAGE variants keep the canon bytes `Legacy(Route)` wrote — a `0` tag and
             // then the route's own — so a recording taken before the fold and one taken after are
             // byte-comparable at every page frame. Only the SHAPE STRING moved, which is what the
@@ -2328,6 +2339,7 @@ impl plx_ui::screen::ScreenArg for AppArg {
             | AppArg::AccountMenu
             | AppArg::ItemMenu(_)
             | AppArg::WatchlistMenu(_)
+            | AppArg::FindMenu(_)
             | AppArg::PlayerOverlay(_)
             | AppArg::AltSources(_)
             | AppArg::VersionsPanel(_)
@@ -2364,6 +2376,8 @@ impl plx_ui::screen::ScreenArg for AppArg {
             AppArg::Watchlist => page_id::WATCHLIST.0,
             AppArg::Requests => page_id::REQUESTS.0,
             AppArg::WatchlistMenu(_) => 26,
+            // 35, forward of the Requests title pages' 32-34.
+            AppArg::FindMenu(_) => 35,
             // The seven page ids are the ones `Legacy(Route)` computed, unchanged: an id is a
             // screen's identity in a recorded state and in `same_instance`, so they are allocated
             // forward and a fold may not renumber them. 5 and 6 are vacant (the two popover routes
@@ -2510,6 +2524,7 @@ where
             AppArg::ItemMenu(arg) => Box::new(
                 crate::item_menu::ItemMenuScreen::new(entry, arg.clone()).with_watchlist(arg.watchlist)),
             AppArg::WatchlistMenu(arg) => Box::new(crate::watchlist::menu::WatchlistMenuScreen::new(entry, *arg)),
+            AppArg::FindMenu(arg) => Box::new(crate::find_menu::FindScreen::new(entry, id, arg.clone())),
             AppArg::PlayerOverlay(arg) => {
                 use plx_appkit::track_menu::SearchOffer;
                 let offer = match H::subtitle_search(cx) {
@@ -2731,6 +2746,13 @@ pub fn every_surface_arg() -> Vec<AppArg> {
         // answers does not depend on which page it was opened from — and the alternative,
         // standing a real Detail page up first, would make this derivation depend on the
         // metadata store landing.
+        AppArg::FindMenu(find::FindMenuArg {
+            host: plx_machine::machine::InstanceId(1),
+            scope: find::FindScope::Movies,
+            pane: find::FindPane::Refine,
+            filter: find::FindFilter::default(),
+            history_unavailable: false,
+        }),
         AppArg::AltSources(crate::alt_sources::AltSourcesArg {
             host: plx_machine::machine::InstanceId(1),
             sid: plx_plex::plex::ServerId::UNSET,
@@ -2758,6 +2780,7 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             | AppArg::AccountMenu
             | AppArg::ItemMenu(_)
             | AppArg::WatchlistMenu(_)
+            | AppArg::FindMenu(_)
             | AppArg::AltSources(_)
             | AppArg::VersionsPanel(_)
             | AppArg::TracksPanel(_)
@@ -2846,6 +2869,8 @@ pub const SCREEN_SHAPES: &[&str] = &[
     crate::watchlist::menu::SHAPE,
     crate::catalog::CatalogScreen::SHAPE,
     crate::versions_panel::SHAPE,
+    crate::find_menu::SHAPE[0],
+    crate::find_menu::SHAPE[1],
 ];
 
 /// The pin over [`SCREEN_SHAPES`] — bump it in the same edit that adds an entry, and say why.
@@ -3040,7 +3065,7 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // Marquee's media deletion: `item_menu::SHAPE` gains `pending_delete:Option<str>` and the
 // confirmation alert's `alert_open`, `alert_choice` and `alert_scroll` before `table`. One bump; the
 // three replay fixtures were re-recorded against it; the previous pin was 0x666e_0534_47ea_a2de.
-const SCREEN_SHAPES_PIN: u64 = 0x5728_ae88_4208_713f;
+const SCREEN_SHAPES_PIN: u64 = 0x65ec_5925_5061_f579;
 
 #[cfg(test)]
 mod arg_tests {

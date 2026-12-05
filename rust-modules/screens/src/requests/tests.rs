@@ -2,7 +2,7 @@
 use super::cards_harness::{app, feedback, films_page, seats, sent, shelf, title, trending, watched, with_fx, Harness};
 use super::*;
 use crate::registry::{HomeTab, SearchReq};
-use plx_plex::plex::seerr::{Asked, Have, MediaState, Page, SeerrError};
+use plx_plex::plex::seerr::{Asked, Badge, Have, MediaState, Page, SeerrError};
 use plx_plex::plex::session::{FeedbackChange, Signal};
 
 fn names(h: &Harness) -> Vec<(Lane, Vec<u32>)> {
@@ -21,7 +21,6 @@ fn opening_the_page_asks_the_driver_once_and_seats_the_field() {
         app(&out).as_slice(),
         [
             AppFx::Requests(RequestsCmd::Open(_)),
-            AppFx::Requests(RequestsCmd::Genres { .. }),
             AppFx::Requests(RequestsCmd::Mdblist { .. }),
             AppFx::Requests(RequestsCmd::Watched { .. })
         ]
@@ -81,7 +80,7 @@ fn a_poster_shows_the_state_seerr_gives_it_or_the_one_of_a_request() {
 }
 
 #[test]
-fn a_poster_turns_available_when_the_library_gets_the_title_and_no_poster_moves() {
+fn a_title_the_library_gets_leaves_the_row_and_no_other_poster_moves() {
     let sid = plx_plex::plex::ServerId::UNSET;
     let (held, other) = (930_001, 930_002);
     let mut h = Harness::new(vec![]);
@@ -100,8 +99,8 @@ fn a_poster_turns_available_when_the_library_gets_the_title_and_no_poster_moves(
     let rev = h.screen.rev;
     h.tick_at(32);
     let row = row_of(&h, Lane::Trending);
-    assert_eq!(row.cards.iter().map(|c| c.badge).collect::<Vec<_>>(), [Some(Badge::Available), None]);
-    assert_eq!(row.cards.iter().map(|c| c.elem).collect::<Vec<_>>(), elems, "focus on any poster stays");
+    assert_eq!(row.cards.iter().map(|c| c.badge).collect::<Vec<_>>(), [None], "Discover offers no title the library holds");
+    assert_eq!(row.cards.iter().map(|c| c.elem).collect::<Vec<_>>(), elems[1..], "focus on the poster that stays stays");
     assert!(h.screen.rev != rev, "and the page redraws");
     let rev = h.screen.rev;
     h.tick_at(48);
@@ -294,49 +293,44 @@ fn up_from_the_search_field_goes_to_the_strip_unless_the_page_was_pushed_over_a_
 }
 
 #[test]
-fn focusing_the_search_button_does_not_open_it_and_right_goes_to_the_next_pill() {
-    use plx_ui::cards::conformance::{CardHarness, Nb};
-    use plx_ui::screen::{By, Dir};
+fn the_header_has_no_search_control_at_rest_and_the_strips_search_opens_the_field() {
+    use plx_ui::widgets::TAB_KEY_SEARCH;
     let mut h = Harness::new(vec![1]);
-    h.focus_elem(FIELD, By::Dir);
-    assert!(!h.screen.field_open(), "focus alone leaves the round button as it is");
-    assert_eq!(h.neighbour(FIELD, Dir::Right), Nb::To(REFINE));
-    assert_eq!(h.neighbour(REFINE, Dir::Right), Nb::To(MOODS));
-    assert_eq!(h.neighbour(MOODS, Dir::Left), Nb::To(REFINE));
+    let measure = &plx_ui::fixture::FixtureMeasure;
+    assert!(h.screen.head_rect(measure, FIELD, 0.0).is_none(), "Search stands in the top-right pill, not on the header");
+    assert!(!h.screen.head_has(FIELD));
+    let (out, _) = h.step_fx(ScreenEvent::Activate(TAB_KEY_SEARCH));
+    assert!(app(&out).is_empty(), "Discover searches its own titles");
+    assert!(h.screen.editing && h.screen.field_open());
+    assert!(h.screen.head_rect(measure, FIELD, 0.0).is_some());
 }
 
 #[test]
-fn the_typing_field_opens_leftward_of_the_pills_and_closes_again_when_focus_leaves_it_empty() {
+fn an_empty_field_closes_when_focus_leaves_it() {
+    use plx_ui::widgets::TAB_KEY_SEARCH;
     let mut h = Harness::new(vec![1]);
-    let at_rest = h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, REFINE, 0.0).unwrap();
-    h.step_fx(ScreenEvent::Activate(FIELD));
-    assert!(h.screen.editing && h.screen.field_open());
-    let field = h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, FIELD, 0.0).unwrap();
-    let (refine, moods) = (h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, REFINE, 0.0).unwrap(), h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, MOODS, 0.0).unwrap());
-    assert!(refine.x >= field.x + field.w && moods.x >= refine.x + refine.w, "the pills stand clear of the open field");
-    assert_eq!(at_rest.x, refine.x, "the cluster keeps its right edge; the field grows leftward");
-    h.focus_elem(REFINE, plx_ui::screen::By::Dir);
-    assert!(!h.screen.editing && !h.screen.field_open(), "an empty field closes when focus leaves it");
+    h.step_fx(ScreenEvent::Activate(TAB_KEY_SEARCH));
+    let poster = h.screen.rows.iter().find_map(|r| r.cards.first()).expect("a poster").elem;
+    h.focus_elem(poster, plx_ui::screen::By::Dir);
+    assert!(!h.screen.editing && !h.screen.field_open());
 }
 
 #[test]
 fn a_page_pushed_over_a_title_raises_its_header_to_the_top_margin() {
-    let h = Harness::new(vec![1]);
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::page_header::TOP + plx_ui::page_header::NAMELESS_DY));
+    let h = Harness::films_read(1);
+    assert_eq!(h.screen.head_rect(h.cx().measure, SORT, 0.0).map(|r| r.y), Some(plx_ui::page_header::TOP + plx_ui::page_header::NAMELESS_DY));
 
     let h = Harness::themed(Keyword { id: 10051, name: "Heist".into() });
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y + plx_ui::page_header::NAMELESS_DY));
+    assert_eq!(h.screen.head_rect(h.cx().measure, SORT, 0.0).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y + plx_ui::page_header::NAMELESS_DY));
     assert_eq!(h.screen.head_height(), layout::FILMS_HEAD_H - layout::PUSHED_LIFT);
 }
 
 #[test]
 fn the_strip_goes_to_its_tab_and_the_requests_mark_stays_put() {
-    use plx_ui::widgets::{TAB_KEY_HOME, TAB_KEY_REQUESTS, TAB_KEY_SEARCH};
+    use plx_ui::widgets::{TAB_KEY_HOME, TAB_KEY_REQUESTS};
     let mut h = Harness::new(vec![1]);
     let (out, _) = h.step_fx(ScreenEvent::Activate(TAB_KEY_HOME));
     assert!(matches!(app(&out).as_slice(), [AppFx::Search(SearchReq::Tab(HomeTab::Home))]));
-    let (out, _) = h.step_fx(ScreenEvent::Activate(TAB_KEY_SEARCH));
-    assert!(matches!(app(&out).as_slice(), [AppFx::Search(SearchReq::Tab(HomeTab::Search))]));
     let (out, _) = h.step_fx(ScreenEvent::Activate(TAB_KEY_REQUESTS));
     assert!(app(&out).is_empty());
 }
@@ -374,4 +368,61 @@ fn the_page_state_moves_with_what_lands() {
     let mut probe = String::new();
     LogicalState::probe(&h.screen, &mut probe);
     assert!(probe.starts_with("requests "));
+}
+
+#[test]
+fn the_strips_refine_and_moods_glyphs_open_the_panel_over_discover_with_its_filter() {
+    use crate::registry::find::{FindPane, FindScope};
+    use plx_ui::widgets::{TAB_KEY_MOODS, TAB_KEY_REFINE};
+    let mut h = Harness::new(vec![1]);
+    h.pick_mood(2);
+    for (key, want) in [(TAB_KEY_REFINE, FindPane::Refine), (TAB_KEY_MOODS, FindPane::Moods)] {
+        let (out, _) = h.step_fx(ScreenEvent::Activate(key));
+        let [AppFx::Content(ContentReq::Find(arg))] = app(&out).as_slice() else { panic!("one panel request: {:?}", app(&out).len()) };
+        assert_eq!((arg.scope, arg.pane), (FindScope::Discover, want));
+        assert_eq!(arg.filter, h.screen.find_filter(), "the panel opens on the filter the page holds");
+    }
+    assert_eq!(<RequestsScreen as plx_ui::screen::Screen<cards_harness::ReqHost>>::find(&h.screen), Some(1), "the Refine glyph carries the count");
+}
+
+#[test]
+fn the_panel_narrows_the_page_in_place_and_back_clears_the_filter_before_leaving() {
+    use crate::registry::find::FindFilter;
+    let mut h = Harness::new(vec![1]);
+    assert!(!h.screen.films.open);
+    h.pick_mood(2);
+    assert_eq!(h.screen.mode(), Mode::Films, "the grid of this page shows the filtered titles");
+    assert!(h.screen.clear_shown() && h.screen.head_has(CLEAR));
+    // The panel clearing everything returns the page to its shelves.
+    h.step_fx(ScreenEvent::App(crate::registry::AppMsg::FindApply(FindFilter::default())));
+    assert_eq!(h.screen.mode(), Mode::Landing);
+    assert!(h.screen.browse.is_empty() && h.screen.selected_themes.is_empty());
+    // Back clears a filter first, and only then leaves the page.
+    h.pick_mood(2);
+    let at = h.screen.home_elem();
+    let (_, out) = h.press_on(at, Key::Back);
+    assert!(app(&out).is_empty(), "the first Back only clears");
+    assert_eq!(h.screen.mode(), Mode::Landing);
+    assert!(h.screen.browse.is_empty());
+    let at = h.screen.home_elem();
+    let (_, out) = h.press_on(at, Key::Back);
+    assert!(matches!(app(&out).as_slice(), [AppFx::Search(SearchReq::Back)]), "the second leaves");
+}
+
+#[test]
+fn discover_offers_new_titles_only() {
+    let mut h = Harness::new(Vec::new());
+    h.screen.receive(shelf(Discover::Movies, 1, 1, &[1, 2, 3]));
+    let before = h.screen.rows.iter().map(|r| r.cards.len()).sum::<usize>();
+    for row in &mut h.screen.rows {
+        for card in &mut row.held {
+            if card.tmdb == 2 {
+                card.badge = Some(Badge::Available);
+            }
+        }
+    }
+    h.screen.relist_quiet();
+    let after: Vec<u32> = h.screen.rows.iter().flat_map(|r| r.cards.iter().map(|c| c.tmdb)).collect();
+    assert!(before > 0 && !after.contains(&2), "a title the library holds is not offered: {after:?}");
+    assert!(after.contains(&1) && after.contains(&3));
 }

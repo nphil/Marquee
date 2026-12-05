@@ -1,0 +1,10 @@
+{
+  "find.filtered_clear": {
+    "value": "Filtered · Clear",
+    "description": "Header of a tab page whose list is narrowed by Refine or a Mood. Pressing it removes the filter. Short."
+  },
+  "find.more_to_download": {
+    "value": "More to download",
+    "description": "Section heading under a library tab's results: titles the library does not have yet, which can be requested."
+  }
+}

@@ -6685,6 +6685,14 @@ const TAB_ICON_PILL_W: f32 = TAB_PILL_H;
 /// The mark inside it, at 1.15× the strip's own type rung (BODY 28 → 32) — the design system's
 /// `--btn-icon-ratio`, the same ratio every icon-and-label control in the app uses.
 const TAB_ICON_D: f32 = 32.0;
+/// A strip mark drawn on its own, dark on the lit capsule behind it: the opener lift of a surface
+/// that hangs from the mark (Refine, Moods), at the size and place the strip draws it.
+pub fn draw_strip_glyph(p: Painter, icon: crate::icons::Icon, rect: Rect) {
+    let ir = Rect::new(rect.x + (rect.w - TAB_ICON_D) * 0.5, rect.y + (rect.h - TAB_ICON_D) * 0.5, TAB_ICON_D, TAB_ICON_D);
+    crate::icons::draw(p, icon, ir, TabPill::mixed_ink(1.0, 0.0));
+}
+/// The dot on a [`TabFace::Marked`] glyph, inked as the glyph is.
+const TAB_MARK_D: f32 = 11.0;
 /// The strip's control keys, by destination identity. A destination is looked up by its key, never
 /// by its position among the captured faces: Search is always `+3` and the profile chip `+4`,
 /// whatever type pills sit between Home and Search.
@@ -6700,6 +6708,10 @@ pub const TAB_KEY_WATCHLIST: u32 = crate::dispatch::STRIP_BASE + 5;
 /// The Requests pill, `+6`: appended after the Watchlist mark so no existing key moves. It sits
 /// between the Watchlist mark and Search, and only while Seerr is set up (`app::chrome::strip_keys`).
 pub const TAB_KEY_REQUESTS: u32 = crate::dispatch::STRIP_BASE + 6;
+/// The Refine mark, `+7`, and the Moods mark, `+8`: appended so no key moves. They stand in the
+/// right pill between Search and the Watchlist mark, on the pages that filter their own list.
+pub const TAB_KEY_REFINE: u32 = crate::dispatch::STRIP_BASE + 7;
+pub const TAB_KEY_MOODS: u32 = crate::dispatch::STRIP_BASE + 8;
 /// The top chrome band's y — the chip and the pills sit on it (Home and Library alike).
 ///
 /// **Derived from the overscan safe area, not chosen.** It was a bare `44.0` until 2026-08-23, which
@@ -7641,6 +7653,8 @@ thread_local! {
 pub enum TabFace {
     Label(String),
     Icon(crate::icons::Icon),
+    /// A mark that carries a small dot: the page behind it is filtered by what the mark opens.
+    Marked(crate::icons::Icon),
 }
 
 /// The shared strip's captured faces, in pill order (Home first, Search's mark last), as the
@@ -7690,11 +7704,11 @@ fn tab_local(idx: c_int, split: usize, side: TabSide) -> c_int {
 fn tab_metrics_from(faces: &[TabFace], measure: impl Fn(&std::ffi::CStr) -> f32) -> (Vec<CString>, Vec<f32>) {
     let words: Vec<CString> = faces.iter().map(|face| match face {
         TabFace::Label(label) => CString::new(label.as_str()).unwrap_or_default(),
-        TabFace::Icon(_) => CString::default(),
+        TabFace::Icon(_) | TabFace::Marked(_) => CString::default(),
     }).collect();
     let widths = faces.iter().zip(&words).map(|(face, word)| match face {
         TabFace::Label(_) => measure(word) + 2.0 * TAB_PILL_PAD,
-        TabFace::Icon(_) => TAB_ICON_PILL_W,
+        TabFace::Icon(_) | TabFace::Marked(_) => TAB_ICON_PILL_W,
     }).collect();
     (words, widths)
 }
@@ -8222,7 +8236,8 @@ impl StripRender {
                     // An icon face is a MARK, and it takes its ink from exactly the same
                     // `mixed_ink` the labels do — so it darkens toward ACCENT_INK under the focus
                     // capsule in step with its neighbours instead of being a separate colour story.
-                    TabFace::Icon(icon) => {
+                    face @ (TabFace::Icon(icon) | TabFace::Marked(icon)) => {
+                        let marked = matches!(face, TabFace::Marked(_));
                         let d = TAB_ICON_D;
                         let ir = Rect::new(r.x + (r.w - d) * 0.5, r.y + (r.h - d) * 0.5, d, d);
                         let env = pulse.filter(|&(at, _)| at == first + i).map_or(0.0, |(_, e)| e);
@@ -8230,7 +8245,12 @@ impl StripRender {
                         let look = tab_pulse_look(ir, env);
                         draw_tab_glow(p, look);
                         paint_inked(cp, &ink, |fm, sm| {
-                            crate::icons::draw(p, *icon, look.glyph, TabPill::mixed_ink(fm, sm));
+                            let ink = TabPill::mixed_ink(fm, sm);
+                            crate::icons::draw(p, *icon, look.glyph, ink);
+                            if marked {
+                                let dot = Rect::new(ir.x + ir.w - TAB_MARK_D * 0.5, ir.y - TAB_MARK_D * 0.25, TAB_MARK_D, TAB_MARK_D);
+                                p.rrect(dot, TAB_MARK_D * 0.5, TAB_MARK_D * 0.5, ink);
+                            }
                         });
                     }
                     TabFace::Label(_) => {

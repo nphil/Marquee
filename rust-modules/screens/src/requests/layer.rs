@@ -1,11 +1,9 @@
-//! What opens over the page: the Refine and Moods menus, the Sort menu and a poster's hold menu. One
-//! layer at a time, drawn above a dim and holding focus until it closes. The header's menus are the
-//! Library's Sort & Filter: a glass panel that grows out of its control and covers it
+//! What opens over the page: the Sort menu and a poster's hold menu. One
+//! layer at a time, drawn above a dim and holding focus until it closes. The Sort menu is the
+//! Library's: a glass panel that grows out of its control and covers it
 //! (`popover::cover_opener`), the control lifted above the dim while the morph consumes it. The hold
 //! menu is the item menu's: beside the poster (`item_menu::panel_at`), fading in. Its rows are a
 //! `TableView`, so it reads like every other list in the app.
-use super::layout::KEYBOARD_H;
-use super::refine::{Bound, Genres, Pane, Years};
 use super::taste::Hold;
 use super::*;
 use plx_machine::machine::Measure;
@@ -13,7 +11,7 @@ use plx_platform::i18n::msg;
 use plx_ui::popover::Popover;
 use plx_ui::screen::{Activate, Hover, Stop};
 use plx_ui::table::{Row as Line, Section, TableView, ROW_H};
-use plx_ui::theme::{self, size, space};
+use plx_ui::theme;
 use plx_ui::widgets::{focus_pill, Ground};
 use plx_ui::Painter;
 
@@ -38,28 +36,6 @@ pub(super) fn row_of(elem: u32) -> Option<usize> {
 /// What pressing a row of the layer does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Value {
-    /// A row that only says something.
-    Note,
-    Open(Pane),
-    /// A mood of the Moods page, by its place in the list.
-    Mood(usize),
-    HideWatched,
-    Show,
-    ClearAll,
-    Genre(Option<u32>),
-    Years(Years),
-    ApplyRange,
-    Year(Bound, Option<u16>),
-    Theme(u32),
-    ClearThemes,
-    FindTheme,
-    ThemePage(u32),
-    RetryGenres,
-    Rating(Option<u8>),
-    Floor(refine::Source, Option<u8>),
-    RealFilms,
-    Language(Option<&'static str>),
-    Length(Option<u16>, Option<u16>),
     Sort(Sort),
     Hold(Hold),
 }
@@ -68,13 +44,11 @@ pub(super) enum Value {
 pub(super) struct Built {
     pub(super) sections: Vec<Section>,
     pub(super) acts: Vec<Value>,
-    /// A row says the page is waiting for something.
-    pub(super) working: bool,
 }
 
 impl Built {
     pub(super) fn new() -> Self {
-        Self { sections: Vec::new(), acts: Vec::new(), working: false }
+        Self { sections: Vec::new(), acts: Vec::new() }
     }
 
     /// Begin a section; an empty header draws none.
@@ -92,15 +66,6 @@ impl Built {
         }
     }
 
-    pub(super) fn note(&mut self, text: &str) {
-        self.line(Line::note(text), Value::Note);
-    }
-
-    pub(super) fn working(&mut self, text: &str) {
-        self.working = true;
-        self.note(text);
-    }
-
     /// The first row that shows a check or an `on` toggle: the choice a single-choice page is set to.
     pub(super) fn checked(&self) -> Option<usize> {
         self.sections.iter().flat_map(|s| &s.rows).position(|r| r.checked && !r.sep)
@@ -109,7 +74,6 @@ impl Built {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LayerKind {
-    Sheet(Pane),
     Sort,
     /// The hold menu of the poster with this element number.
     Hold(u32),
@@ -117,8 +81,6 @@ pub(super) enum LayerKind {
 
 pub(super) struct Layer {
     pub(super) kind: LayerKind,
-    /// The page of the sheet it opened on: Back closes the sheet there instead of stepping to a parent.
-    pub(super) base: Pane,
     pub(super) table: TableView,
     /// What each row of the table does, by the table's row number.
     pub(super) acts: Vec<Value>,
@@ -128,10 +90,6 @@ pub(super) struct Layer {
     pub(super) opener: u32,
     /// The pill or poster a menu hangs from.
     pub(super) anchor: Rect,
-    /// The years of a custom range, which apply only when asked to.
-    pub(super) draft: Years,
-    /// A row says the page is waiting for something.
-    pub(super) working: bool,
     /// Moves whenever the rows change, for the page's revision.
     pub(super) stamp: u64,
     /// The arrival and the leaving: the header menus morph out of their control, the hold menu fades.
@@ -146,7 +104,7 @@ impl Layer {
         let morph = !matches!(kind, LayerKind::Hold(_));
         let mut popover = if morph { Popover::new().morphing().opener_fill(plx_ui::page_header::OPENER_FILL) } else { Popover::new() };
         popover.open_from(morph.then(|| focus_pill(anchor)));
-        Self { kind, base: Pane::Main, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, draft: (None, None), working: false, stamp: 0, popover }
+        Self { kind, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, stamp: 0, popover }
     }
 
     /// The header control the panel grew out of, which the page lifts above the dim; none for a hold.
@@ -160,7 +118,6 @@ impl Layer {
         // A long list opens near its row rather than gliding down to it from the top.
         let scroll = if keep_scroll { self.table.scroll_pos() } else { sel.map_or(0.0, |s| (s as f32 - 2.0).max(0.0) * ROW_H) };
         self.acts = built.acts;
-        self.working = built.working;
         self.table.restore_sections(built.sections, sel, scroll);
         let n = self.table.n_rows();
         self.rows = (0..n).filter(|i| self.table.next_selectable(*i, 0).is_some()).map(|i| i as usize).collect();
@@ -168,15 +125,12 @@ impl Layer {
     }
 
     /// Where the panel stands: over the control it grew out of, as the Library's Sort & Filter does,
-    /// or beside the poster a hold opened on, as the item menu does. `up` is the raised keyboard,
-    /// which a panel stays above.
-    pub(super) fn panel(&self, measure: &dyn Measure, up: bool) -> Rect {
+    /// or beside the poster a hold opened on, as the item menu does.
+    pub(super) fn panel(&self, measure: &dyn Measure) -> Rect {
         match self.kind {
-            LayerKind::Sheet(_) | LayerKind::Sort => {
+            LayerKind::Sort => {
                 let pill = focus_pill(self.anchor);
-                let safe = plx_ui::consts::SAFE;
-                let bottom = if up { SCR_H - KEYBOARD_H - space::SM } else { safe.y + safe.h };
-                let keep = Rect::new(safe.x, safe.y, safe.w, bottom - safe.y);
+                let keep = plx_ui::consts::SAFE;
                 let h = self.table.measured_height().clamp(MIN_H, MAX_H).min(keep.h);
                 plx_ui::popover::cover_opener(pill, (self.table.menu_panel_width_from(measure, pill), h), keep)
             }
@@ -200,19 +154,6 @@ impl Layer {
 }
 
 impl RequestsScreen {
-    /// Whether the raised keyboard is the sheet's (typing a theme), which the sheet stays above.
-    pub(super) fn keyboard_up(&self) -> bool {
-        self.editing && self.theme_editing()
-    }
-
-    pub(super) fn open_sheet<H: ContentLike>(&mut self, pane: Pane, opener: u32, anchor: Rect, fx: &mut Effects<'_, H>) {
-        let mut layer = Layer::new(LayerKind::Sheet(pane), opener, anchor);
-        layer.draft = (self.browse.from, self.browse.to);
-        layer.base = pane;
-        self.layer = Some(layer);
-        self.show_pane(pane, None, fx);
-    }
-
     pub(super) fn open_sort<H: ContentLike>(&mut self, anchor: Rect, fx: &mut Effects<'_, H>) {
         self.layer = Some(Layer::new(LayerKind::Sort, SORT, anchor));
         self.rebuild_layer(None, false);
@@ -225,43 +166,16 @@ impl RequestsScreen {
         self.seat_layer(fx);
     }
 
-    /// Show page `pane` of the sheet, resting on the row `prefer` names (the one set, when it is a
-    /// page of single choices).
-    pub(super) fn show_pane<H: ContentLike>(&mut self, pane: Pane, prefer: Option<Value>, fx: &mut Effects<'_, H>) {
-        if self.theme_editing() && pane != Pane::Find {
-            if self.editing {
-                self.keyboard(false, false, fx);
-            }
-            self.keyword_search = None;
-            self.theme_input = TextBuffer::new(String::new(), 0);
-        }
-        if pane == Pane::Genre && matches!(self.genres, Genres::Unknown) {
-            self.want_genres(fx);
-        }
-        let Some(layer) = &mut self.layer else { return };
-        layer.kind = LayerKind::Sheet(pane);
-        // A page drilled into names itself over a way back, as the player's menus do; the page the
-        // menu opened on is the Library menu's root, which has none.
-        layer.table.set_title((pane != layer.base).then(|| pane.title().to_owned()));
-        self.rebuild_layer(prefer, false);
-        if pane == Pane::Find && !self.editing {
-            self.keyboard(true, false, fx);
-        }
-        self.seat_layer(fx);
-    }
-
     /// Build the rows again from what the screen holds. `keep` is a change under the viewer's
     /// hands: the list stays where it is and so does the row they are on.
     pub(super) fn rebuild_layer(&mut self, prefer: Option<Value>, keep: bool) {
         let Some(layer) = &self.layer else { return };
-        let (kind, draft) = (layer.kind, layer.draft);
+        let kind = layer.kind;
         let built = match kind {
-            LayerKind::Sheet(pane) => self.pane_rows(pane, draft),
             LayerKind::Sort => self.sort_rows(),
             LayerKind::Hold(elem) => self.hold_rows(elem),
         };
         let opens_on_set = match kind {
-            LayerKind::Sheet(pane) => pane.opens_on_set(),
             LayerKind::Sort => true,
             LayerKind::Hold(_) => false,
         };
@@ -289,11 +203,6 @@ impl RequestsScreen {
         let Some(mut layer) = self.layer.take() else { return };
         layer.popover.dismiss();
         self.leaving = Some(layer);
-        if self.editing && self.theme_editing() {
-            self.keyboard(false, false, fx);
-        }
-        self.keyword_search = None;
-        self.theme_input = TextBuffer::new(String::new(), 0);
         self.rev = self.rev.wrapping_add(1);
         fx.invalidate(Provenance::Input);
     }
@@ -305,17 +214,10 @@ impl RequestsScreen {
         self.reseat(FocusTarget::Elem(self.key(opener)), fx);
     }
 
-    /// Back out of the layer one page: a drilled-in page of the sheet returns to the one it came
-    /// from, the page the sheet opened on and any menu close it.
+    /// Back out of the layer: it closes.
     pub(super) fn layer_back<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         let Some(layer) = &self.layer else { return };
         match layer.kind {
-            // The theme list reached from the Moods page goes back to it, not to Refine.
-            LayerKind::Sheet(Pane::Themes) if layer.base == Pane::Moods => self.show_pane(Pane::Moods, Some(Value::Open(Pane::Themes)), fx),
-            LayerKind::Sheet(pane) => match pane.parent().filter(|_| pane != layer.base) {
-                Some(parent) => self.show_pane(parent, Some(Value::Open(pane)), fx),
-                None => self.close_layer(fx),
-            },
             LayerKind::Sort | LayerKind::Hold(_) => self.close_layer(fx),
         }
     }
@@ -325,8 +227,6 @@ impl RequestsScreen {
         let Some(layer) = &self.layer else { return Handled::No };
         let (kind, Some(&value)) = (layer.kind, layer.acts.get(row)) else { return Handled::Yes };
         match (kind, value) {
-            (_, Value::Note) => Handled::Yes,
-            (LayerKind::Sheet(pane), value) => self.sheet_choose(pane, value, fx),
             (LayerKind::Sort, Value::Sort(sort)) => {
                 self.set_sort(sort, fx);
                 self.close_layer(fx);
@@ -371,10 +271,9 @@ impl RequestsScreen {
                 self.leaving = None;
             }
         }
-        let up = self.keyboard_up();
         let Some(layer) = &mut self.layer else { return };
         layer.popover.update(dt);
-        let frame = layer.frame(layer.panel(cx.measure, up));
+        let frame = layer.frame(layer.panel(cx.measure));
         layer.table.update(dt, frame.h);
     }
 
@@ -388,11 +287,11 @@ impl RequestsScreen {
         let mut out = Built::new();
         out.section(msg::browse_library_sort_by());
         for sort in Sort::ALL {
-            out.line(Line::new(refine::sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
+            out.line(Line::new(sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
         }
         if self.mdblist.usable() {
             for sort in Sort::RATINGS {
-                out.line(Line::new(refine::sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
+                out.line(Line::new(sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
             }
         }
         out
@@ -408,27 +307,13 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
         paint(screen, leaving, f, p);
     }
     let Some(layer) = &screen.layer else { return };
-    let (panel, frame) = paint(screen, layer, f, p);
-    let measure = f.cx.measure;
+    let (panel, _) = paint(screen, layer, f, p);
     if f.records_stops() {
         for (elem, rect) in [(SCRIM, SCREEN), (PANEL, panel)] {
             f.stop(
                 p,
                 Stop { key: screen.key(elem), rect, rest_rect: rect, clip: SCREEN, hover: Hover::Ignore, activate: Activate::Immediate },
             );
-        }
-    }
-    if layer.working {
-        plx_ui::placeholder::note(p, plx_ui::placeholder::Reason::WorkingReadout, "requests-refine-working");
-    }
-    if let LayerKind::Sheet(Pane::Find) = layer.kind {
-        if screen.editing && screen.blink_us < BLINK_US && f.cx.focus.current == Some(screen.key(elem(0))) {
-            let text = screen.theme_input.text();
-            if let Some(row) = layer.table.row_frame(frame, 0) {
-                let head = measure.width_str(text.get(..screen.theme_input.caret()).unwrap_or(text), size::BODY, false);
-                let x = row.x - plx_ui::table::SIDE + plx_ui::table::LABEL_X + head;
-                render::caret(p, Rect::new(x, row.y, 0.0, row.h), 0.0, theme::TEXT_PRIMARY);
-            }
         }
     }
     for &row in &layer.rows {
@@ -439,7 +324,7 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
 /// One layer's dim, panel, rows and lifted opener; answers the panel and the table's frame.
 fn paint<H: ContentLike>(screen: &RequestsScreen, layer: &Layer, f: &mut DrawFrame<'_, '_, H>, p: Painter) -> (Rect, Rect) {
     let measure = f.cx.measure;
-    let panel = layer.panel(measure, screen.keyboard_up());
+    let panel = layer.panel(measure);
     let frame = layer.frame(panel);
     let pop = &layer.popover;
     let ramp = pop.dim(1.0).ramp.unwrap_or_else(|| pop.appear());
@@ -452,4 +337,15 @@ fn paint<H: ContentLike>(screen: &RequestsScreen, layer: &Layer, f: &mut DrawFra
         render::lift_opener(screen, f, p.alpha(pop.opener_alpha()), elem);
     }
     (panel, frame)
+}
+
+pub(super) fn sort_label(sort: Sort) -> &'static str {
+    match sort {
+        Sort::Popular => msg::requests_sort_popular(),
+        Sort::TopRated => msg::requests_sort_rated(),
+        Sort::Newest => msg::requests_sort_newest(),
+        Sort::MostVoted => msg::requests_sort_voted(),
+        Sort::Imdb => msg::mdblist_sort_imdb(),
+        Sort::Tomatoes => msg::mdblist_sort_tomatoes(),
+    }
 }

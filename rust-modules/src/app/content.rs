@@ -553,6 +553,7 @@ pub(crate) fn content_requests(app: &mut App, fr: &mut Frame) {
                 app.pages.nav.next_style = plx_ui::containers::modal::Style::Opaque { snapshot: true };
                 app.pages.request_with_return(source, NavOp::Present(AppArg::Content(arg)), ret);
             }
+            ContentReq::Find(arg) => bridge::open_find_menu(&mut app.pages, arg),
             ContentReq::Back => {
                 halt_preview(app);
                 content_back(&mut app.pages, source, entry, ret);

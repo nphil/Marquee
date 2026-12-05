@@ -1,7 +1,8 @@
 //! The page's header: the library's one row (`plx_ui::page_header`, text edges x 96 and x 1771, 56
 //! tall at y 148) wearing the Discover controls as the library wears its own: one cluster at the
-//! right edge, the count read-out first, then Search, Refine and Moods, then (on the Films page) the
-//! divider and the library's sort control. With no names at its left the row stands where a
+//! right edge, the count read-out first, then the filtered mark with its clear, then (on the Films
+//! page) the divider and the library's sort control. Search, Refine and Moods are the top-right
+//! pill's glyphs; the search field stands on the row only while it is open. With no names at its left the row stands where a
 //! one-library page's does ([`HeaderLayout::lower_nameless`]). The focus capsule that travels, the
 //! press pop and the paint are the row's, the same ones the Library, Collections and Watchlist wear.
 //! An open search field is the Search item grown to [`FIELD_W`], so the typed words stand on the
@@ -25,14 +26,12 @@ const CARET_GAP: f32 = 6.0;
 pub(super) struct Spec<'a> {
     /// The field is being typed in or holds a query: it is open at [`FIELD_W`].
     pub(super) open: bool,
-    /// Refine and Moods stand on the row (not while a typed search shows its results).
-    pub(super) pills: bool,
     pub(super) query: &'a str,
     pub(super) caret: usize,
-    /// How many kinds of filter are on: Refine's value ("Refine · 2"), none at 0.
-    pub(super) filters: usize,
     /// The Films page's count ("48 films"), the library's read-out.
     pub(super) readout: Option<&'a str>,
+    /// The filtered mark, which clears the filter when pressed.
+    pub(super) clear: Option<&'a str>,
     pub(super) undo: Option<&'a str>,
     pub(super) sort: Option<&'a str>,
 }
@@ -42,11 +41,6 @@ pub(super) struct Head {
     row: HeaderRow,
     /// The caret's distance from the field's text edge.
     caret_dx: f32,
-}
-
-/// A control that opens a menu: its name and the library's quiet fold, as the sort control wears it.
-fn menu(label: &str, value: Option<String>) -> HeaderItem {
-    HeaderItem { label: label.to_owned(), value, fold_glyph: true, fold_quiet: true, focusable: true, ..Default::default() }
 }
 
 impl Head {
@@ -61,26 +55,25 @@ impl Head {
         let blank = spec.query.trim().is_empty();
         let room = field_w - GLYPH_SIZE - GLYPH_GAP - CARET_GAP;
         let mut caret_dx = 0.0;
-        let search = if spec.open {
+        let search = spec.open.then(|| {
             let words = if blank { msg::requests_placeholder() } else { spec.query };
             let (run, words_w) = measure.fit_line_measured(words, room, size::BODY, false);
             let head = if blank { 0.0 } else { measure.width_str(spec.query.get(..spec.caret).unwrap_or(spec.query), size::BODY, false).min(words_w) };
             caret_dx = GLYPH_SIZE + GLYPH_GAP + head;
             HeaderItem { label: run.to_string_lossy().into_owned(), glyph: Some(Icon::Search), focusable: true, field_w: Some(field_w), ..Default::default() }
-        } else {
-            HeaderItem { label: msg::requests_placeholder().to_owned(), glyph: Some(Icon::Search), focusable: true, ..Default::default() }
-        };
+        });
         let mut right = Vec::new();
         if let Some(readout) = spec.readout {
             right.push(HeaderItem { label: readout.to_owned(), readout: true, ..Default::default() });
         }
-        right.push(search);
-        let mut stops = vec![FIELD];
-        if spec.pills {
-            let filters = (spec.filters > 0).then(|| plx_platform::i18n::current().number(spec.filters as i64));
-            right.push(menu(msg::requests_refine(), filters));
-            right.push(menu(msg::requests_moods(), None));
-            stops.extend([REFINE, MOODS]);
+        let mut stops = Vec::new();
+        if let Some(search) = search {
+            right.push(search);
+            stops.push(FIELD);
+        }
+        if let Some(clear) = spec.clear {
+            right.push(HeaderItem { label: clear.to_owned(), glyph: Some(Icon::Close), focusable: true, ..Default::default() });
+            stops.push(CLEAR);
         }
         if let Some(undo) = spec.undo {
             right.push(HeaderItem { label: undo.to_owned(), focusable: true, ..Default::default() });
@@ -121,8 +114,8 @@ mod tests {
     use plx_ui::fixture::FixtureMeasure;
     use plx_ui::page_header::{HEIGHT, NAMELESS_DY, TEXT_X1, TOP};
 
-    fn head(open: bool, pills: bool) -> Head {
-        let spec = Spec { open, pills, query: "heist", caret: 5, filters: 6, readout: Some("48 films"), undo: Some("Undo watched"), sort: Some("Most voted") };
+    fn head(open: bool) -> Head {
+        let spec = Spec { open, query: "heist", caret: 5, readout: Some("48 films"), clear: Some("Filtered · Clear"), undo: Some("Undo watched"), sort: Some("Most voted") };
         Head::new(&FixtureMeasure, &spec)
     }
 
@@ -130,10 +123,10 @@ mod tests {
     /// one-library row's line.
     #[test]
     fn the_controls_stand_in_the_librarys_right_cluster_in_reading_order() {
-        for (open, pills) in [(false, true), (true, true), (true, false)] {
-            let head = head(open, pills);
-            let plates: Vec<Rect> = [FIELD, REFINE, MOODS, UNDO, SORT].into_iter().filter_map(|e| head.plate(e)).collect();
-            assert_eq!(plates.len(), if pills { 5 } else { 3 });
+        for open in [false, true] {
+            let head = head(open);
+            let plates: Vec<Rect> = [FIELD, CLEAR, UNDO, SORT].into_iter().filter_map(|e| head.plate(e)).collect();
+            assert_eq!(plates.len(), if open { 4 } else { 3 }, "the search field stands on the row only while open");
             assert!(plates.iter().all(|r| r.y == TOP + NAMELESS_DY && r.h == HEIGHT));
             assert!(plates.windows(2).all(|w| w[0].x + w[0].w <= w[1].x), "no two controls overlap (open {open}): {plates:?}");
             let last = plates.last().unwrap();
@@ -146,9 +139,9 @@ mod tests {
 
     #[test]
     fn the_open_field_grows_leftward_and_the_caret_stands_inside_it() {
-        let (rest, open) = (head(false, true), head(true, true));
+        let (rest, open) = (head(false), head(true));
         assert!(open.plate(FIELD).unwrap().w >= FIELD_W);
-        assert!(rest.plate(FIELD).unwrap().w < FIELD_W);
+        assert!(rest.plate(FIELD).is_none());
         assert_eq!(open.plate(SORT), rest.plate(SORT), "opening the field moves nothing at its right");
         let (plate, caret) = (open.plate(FIELD).unwrap(), open.caret_x().unwrap());
         assert!(caret > plate.x && caret < plate.x + plate.w);

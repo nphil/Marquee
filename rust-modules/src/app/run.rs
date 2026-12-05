@@ -3581,6 +3581,7 @@ pub(crate) unsafe fn report(app: &mut App, fr: &mut Frame) {
                 | AppArg::LibraryMenu(_)
                 | AppArg::AccountMenu
                 | AppArg::WatchlistMenu(_)
+                | AppArg::FindMenu(_)
                 | AppArg::ItemMenu(_)
                 | AppArg::PlayerOverlay(_)
                 | AppArg::AltSources(_)

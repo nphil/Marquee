@@ -17,13 +17,12 @@ fn pages_asked(out: &[Stamped<ReqHost>]) -> Vec<u32> {
 
 #[test]
 fn a_mood_press_reads_its_films_and_opens_the_page() {
-    for (n, mood) in moods::MOODS.iter().enumerate() {
+    for (n, mood) in crate::registry::find::MOODS.iter().enumerate() {
         let mut h = Harness::new(Vec::new());
         let out = h.pick_mood(n);
         let filter = Browse { genre: mood.genre, keywords: vec![mood.theme], ..Browse::default() };
         assert_eq!(browses(&out), [(filter, Sort::Popular, 1, h.screen.browse_gen)], "mood {n}");
         assert_eq!(h.screen.mode(), Mode::Films, "mood {n}");
-        assert_eq!(h.screen.films.opener, MOODS, "mood {n}");
         let themes: Vec<_> = h.screen.selected_themes.iter().map(|k| (k.id, k.name.as_str())).collect();
         assert_eq!(themes, [(mood.theme, (mood.theme_name)())], "mood {n}");
         assert_eq!(h.screen.filter_count(), if mood.genre.is_some() { 2 } else { 1 }, "mood {n}");
@@ -91,14 +90,14 @@ fn a_list_seerr_cuts_short_says_so_with_a_plus_on_its_count() {
 }
 
 #[test]
-fn a_list_with_no_films_says_so_and_focus_goes_to_refine() {
+fn a_list_with_no_films_says_so_and_focus_goes_to_the_filtered_mark() {
     let mut h = Harness::new(Vec::new());
     let out = h.pick_mood(2);
     assert_eq!(h.screen.films.note(), Some(Note::Working));
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 1, 0, &[]));
     assert_eq!(h.screen.films.note(), Some(Note::Empty));
-    assert!(seats(&h.tick_at(0), REFINE), "the viewer can loosen the filter");
+    assert!(seats(&h.tick_at(0), CLEAR), "the viewer can loosen the filter");
 }
 
 #[test]

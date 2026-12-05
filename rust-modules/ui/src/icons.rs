@@ -259,6 +259,11 @@ pub enum Icon {
     /// ("= Date added v"); it says "ordered by", not "filter". The Design System's own `sort.svg`
     /// byte for byte (`M4 7L20 7M7 12L17 12M10 17L14 17`, stroke 2.2, round caps), so it has no third-party entry.
     Sort,
+    /// Two sliders — the Refine pill: a filter that narrows the tab's own list. Drawn at the Search
+    /// weight (stroke 2.2, round caps), the lines broken around the two knobs.
+    Refine,
+    /// Two sparks — the Moods pill: a feeling picked in place of a filter. Search weight, one path.
+    Moods,
 }
 
 /// **Where a mark's INK sits inside its 24-unit viewBox**, as `(left, right)` fractions — and
@@ -288,7 +293,9 @@ pub const fn ink_x(id: Icon) -> (f32, f32) {
         Icon::Bookmark | Icon::BookmarkFill => (4.4 / 24.0, 19.6 / 24.0),
         Icon::Clock | Icon::ServerSlash | Icon::CircleSlash => (1.9 / 24.0, 22.1 / 24.0),
         // The sort bars: path x 4..20 plus the 2.2-unit stroke's 1.1 each side.
-        Icon::Sort => (2.9 / 24.0, 21.1 / 24.0),
+        Icon::Sort | Icon::Refine => (2.9 / 24.0, 21.1 / 24.0),
+        // The big spark's tips x 2..18 and the small one's x 16.5..21.5, plus the stroke's 1.1.
+        Icon::Moods => (0.9 / 24.0, 22.6 / 24.0),
         _ => (0.0, 1.0),
     }
 }
@@ -388,6 +395,8 @@ fn src(id: Icon) -> &'static str {
         Icon::ServerSlash => include_str!("../../../assets/icons/server-slash.svg"),
         Icon::CircleSlash => include_str!("../../../assets/icons/circle-slash.svg"),
         Icon::Sort => include_str!("../../../assets/icons/sort.svg"),
+        Icon::Refine => include_str!("../../../assets/icons/refine.svg"),
+        Icon::Moods => include_str!("../../../assets/icons/moods.svg"),
     }
 }
 
@@ -633,6 +642,8 @@ mod ink_tests {
             Icon::ChevronUp,
             Icon::Check,
             Icon::Sort,
+            Icon::Refine,
+            Icon::Moods,
         ] {
             let (l, r) = ink_x(id);
             assert!(

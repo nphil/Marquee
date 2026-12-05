@@ -89,7 +89,7 @@ enum SeerrJob {
     Person { tmdb: u32, art: Option<ServerId> },
     Request { kind: Kind, tmdb: u32, seasons: Vec<u32> },
     Browse { filter: Browse, sort: Sort, page: u32, gen: u32 },
-    Genres,
+    Genres { kind: Kind },
     Keywords { query: String, page: u32, gen: u32 },
     Scores { kind: Kind, tmdb: u32 },
     List { key: String, skip: u32 },
@@ -106,7 +106,7 @@ impl SeerrJob {
             Self::Person { tmdb, .. } => RequestsReply::Person { tmdb, result: Err(error) },
             Self::Request { kind, tmdb, .. } => RequestsReply::Requested { kind, tmdb, result: Err(error) },
             Self::Browse { gen, sort, page, .. } => RequestsReply::Browse { gen, sort, page, result: Err(error) },
-            Self::Genres => RequestsReply::Genres(Err(error)),
+            Self::Genres { .. } => RequestsReply::Genres(Err(error)),
             Self::Keywords { gen, page, .. } => RequestsReply::Keywords { gen, page, result: Err(error) },
             Self::Scores { kind, tmdb } => RequestsReply::Scores { kind, tmdb, scores: Scores::default() },
             Self::List { ref key, skip } => RequestsReply::List { key: key.clone(), skip, result: Err(plx_plex::plex::mdblist_lists::ListError::Seerr(error)) },
@@ -179,7 +179,7 @@ impl SeerrJob {
                 let result = seerr.browse(&filter, sort, page);
                 RequestsReply::Browse { gen, sort, page, result }
             }
-            Self::Genres => RequestsReply::Genres(seerr.genres()),
+            Self::Genres { kind } => RequestsReply::Genres(seerr.genres(kind)),
             Self::Keywords { query, page, gen } => RequestsReply::Keywords { gen, page, result: seerr.keywords(&query, page) },
             Self::Scores { kind, tmdb } => {
                 let seerr_scores = seerr.scores(kind, tmdb).unwrap_or_default();
@@ -891,7 +891,7 @@ impl Bridge {
             }
             RequestsCmd::Request { kind, tmdb, seasons, reply } => run(SeerrJob::Request { kind, tmdb, seasons }, reply),
             RequestsCmd::Browse { filter, sort, page, gen, reply } => run(SeerrJob::Browse { filter, sort, page, gen }, reply),
-            RequestsCmd::Genres { reply } => run(SeerrJob::Genres, reply),
+            RequestsCmd::Genres { kind, reply } => run(SeerrJob::Genres { kind }, reply),
             RequestsCmd::Mdblist { reply } => say(&reply, RequestsReply::Mdblist(mdblist::setup())),
             RequestsCmd::List { key, skip, reply } => run(SeerrJob::List { key, skip }, reply),
             RequestsCmd::Keywords { query, page, gen, reply } => run(SeerrJob::Keywords { query, page, gen }, reply),

@@ -1,8 +1,6 @@
 //! Discover with MDBList: the rows of the viewer's lists, the score floors and what happens to both when
 //! MDBList stops working.
 use super::cards_harness::{app, browses, title, watched, with_fx, Harness};
-use super::layer::Value;
-use super::refine::Source;
 use super::*;
 use plx_plex::plex::mdblist::{Fault, Floors, MdbError, Setup};
 use plx_plex::plex::mdblist_lists::{ListError, ListPage};
@@ -116,9 +114,9 @@ fn a_later_page_follows_the_first_and_a_failed_one_fails_only_its_row() {
 fn a_refusal_of_mdblist_as_a_whole_takes_its_rows_and_floors_away() {
     let mut h = Harness::new(vec![1]);
     hear(&mut h, setup(&[list("a/b", "One")]));
-    h.step_fx(ScreenEvent::Activate(REFINE));
-    h.choose(Value::Open(super::refine::Pane::Floor(Source::Imdb)));
-    let out = h.choose(Value::Floor(Source::Imdb, Some(75)));
+    let mut filter = h.screen.find_filter();
+    filter.browse.floors = Floors { imdb: Some(75), ..Floors::default() };
+    let (out, _) = h.step_fx(ScreenEvent::App(crate::registry::AppMsg::FindApply(filter)));
     let reads = browses(&out);
     let [(filter, _, 1, _)] = reads.as_slice() else { panic!("a floor restarts the listing: {reads:?}") };
     assert_eq!(filter.floors, Floors { imdb: Some(75), ..Floors::default() });
@@ -135,15 +133,4 @@ fn a_refusal_of_mdblist_as_a_whole_takes_its_rows_and_floors_away() {
     assert_eq!(h.screen.rows.len(), Lane::BROWSE.len(), "the key refused: no list rows");
     assert!(h.screen.browse.floors.is_empty(), "nor floors");
     assert!(browses(&out).iter().all(|(filter, ..)| filter.floors.is_empty()), "the listing is read again without them");
-}
-
-#[test]
-fn the_score_rows_of_the_refine_sheet_show_only_while_mdblist_is_usable() {
-    let mut h = Harness::new(vec![1]);
-    let rows = |h: &Harness| h.screen.pane_rows(super::refine::Pane::Main, (None, None)).acts.iter().filter(|a| matches!(a, Value::Open(super::refine::Pane::Floor(_)))).count();
-    assert_eq!(rows(&h), 0);
-    h.screen.mdblist = setup(&[]);
-    assert_eq!(rows(&h), Source::ALL.len());
-    h.screen.mdblist.fault = Some(Fault::Limit);
-    assert_eq!(rows(&h), 0);
 }

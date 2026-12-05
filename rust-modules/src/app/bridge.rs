@@ -1258,6 +1258,7 @@ impl Bridge {
         let route = d.top_or_mounting_arg().cloned().unwrap_or(AppArg::Home);
         let route = &route;
         if wears_tab_bar(route) {
+            self.chrome.set_find(d.top_screen().and_then(|screen| screen.find()));
             if let Some(io) = &self.home_io {
                 refresh_chrome(&mut self.chrome, &self.measure, self.directory.view(),
                     Some((&io.profile, &io.preferences)));
@@ -2551,19 +2552,28 @@ impl Rig<AppHost> for Bridge {
     /// The chip's DRAWN rect: `chip_cap` at the strip's live unfurl and the captured name's width,
     /// through the host page's tuck (`presented`), exactly what [`Bridge::draw_chrome`] draws.
     fn bar_member_rect(&self, elem: u32, presented: plx_ui::screen::NavPresentation) -> Option<plx_ui::Rect> {
-        (elem == plx_ui::widgets::TAB_KEY_CHIP).then(|| {
-            let chrome = self.chrome.read(self.strip.chip_expand_pos());
-            presented.chrome_rect(plx_ui::widgets::chip_cap(chrome.chip_expand.clamp(0.0, 1.0), chrome.profile.name_w))
-        })
+        if elem != plx_ui::widgets::TAB_KEY_CHIP {
+            return self.chrome.glyph(elem, self.strip.scroll_pos()).map(|(rect, _)| presented.chrome_rect(rect));
+        }
+        let chrome = self.chrome.read(self.strip.chip_expand_pos());
+        Some(presented.chrome_rect(plx_ui::widgets::chip_cap(chrome.chip_expand.clamp(0.0, 1.0), chrome.profile.name_w)))
     }
     /// The account menu's chip lift (the dispatcher's `Z::OPENER` pass): the SAME captured profile and
     /// unfurl [`Bridge::draw_chrome`] used, on the same painter (the host page's tuck, alpha and
     /// lift), over the stack's frozen ground. The material is this frame's tab face from `GlassPlan`.
     fn lift_bar_member(&mut self, elem: u32, presented: plx_ui::screen::NavPresentation,
         material: Option<plx_gfx::gfx::GlassFace>, ground: &plx_ui::underlay::UnderlayField) {
-        if elem != plx_ui::widgets::TAB_KEY_CHIP { return; }
-        let chrome = self.chrome.read(self.strip.chip_expand_pos());
         let p = plx_ui::Painter::root().alpha(presented.chrome_alpha).translate(0.0, -presented.chrome_lift);
+        if elem != plx_ui::widgets::TAB_KEY_CHIP {
+            // A mark of the right pill: the lit capsule the focus gave it and its glyph, inked dark
+            // on it, painted over the dim until the panel takes it over.
+            if let Some((rect, icon)) = self.chrome.glyph(elem, self.strip.scroll_pos()) {
+                p.rrect(rect, rect.h * 0.5, rect.h * 0.5, plx_ui::page_header::OPENER_FILL);
+                plx_ui::widgets::draw_strip_glyph(p, icon, rect);
+            }
+            return;
+        }
+        let chrome = self.chrome.read(self.strip.chip_expand_pos());
         plx_ui::widgets::lift_profile_chip(p, chrome.profile, chrome.chip_expand, material, ground);
     }
     fn page_alpha(&self) -> f32 { plx_ui::nav::page_alpha() }
@@ -3768,6 +3778,15 @@ pub(crate) fn open_account_menu(d: &mut Dispatcher<AppHost>) {
     }
     d.nav.next_style = Style::Sheet;
     d.request(MachineId::Nav, NavOp::Present(AppArg::AccountMenu));
+}
+
+/// Present the Refine and Moods panel (a compact menu hung off its glyph in the top-right pill).
+pub(crate) fn open_find_menu(d: &mut Dispatcher<AppHost>, arg: plx_screens::registry::find::FindMenuArg) {
+    if surface_up(d, |a| matches!(a, AppArg::FindMenu(_))) {
+        return;
+    }
+    d.nav.next_style = Style::Compact;
+    d.request(MachineId::Nav, NavOp::Present(AppArg::FindMenu(arg)));
 }
 
 /// Is the profile menu up (any phase)?

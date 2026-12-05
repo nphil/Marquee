@@ -46,13 +46,13 @@ fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
     let head = screen.head(f.cx.measure);
     let pop = screen.pop.scale_with(0, f.press.scale);
     head.row().draw(p, -at, &screen.capsules, pop, screen.lifted());
-    if screen.editing && !screen.theme_editing() && screen.blink_us < BLINK_US {
+    if screen.editing && screen.blink_us < BLINK_US {
         if let (Some(x), Some(plate)) = (head.caret_x(), head.plate(FIELD)) {
             let ink = if f.cx.focus.current == Some(screen.key(FIELD)) { plx_ui::ACCENT_INK } else { theme::TEXT_PRIMARY };
             caret(p, Rect::new(x, plate.y + at, 0.0, plate.h), 0.0, ink);
         }
     }
-    for elem in [FIELD, REFINE, MOODS, UNDO, SORT] {
+    for elem in [FIELD, CLEAR, UNDO, SORT] {
         if screen.head_has(elem) {
             stop(screen, f, p, elem);
         }
