@@ -147,6 +147,12 @@ impl Owed {
     fn invalidate(&mut self, sid: ServerId) {
         push_unique(&mut self.invalidate, sid);
     }
+    /// The server's lists moved: its Home source, its section shelves and its grids.
+    fn lists_moved(&mut self, sid: ServerId) {
+        self.refetch(sid);
+        self.invalidate(sid);
+        push_unique(&mut self.listings, sid);
+    }
 }
 
 /// What a server's library changes owe the Watchlist for one kind, not yet spent.
@@ -267,10 +273,13 @@ impl NotifyMap {
     }
 }
 
-fn watch_kind(kind: LibraryKind) -> WatchKind {
+/// The Watchlist's kind of an entry. An episode names no Watchlist title: it moves the lists
+/// only.
+fn watch_kind(kind: LibraryKind) -> Option<WatchKind> {
     match kind {
-        LibraryKind::Movie => WatchKind::Movie,
-        LibraryKind::Show => WatchKind::Show,
+        LibraryKind::Movie => Some(WatchKind::Movie),
+        LibraryKind::Show => Some(WatchKind::Show),
+        LibraryKind::Episode => None,
     }
 }
 
@@ -374,11 +383,10 @@ impl Stores {
         }
         for library in &out.library {
             self.owe_library(library);
-            // The server's lists moved: its Home source, its section shelves and its grids.
-            let owed = &mut self.notify_map.owed;
-            owed.refetch(library.sid);
-            owed.invalidate(library.sid);
-            push_unique(&mut owed.listings, library.sid);
+            self.notify_map.owed.lists_moved(library.sid);
+        }
+        for sid in &out.refresh {
+            self.notify_map.owed.lists_moved(*sid);
         }
         if !out.plays.is_empty() {
             let mut changed = Transitions::default();
@@ -415,6 +423,12 @@ impl Stores {
         self.spend_notify_owed(shown, directory, clients)
     }
 
+    /// The server's lists (Home source, section shelves, grids) are owed one read, spent like a
+    /// library change's, outside the Watchlist.
+    pub fn owe_lists(&mut self, sid: ServerId) {
+        self.notify_map.owed.lists_moved(sid);
+    }
+
     /// Note what a server's finished creates and deletes owe the Watchlist. Counts only are logged:
     /// an item names a title in somebody's library.
     fn owe_library(&mut self, library: &NotifyLibrary) {
@@ -430,7 +444,13 @@ impl Stores {
             .then(|| self.watchlist.held_by_rk(sid));
         let (mut created, mut deleted) = (0, 0);
         for e in &library.entries {
-            let kind = watch_kind(e.kind);
+            let Some(kind) = watch_kind(e.kind) else {
+                match e.state {
+                    LibraryState::Created => created += 1,
+                    LibraryState::Deleted => deleted += 1,
+                }
+                continue;
+            };
             match e.state {
                 LibraryState::Created if !follow => created += 1,
                 LibraryState::Deleted if !follow => deleted += 1,

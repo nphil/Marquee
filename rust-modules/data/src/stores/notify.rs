@@ -290,6 +290,9 @@ pub struct NotifyOut {
     pub library: Vec<NotifyLibrary>,
     /// `(server, epoch)` for every server whose [`NotifyStore::resync_epoch`] moved this pump.
     pub resynced: Vec<(ServerId, u32)>,
+    /// Servers whose library may have changed while the feed was closed (the app was in the
+    /// background): their lists are owed one read, once, after the foreground.
+    pub refresh: Vec<ServerId>,
 }
 
 /// A server's finished movie and show creates and deletes (never empty).
@@ -314,6 +317,9 @@ pub struct NotifyStore {
     seen: (u32, u32),
     frame: u64,
     suspended: bool,
+    /// The foreground came back: the servers' lists are owed one read, handed out by the next pump
+    /// that has a server to name.
+    refresh_owed: bool,
     /// May this client's token ride its origin now? Production: the grant authority's live answer.
     gate: fn(&plx_plex::plex::Client) -> bool,
 }
@@ -332,7 +338,7 @@ impl Drop for NotifyStore {
 
 impl NotifyStore {
     fn new(enabled: bool, connector: Box<dyn Connector>) -> Self {
-        Self { enabled, connector, conns: Vec::new(), resync: Vec::new(), seen: (0, 0), frame: 0, suspended: false, gate: plx_plex::plex::Client::credential_transport_open }
+        Self { enabled, connector, conns: Vec::new(), resync: Vec::new(), seen: (0, 0), frame: 0, suspended: false, refresh_owed: false, gate: plx_plex::plex::Client::credential_transport_open }
     }
 
     /// A store with `connector` and the enable rule overridden: the only way a test runs one.
@@ -369,6 +375,10 @@ impl NotifyStore {
             return out;
         }
         self.sync_roster();
+        if self.refresh_owed && !self.suspended && !armed && !self.conns.is_empty() {
+            self.refresh_owed = false;
+            out.refresh = self.conns.iter().map(|c| c.sid).collect();
+        }
         let frame = self.frame;
         let Self { conns, connector, resync, suspended, gate, .. } = self;
         for conn in conns.iter_mut() {
@@ -483,6 +493,7 @@ impl NotifyStore {
     pub fn resume(&mut self) {
         plx_base::eventlog::log(&format!("notify: resume conns={}", self.conns.len()));
         self.suspended = false;
+        self.refresh_owed = true;
         for conn in &mut self.conns {
             if matches!(conn.state, State::Backoff { .. }) {
                 conn.state = State::Idle;
@@ -512,6 +523,7 @@ impl NotifyStore {
         self.conns.clear();
         self.resync.clear();
         self.seen = (0, 0);
+        self.refresh_owed = false;
     }
 }
 

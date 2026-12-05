@@ -42,6 +42,32 @@ luna://com.webos.applicationManager/launch
   ceiling passes, the link is dropped with `deeplink: not opened, rk=… (engine busy)`.
 - The debug flavour's id is `com.beb.plxnative.debug`; the contract is the same.
 
+## "Ready to watch" links
+
+LumaTV's "Ready to watch" toast launches Marquee with a second shape, under `open`:
+
+```text
+{"open":{"plex":{"ratingKey":"12345"},"tmdb":603,"kind":"movie","from":"lumatv-ready"}}
+```
+
+| Key | | Meaning |
+| --- | --- | --- |
+| `from` | required | Exactly `lumatv-ready`. An `open` object without it is not this contract and is ignored. |
+| `plex.ratingKey` | optional | The library item, digits only. Used when present. |
+| `tmdb` | with `kind` | A positive integer. The fallback when there is no key, or the library does not return it. |
+| `kind` | with `tmdb` | `movie` or `show`. |
+
+- One of the key or the `tmdb` and `kind` pair must be there. A field present but of the wrong shape
+  makes the whole link malformed: nothing opens, and the event log says so. A `plex` object under the
+  launch's own `plex` key keeps the contract above.
+- The library is refreshed first, so a title that was just added is present.
+- The page opens ON TOP of wherever the app was (a cold launch has only Home underneath), so BACK
+  returns there. Playback is ended first, as above. It opens the library item for the key; with no
+  key it opens the library's page for a title it has been seen to take, and otherwise the title's
+  Discover page, which turns into the library page once the library reports the title. A key the
+  server does not return opens the Discover page too. With Requests off and no library item, nothing
+  opens and the event log says so.
+
 ## A launch while the app runs
 
 SAM hands a cold start's parameters to the process as `argv[1]`. Launched again while it runs, SAM
@@ -53,7 +79,7 @@ name is already taken in the process, and `LSCallFromApplication` is refused as 
 Instead, `app::boot::tap_relaunch_payloads` wraps the pointer slot LG's SDL reads each reply's
 payload through (`HELPER_HLunaServiceMessage`, exported by its `libSDL2` and filled in `SDL_Init`).
 A relaunch payload is passed to the link code and returned unchanged, so SDL still raises the
-window. The link then replaces wherever the app was, with Home underneath. A relaunch without a
+window. The link then replaces wherever the app was, with Home underneath (a "ready to watch" link opens over it instead). A relaunch without a
 `plex` object leaves the app where it is, and does not displace a link that no frame has taken yet. The tap is installed only where the slot holds the
 address of libhelpers' `HLunaServiceMessage`; anywhere else it is not installed and the event log
 says so, so a warm link works only where the guarded tap installs. Measured on webOS 9.2.2 (LG C2): links opened from Home

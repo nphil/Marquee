@@ -1646,7 +1646,7 @@ capture): the community-documented state 9 is kept as the delete value and is UN
 of the delete frame.
 
 The parser keeps an entry only when `itemID`, `type` and `state` are present (numbers as numbers or
-numeric strings), `type` is 1 or 2, the `identifier`, when present, is the library plugin's and
+numeric strings), `type` is 1, 2 or 4 (a season's own frames are dropped, its episodes' are kept), the `identifier`, when present, is the library plugin's and
 `state` is 5 with neither `metadataState` nor `mediaState` (created) or 9 (deleted, UNVERIFIED); every
 other frame is dropped. The community `NotificationContainer` envelope with an array is still read.
 An `itemID` is the item's `ratingKey` on that server, not a guid. The fixtures

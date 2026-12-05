@@ -154,6 +154,11 @@ impl RequestsScreen {
             changed = true;
         }
         changed |= self.release_kept();
+        let owned = plx_plex::plex::owned::generation();
+        if owned != self.owned_seen {
+            self.owned_seen = owned;
+            changed |= self.apply_owned();
+        }
         if self.undo.as_ref().is_some_and(|u| tick.ms.wrapping_sub(u.since) >= taste::UNDO_MS) {
             self.undo = None;
             self.relabel();

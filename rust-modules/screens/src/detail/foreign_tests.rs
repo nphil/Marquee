@@ -116,6 +116,45 @@ fn a_title_the_library_holds_is_replaced_by_the_librarys_page_once() {
     clear();
 }
 
+/// The import table is process-wide: a title put in it is taken out again, however the test ends.
+struct Imported(ServerId, &'static str);
+
+impl Drop for Imported {
+    fn drop(&mut self) {
+        plx_plex::plex::owned::forget(self.0, self.1);
+    }
+}
+
+#[test]
+fn a_title_that_finishes_importing_while_its_page_is_open_flips_to_the_librarys_page_once() {
+    let _guard = plx_base::testlock::serial();
+    let (mut screen, _) = opened(movie(Have::Processing));
+    assert!(content(&tick(&mut screen, 32)).is_empty(), "nothing is imported yet: the page stays");
+
+    let sid = ServerId::from_raw(3);
+    let _imported = Imported(sid, "88");
+    assert!(plx_plex::plex::owned::note(Kind::Movie, TMDB, sid, "88", true));
+    let fx = tick(&mut screen, 48);
+    assert!(matches!(content(&fx).as_slice(), [ContentReq::Replace(ContentArg::Detail { sid: s, rk })] if *s == sid && rk == "88"),
+        "the Download pill gives way to the library's page, where Play is");
+    assert!(content(&tick(&mut screen, 64)).is_empty(), "the swap is asked once");
+    clear();
+}
+
+#[test]
+fn a_covered_page_is_not_swapped_until_it_is_on_screen_again() {
+    let _guard = plx_base::testlock::serial();
+    let (mut screen, _) = opened(movie(Have::Processing));
+    screen.foreign.as_mut().unwrap().hide();
+    let sid = ServerId::from_raw(3);
+    let _imported = Imported(sid, "89");
+    plx_plex::plex::owned::note(Kind::Movie, TMDB, sid, "89", true);
+    assert!(content(&tick(&mut screen, 32)).is_empty(), "the page above is not disturbed");
+    screen.foreign.as_mut().unwrap().show(40);
+    assert!(matches!(content(&tick(&mut screen, 48)).as_slice(), [ContentReq::Replace(ContentArg::Detail { rk, .. })] if rk == "89"));
+    clear();
+}
+
 #[test]
 fn a_title_the_library_lacks_reads_as_a_library_page_without_library_rows() {
     let _guard = plx_base::testlock::serial();

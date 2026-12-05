@@ -58,6 +58,8 @@ pub mod seerr;
 /// What the Requests page shows before Seerr answers: the last answers, held in memory and on
 /// disk, refreshed in the background.
 pub mod seerr_cache;
+/// Titles the library holds that Seerr has not caught up with, from the server's own feed.
+pub mod owned;
 /// MDBList's HTTP API (Settings > Integrations > MDBList): the IMDb, Rotten Tomatoes and Metacritic
 /// scores of a title, and the lists a viewer follows. A third-party service reached with the key the
 /// viewer typed.

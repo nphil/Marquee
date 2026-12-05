@@ -309,6 +309,8 @@ pub struct RequestsScreen {
     now_ms: u32,
     /// The poster focus rested on at the last frame: what a history that lands now must not move.
     seen_focus: Option<u32>,
+    /// The [`owned`](plx_plex::plex::owned) generation the cards were last raised to.
+    owned_seen: u32,
     scores: taste::ScoreBook,
     /// The poster focus rested on, and when.
     score_wait: Option<(u32, u32)>,
@@ -369,6 +371,7 @@ impl RequestsScreen {
             undo: None,
             now_ms: 0,
             seen_focus: None,
+            owned_seen: plx_plex::plex::owned::generation(),
             scores: Default::default(),
             score_wait: None,
             films: films::Films::new(Sort::Popular),
@@ -426,13 +429,32 @@ impl RequestsScreen {
             name: title.name.clone(),
             year: title.year.clone(),
             thumb: plx_plex::plex::seerr::tmdb_image(&title.poster, "w342"),
-            badge: badge.or_else(|| title.state.badge()),
+            badge: plx_plex::plex::owned::lift(title.kind, title.tmdb, badge.or_else(|| title.state.badge())),
             watched: false,
             rejected: false,
             tv_movie: title.tv_movie,
         };
         self.taste.mark(&mut card);
         card
+    }
+
+    /// Raise the badge of every held title the library has since been seen to hold (the server's
+    /// feed says so before Seerr's own scan does), and list the rows again. Focus and the page the
+    /// viewer is on stay where they are: only the badges change.
+    fn apply_owned(&mut self) -> bool {
+        let mut changed = false;
+        let rows = self.rows.iter_mut().chain(self.results.as_mut()).chain(std::iter::once(&mut self.films.row));
+        for card in rows.flat_map(|r| r.held.iter_mut()) {
+            let lifted = plx_plex::plex::owned::lift(card.kind, card.tmdb, card.badge);
+            if lifted != card.badge {
+                card.badge = lifted;
+                changed = true;
+            }
+        }
+        if changed {
+            self.relist_quiet();
+        }
+        changed
     }
 
     fn row_mut(&mut self, lane: Lane) -> Option<&mut Row> {

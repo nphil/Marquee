@@ -176,6 +176,18 @@ fn suspend_cancels_resume_reconnects() {
 }
 
 #[test]
+fn the_foreground_owes_each_server_one_read_of_its_lists_while_the_feed_was_closed() {
+    let mut r = rig();
+    assert!(r.pump().refresh.is_empty(), "nothing is owed at boot: the first reads follow the library as it is");
+    r.store.suspend();
+    r.store.resume();
+    assert_eq!(r.pump().refresh, [r.sid], "the library may have moved while the feed was closed");
+    assert!(r.pump().refresh.is_empty(), "owed once");
+    r.store.suspend();
+    assert!(r.pump().refresh.is_empty(), "nothing is owed while still in the background");
+}
+
+#[test]
 fn resume_forgives_a_backoff_but_not_a_park() {
     let mut r = rig();
     r.pump_n(1);

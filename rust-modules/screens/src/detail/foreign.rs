@@ -78,6 +78,10 @@ pub(super) struct Foreign {
     asked: bool,
     /// The page went to the library's own page for the title, once.
     routed: bool,
+    /// Where the library was seen to hold the title (the server's feed says so before Seerr does),
+    /// and the [`owned`](plx_plex::plex::owned) generation that was read at.
+    held: Option<(ServerId, String)>,
+    held_at: Option<u32>,
     /// A video was asked for and the app has not answered.
     launching: bool,
 }
@@ -130,6 +134,8 @@ impl Foreign {
             dirty: false,
             asked: false,
             routed: false,
+            held: None,
+            held_at: None,
             launching: false,
         }
     }
@@ -152,7 +158,21 @@ impl Foreign {
     }
     /// Where the library holds the title, when it does: the page is then the library's own.
     pub(super) fn owned(&self) -> Option<(ServerId, String)> {
-        self.page.as_ref().and_then(|p| p.plex.clone())
+        self.page.as_ref().and_then(|p| p.plex.clone()).or_else(|| self.held.clone().filter(|_| self.visible))
+    }
+
+    /// Ask the library's table of imports whether the title has arrived, only when it has changed
+    /// since this page last looked, and only while the page is the one on screen: a covered page
+    /// is not swapped from under the page above it.
+    fn watch_library(&mut self) {
+        if !self.visible {
+            return;
+        }
+        let gen = plx_plex::plex::owned::generation();
+        if self.held_at != Some(gen) {
+            self.held_at = Some(gen);
+            self.held = plx_plex::plex::owned::lookup(self.kind, self.tmdb);
+        }
     }
     pub(super) fn sheet(&self) -> &Sheet {
         &self.sheet
@@ -327,6 +347,7 @@ impl Foreign {
 
     pub(super) fn show(&mut self, now: u32) {
         self.visible = true;
+        self.held_at = None;
         self.tracker.show(now);
     }
 
@@ -405,6 +426,7 @@ impl Foreign {
     /// Frame work: the tracker's calls, the progress readout once a second, the fill and the sheet.
     /// Returns whether the page's `Detail` is stale and whether anything still moves.
     pub(super) fn tick<H: ContentLike>(&mut self, now: u32, dt: f32, fx: &mut Effects<'_, H>) -> (bool, bool) {
+        self.watch_library();
         if let Some(order) = self.tracker.advance(now) {
             self.ask(RequestsCmd::Progress { order, reply: self.reply.clone() }, fx);
         }

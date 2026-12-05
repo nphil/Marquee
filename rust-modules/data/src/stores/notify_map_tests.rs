@@ -718,6 +718,28 @@ fn a_library_change_moves_the_servers_lists_and_reads_no_item() {
     assert!(pending(&stores).is_empty(), "no per-item read-back");
 }
 
+#[test]
+fn an_imported_episode_moves_the_lists_and_asks_the_watchlist_nothing() {
+    let _g = plx_base::testlock::serial();
+    let (mut stores, script, sid) = watchlist_of_three();
+    let episode = change(LibraryKind::Episode, LibraryState::Created, "40");
+    let spent = map(&mut stores, &library(sid, vec![episode]), &[]);
+    assert_eq!((spent.refetched, spent.invalidated, spent.relisted), (vec![sid], vec![sid], vec![sid]));
+    assert!(script.asked().is_empty(), "an episode is no Watchlist title");
+    assert!(stores.notify_owed_for_test().is_empty());
+}
+
+#[test]
+fn the_foreground_after_a_closed_feed_moves_every_named_servers_lists_once() {
+    let _g = plx_base::testlock::serial();
+    let mut stores = Stores::default();
+    let out = NotifyOut { refresh: vec![SID], ..Default::default() };
+    let spent = map(&mut stores, &out, &[]);
+    assert_eq!((spent.refetched, spent.invalidated, spent.relisted), (vec![SID], vec![SID], vec![SID]));
+    let again = map(&mut stores, &NotifyOut::default(), &[]);
+    assert!(again.relisted.is_empty() && again.refetched.is_empty(), "spent once");
+}
+
 /// The quiet refetch is a Hubs step, and a Hubs step settles the launches the runner refused since the
 /// last one: its refreshes are part of what the pass spent, not dropped.
 #[test]

@@ -228,6 +228,105 @@ fn run(job: SeerrJob, reply: Sender<RequestsReply>) {
     }
 }
 
+/// What waits to be read back as titles: a library item the server's feed finished importing, or
+/// (`None`) the server's most recent additions.
+static IMPORTED: Mutex<Vec<(ServerId, Option<String>)>> = Mutex::new(Vec::new());
+static IMPORT_WORKER: AtomicBool = AtomicBool::new(false);
+/// Entries waiting at once; a feed that outruns the reads loses the newest, and Seerr's own scan
+/// still reports those.
+const IMPORTED_MAX: usize = 64;
+
+fn imported() -> std::sync::MutexGuard<'static, Vec<(ServerId, Option<String>)>> {
+    IMPORTED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn start_import_worker() {
+    if !IMPORT_WORKER.swap(true, Ordering::AcqRel) && !plx_base::task::spawn_small("imported", import_drain) {
+        IMPORT_WORKER.store(false, Ordering::Release);
+        imported().clear();
+    }
+}
+
+fn requests_on() -> bool {
+    plx_plex::plex::session::peek().seerr().is_ready()
+}
+
+/// What a server's feed said about its library this frame. A drop is forgotten at once; a finished
+/// create is read back, off the frame loop, as the title it belongs to, so the Requests page and a
+/// Discover title's page show it as available before Seerr's own library scan has. Nothing is read
+/// while Requests is off: no page would show it.
+pub(super) fn library_changed(sid: ServerId, entries: &[plx_plex::plex::notify::LibraryEntry]) {
+    use plx_plex::plex::notify::LibraryState;
+    let on = requests_on();
+    let mut queue = imported();
+    for e in entries {
+        let waiting = |q: &Vec<(ServerId, Option<String>)>| q.iter().any(|(s, k)| *s == sid && k.as_deref() == Some(&e.item_id));
+        match e.state {
+            LibraryState::Deleted => plx_plex::plex::owned::forget(sid, &e.item_id),
+            LibraryState::Created if on && queue.len() < IMPORTED_MAX && !waiting(&queue) => queue.push((sid, Some(e.item_id.clone()))),
+            LibraryState::Created => {}
+        }
+    }
+    let any = !queue.is_empty();
+    drop(queue);
+    if any {
+        start_import_worker();
+    }
+}
+
+/// Read what `sid` added most recently, once: the feed was closed (the app was in the background) or
+/// a launch names a title and the library may have it already.
+pub(super) fn scan_recent(sid: ServerId) {
+    {
+        let mut queue = imported();
+        if queue.iter().any(|(s, k)| *s == sid && k.is_none()) {
+            return;
+        }
+        queue.push((sid, None));
+    }
+    start_import_worker();
+}
+
+/// The foreground after a closed feed: with Requests on, what was added meanwhile is read back.
+pub(super) fn foregrounded(sids: &[ServerId]) {
+    if requests_on() {
+        for sid in sids {
+            scan_recent(*sid);
+        }
+    }
+}
+
+fn import_drain() {
+    loop {
+        let batch = std::mem::take(&mut *imported());
+        let mut news = false;
+        let mut sids: Vec<ServerId> = Vec::new();
+        for (sid, _) in &batch {
+            if !sids.contains(sid) {
+                sids.push(*sid);
+            }
+        }
+        for sid in sids {
+            let Some(client) = plx_plex::plex::client_for(sid) else { continue };
+            let ids: Vec<String> = batch.iter().filter(|(s, _)| *s == sid).filter_map(|(_, k)| k.clone()).collect();
+            let mut titles = plx_plex::plex::owned::resolve(client, &ids);
+            if batch.iter().any(|(s, k)| *s == sid && k.is_none()) {
+                titles.extend(plx_plex::plex::owned::resolve_recent(client));
+            }
+            for t in titles {
+                news |= plx_plex::plex::owned::note(t.kind, t.tmdb, sid, &t.rk, t.whole);
+            }
+        }
+        if news {
+            plx_machine::idle::invalidate();
+        }
+        IMPORT_WORKER.store(false, Ordering::Release);
+        if imported().is_empty() || IMPORT_WORKER.swap(true, Ordering::AcqRel) {
+            return;
+        }
+    }
+}
+
 fn say(reply: &Sender<RequestsReply>, answer: RequestsReply) {
     let _ = reply.send(answer);
     plx_machine::idle::invalidate();

@@ -81,6 +81,35 @@ fn a_poster_shows_the_state_seerr_gives_it_or_the_one_of_a_request() {
 }
 
 #[test]
+fn a_poster_turns_available_when_the_library_gets_the_title_and_no_poster_moves() {
+    let sid = plx_plex::plex::ServerId::UNSET;
+    let (held, other) = (930_001, 930_002);
+    let mut h = Harness::new(vec![]);
+    let mut asked = title(held);
+    asked.state = MediaState { have: Have::Processing, downloading: true };
+    h.screen.receive(RequestsReply::Shelf {
+        shelf: Discover::Trending,
+        page: 1,
+        result: Ok(Page { items: vec![asked, title(other)], page: 1, pages: 1 }),
+    });
+    let elems: Vec<u32> = row_of(&h, Lane::Trending).cards.iter().map(|c| c.elem).collect();
+    h.tick_at(16);
+    assert_eq!(row_of(&h, Lane::Trending).cards[0].badge, Some(Badge::Downloading), "nothing imported: the poster is as it was");
+
+    plx_plex::plex::owned::note(Kind::Movie, held, sid, "930", true);
+    let rev = h.screen.rev;
+    h.tick_at(32);
+    let row = row_of(&h, Lane::Trending);
+    assert_eq!(row.cards.iter().map(|c| c.badge).collect::<Vec<_>>(), [Some(Badge::Available), None]);
+    assert_eq!(row.cards.iter().map(|c| c.elem).collect::<Vec<_>>(), elems, "focus on any poster stays");
+    assert!(h.screen.rev != rev, "and the page redraws");
+    let rev = h.screen.rev;
+    h.tick_at(48);
+    assert_eq!(h.screen.rev, rev, "a frame with nothing new changes nothing");
+    plx_plex::plex::owned::forget(sid, "930");
+}
+
+#[test]
 fn an_answer_that_repeats_the_row_changes_nothing_and_leaves_a_page_in_flight_alone() {
     let mut h = Harness::new(vec![]);
     assert!(h.screen.receive(shelf(Discover::Movies, 1, 3, &[1, 2])), "the first landing is a change");

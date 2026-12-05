@@ -337,6 +337,9 @@ pub(crate) struct MenuPlayAwait {
     /// A miss logs and leaves the stack as it is instead of opening the page: a launch link's key
     /// came from outside the app, so a page for it may not exist (`app::deeplink`).
     stay_on_miss: bool,
+    /// A launch's title by TMDB id: when the item is not returned, the Discover title page opens
+    /// instead (the library may not hold it yet).
+    fallback: Option<(plx_plex::plex::seerr::Kind, u32)>,
 }
 
 /// Which asynchronous load a [`MenuPlayAwait`] is waiting on. Both phases are polled by the one
@@ -359,13 +362,16 @@ impl MenuPlayAwait {
     fn new(sid: plx_plex::plex::ServerId, expect: String, season_index: Option<i64>, hud_ms: u32, now: u32) -> Self {
         Self {
             sid, expect, season_index, hud_ms, deadline: now.wrapping_add(12_000), phase: MenuPlayPhase::Detail,
-            open: false, stay_on_miss: false,
+            open: false, stay_on_miss: false, fallback: None,
         }
     }
 
     /// The wait for a launch link's item (`app::deeplink`), its detail request just issued.
-    pub(crate) fn for_link(sid: plx_plex::plex::ServerId, rk: String, open: bool, now: u32) -> Self {
-        Self { open, stay_on_miss: true, ..Self::new(sid, rk, None, plx_screens::player::input::HUD_LINGER_MS, now) }
+    pub(crate) fn for_link(
+        sid: plx_plex::plex::ServerId, rk: String, open: bool,
+        fallback: Option<(plx_plex::plex::seerr::Kind, u32)>, now: u32,
+    ) -> Self {
+        Self { open, stay_on_miss: true, fallback, ..Self::new(sid, rk, None, plx_screens::player::input::HUD_LINGER_MS, now) }
     }
 }
 
@@ -512,7 +518,7 @@ pub(crate) unsafe fn menu_play_tick(
     let Some(wait) = menu_play_await.clone() else {
         return;
     };
-    let MenuPlayAwait { sid, ref expect, season_index, hud_ms, deadline, phase, open, stay_on_miss } = wait;
+    let MenuPlayAwait { sid, ref expect, season_index, hud_ms, deadline, phase, open, stay_on_miss, fallback } = wait;
     // Something else already moved the app onto the player this frame (a different press, an
     // auto-advance) — the wait is moot and must not fire a second Play on top of it.
     if super::bridge::player(pages).is_some() {
@@ -568,8 +574,14 @@ pub(crate) unsafe fn menu_play_tick(
         }
         *menu_play_await = None;
         if stay_on_miss {
-            plx_base::eventlog::log(&format!(
-                "deeplink: not opened, rk={expect} ({})", if settled { "not returned" } else { "timed out" }));
+            let why = if settled { "not returned" } else { "timed out" };
+            if let Some((kind, tmdb)) = fallback {
+                plx_base::eventlog::log(&format!("deeplink: rk={expect} {why}, opening the title page"));
+                super::bridge::nav_push(pages, plx_screens::registry::AppArg::Content(
+                    plx_screens::registry::ContentArg::RequestTitle { kind, tmdb }));
+            } else {
+                plx_base::eventlog::log(&format!("deeplink: not opened, rk={expect} ({why})"));
+            }
             return;
         }
         // nothing playable / load failed — land on the page, through the transition. `season:

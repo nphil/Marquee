@@ -2116,7 +2116,7 @@ fn did_foreground_with_link(app: &mut App) -> ForegroundActivation {
             repause_at: &mut app.repause_at,
         },
     );
-    super::deeplink::perform(out, &mut app.pages, &mut app.menu_play_await, now);
+    super::deeplink::perform(out, &mut app.pages, &mut app.bridge, &mut app.menu_play_await, now);
     activation
 }
 
@@ -3058,7 +3058,7 @@ pub(crate) unsafe fn update(app: &mut App, fr: &mut Frame) {
         // failure, or the ceiling) says the wait is over. A title the launch asked for
         // (`deeplink`) arms the same wait once Home is up.
         let stands = link_session_stands(app);
-        super::deeplink::frame(&mut app.pages, &mut app.deeplink, &mut app.menu_play_await,
+        super::deeplink::frame(&mut app.pages, &mut app.bridge, &mut app.deeplink, &mut app.menu_play_await,
             app.window_activity.allow_present(true), stands, fr.now);
         if app.menu_play_await.is_some() {
             menu_play_tick(&mut app.player.session, &mut app.adapters.player,

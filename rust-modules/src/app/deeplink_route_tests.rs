@@ -95,7 +95,7 @@ impl Rig {
                 let _frame = plx_base::task::FrameScope::enter();
                 self.bridge.metadata_pump_detail();
                 let now = tick(self.i).ms;
-                deeplink::frame(&mut self.d, &mut self.link, &mut self.wait, true, false, now);
+                deeplink::frame(&mut self.d, &mut self.bridge, &mut self.link, &mut self.wait, true, false, now);
                 unsafe {
                     input::menu_play_tick(&mut self.ps, &mut self.pa, &mut self.d, &mut self.bridge,
                         &mut self.wait, now);
@@ -147,6 +147,54 @@ fn a_link_lands_on_its_detail_page_with_home_alone_behind_it() {
         AppArg::Home,
         AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: KNOWN.into() }),
     ], "want [Home, Detail({KNOWN})], have {} entries", rig.stack().len());
+    plx_plex::plex::reset_servers_for_test();
+}
+
+fn ready_payload(rk: &str) -> String {
+    format!(r#"{{"event":"relaunch","parameters":{{"open":{{"plex":{{"ratingKey":"{rk}"}},"tmdb":603,"kind":"movie","from":"lumatv-ready"}}}}}}"#)
+}
+
+/// A toast's link lands over the page the viewer was on, so Back goes back to it.
+#[test]
+fn a_ready_link_lands_over_the_page_the_viewer_was_on() {
+    let mut rig = Rig::new(AppArg::Home);
+    open_detail(&mut rig.d, &mut rig.bridge, rig.sid, "other", None, None);
+    frame(&mut rig.d, &mut rig.bridge, AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: "other".into() }),
+        tick(rig.i), vec![]);
+    assert_eq!(rig.stack().len(), 2);
+
+    plx_platform::tv::launch::offer(&ready_payload(KNOWN));
+    rig.run();
+    assert!(rig.stack() == vec![
+        AppArg::Home,
+        AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: "other".into() }),
+        AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: KNOWN.into() }),
+    ], "want [Home, Detail(other), Detail({KNOWN})], have {} entries", rig.stack().len());
+    plx_plex::plex::reset_servers_for_test();
+}
+
+/// A cold launch from the toast has only Home underneath.
+#[test]
+fn a_ready_link_on_a_cold_launch_has_home_underneath() {
+    let mut rig = Rig::new(AppArg::Home);
+    plx_platform::tv::launch::offer(&ready_payload(KNOWN));
+    rig.run();
+    assert!(rig.stack() == vec![
+        AppArg::Home,
+        AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: KNOWN.into() }),
+    ]);
+    plx_plex::plex::reset_servers_for_test();
+}
+
+/// A payload that claims to be a toast's but is malformed opens nothing and moves nothing.
+#[test]
+fn a_malformed_ready_link_changes_nothing() {
+    let mut rig = Rig::new(AppArg::Home);
+    plx_platform::tv::launch::offer(&format!(
+        r#"{{"parameters":{{"open":{{"plex":{{"ratingKey":"{KNOWN}"}},"tmdb":0,"kind":"movie","from":"lumatv-ready"}}}}}}"#));
+    rig.frames(30);
+    assert!(rig.stack() == vec![AppArg::Home]);
+    assert!(rig.bridge.metadata_view().detail_request_status(rig.sid, KNOWN).is_none(), "nothing was asked for");
     plx_plex::plex::reset_servers_for_test();
 }
 

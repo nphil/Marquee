@@ -1908,6 +1908,10 @@ impl Bridge {
             plx_base::eventlog::log(&format!(
                 "notify: refetched {} source(s) invalidated {} server(s)", spent.refetched.len(), spent.invalidated.len()));
         }
+        for library in &out.library {
+            requests::library_changed(library.sid, &library.entries);
+        }
+        requests::foregrounded(&out.refresh);
         for plays in &out.plays {
             plx_base::eventlog::log(&format!("notify: sid={} sessions={}", plays.sid.raw(), plays.sessions.len()));
         }
@@ -1915,6 +1919,13 @@ impl Bridge {
             plx_base::eventlog::log(&format!("notify: sid={} resync epoch={epoch}", sid.raw()));
         }
         (!out.resynced.is_empty(), std::mem::take(&mut spent.endpoints))
+    }
+
+    /// A launch names a title the library may have just been given: its lists are owed one read and
+    /// what the server added last is read back as titles (`Stores::owe_lists`).
+    pub(crate) fn refresh_library(&mut self, sid: plx_plex::plex::ServerId) {
+        self.stores.owe_lists(sid);
+        requests::scan_recent(sid);
     }
 
     /// WILL background: the feed's connections are cancelled now and stay closed until resume.

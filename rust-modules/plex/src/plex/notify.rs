@@ -155,12 +155,15 @@ pub struct PlaySession {
     pub state: PlayState,
 }
 
-/// What kind of library item a `timeline` entry names. Only the two kinds the Watchlist matches
-/// by guid are kept; every other type (episodes, music, photos) is dropped by [`classify`].
+/// What kind of library item a `timeline` entry names. Movies and shows are what the Watchlist
+/// matches by guid. An episode is kept too: one imported into a show the library already holds
+/// finishes as an episode, and the lists and the Discover availability follow it. Seasons, music and
+/// photos are dropped by [`classify`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryKind {
     Movie,
     Show,
+    Episode,
 }
 
 /// A library item's lifecycle as a finished `timeline` entry reports it.
@@ -239,11 +242,12 @@ pub fn classify(frame: &SseFrame, own_client_id: &str) -> Notification {
 
 /// The `identifier` a library entry carries; another plugin's timeline (music, a channel) is not ours.
 const LIBRARY_IDENTIFIER: &str = "com.plexapp.plugins.library";
-/// `TimelineEntry.type` of a movie and of a show, and the `state` values of a processed item and of a
+/// `TimelineEntry.type` of a movie, a show and an episode, and the `state` values of a processed item and of a
 /// delete (UNVERIFIED, never captured). Every other state is scan progress. Captured states: 2, 3, 4
 /// and 5; a movie runs 5 (`metadataState` processing), 4 (loading), 5 (no `metadataState`).
 const TYPE_MOVIE: i64 = 1;
 const TYPE_SHOW: i64 = 2;
+const TYPE_EPISODE: i64 = 4;
 const STATE_PROCESSED: i64 = 5;
 const STATE_DELETED: i64 = 9;
 
@@ -268,6 +272,7 @@ fn library_entry(entry: &serde_json::Value) -> Option<LibraryEntry> {
     let kind = match whole(&entry["type"])? {
         TYPE_MOVIE => LibraryKind::Movie,
         TYPE_SHOW => LibraryKind::Show,
+        TYPE_EPISODE => LibraryKind::Episode,
         _ => return None,
     };
     let state = match whole(&entry["state"])? {
@@ -623,8 +628,12 @@ mod tests {
     }
 
     #[test]
-    fn seasons_episodes_and_music_tracks_are_dropped_whole() {
-        assert_eq!(kept(&fixtures::SEASON_AND_EPISODES), [], "type 3 and 4 never reach the Watchlist");
+    fn a_season_import_yields_its_episodes_only_and_music_tracks_are_dropped_whole() {
+        let episodes: Vec<_> = ["3002", "3003", "3004", "3005"]
+            .into_iter()
+            .map(|id| entry(id, LibraryKind::Episode, LibraryState::Created, Some("3")))
+            .collect();
+        assert_eq!(kept(&fixtures::SEASON_AND_EPISODES), episodes, "the season's own frames are never kept");
         assert_eq!(kept(&fixtures::MUSIC_TRACK), [], "type 10, analyzing or not");
         assert_eq!(timeline(fixtures::OTHER_PLUGIN), Notification::Ignored);
     }

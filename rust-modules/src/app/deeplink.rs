@@ -12,6 +12,11 @@
 //! - `action` (optional): `open` (the default) lands on the item's detail page; `play` starts it
 //!   where Resume would. Anything else is `open`.
 //! - Unknown keys are ignored. No `plex` object at all is an ordinary launch.
+//! - A second shape, LumaTV's "Ready to watch" toast (`parse_ready`): `{"open":{"plex":{"ratingKey":"12345"},
+//!   "tmdb":603,"kind":"movie","from":"lumatv-ready"}}`. The `ratingKey` is used when known and the TMDB
+//!   id is the fallback; a link of this shape refreshes the library first, opens the library item, or
+//!   the Discover title page when the library does not hold the title yet, and lands ON TOP of
+//!   wherever the app was, so Back returns there (a cold launch has only Home underneath).
 //! - A launch while the app runs carries the link too, where LG's SDL lets the app read relaunch
 //!   payloads (`app::boot::tap_relaunch_payloads`, webOS 7.4 on); the page then replaces wherever
 //!   the app was. Elsewhere (webOS 4.x to 6.x) only a cold launch does, and a caller closes the app first
@@ -55,8 +60,9 @@
 //! reads no child's state. The landing itself plays through the shared play door
 //! (`content::clear_engine_for_play`) in `input::menu_play_tick`, bounded by the wait's deadline.
 use plx_machine::machine::{Fx, LogLine, MachineId, NavOp};
+use plx_plex::plex::seerr::Kind;
 use plx_plex::plex::ServerId;
-use plx_screens::registry::{AppArg, AppFx, PlayerReq};
+use plx_screens::registry::{AppArg, AppFx, ContentArg, PlayerReq};
 
 use super::bridge::AppHost;
 
@@ -64,11 +70,21 @@ use super::bridge::AppHost;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action { Open, Play }
 
+/// The title a "ready to watch" link names by its TMDB id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ready {
+    pub(crate) kind: Kind,
+    pub(crate) tmdb: u32,
+}
+
+/// What the launch asked to open: an item by `rk`, a "ready to watch" title (`ready`), or both,
+/// the `rk` first. One of the two is always there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Link {
     pub(crate) server: Option<String>,
-    pub(crate) rk: String,
+    pub(crate) rk: Option<String>,
     pub(crate) action: Action,
+    pub(crate) ready: Option<Ready>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,24 +99,75 @@ pub(crate) enum Parsed {
 /// Read a launch payload: SAM puts the caller's params under `parameters` in `argv[1]`.
 pub(crate) fn parse(raw: &str) -> Parsed {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else { return Parsed::None };
-    let Some(plex) = v.get("parameters").and_then(|p| p.get("plex")) else {
-        return Parsed::None;
+    let Some(params) = v.get("parameters") else { return Parsed::None };
+    let Some(plex) = params.get("plex") else {
+        return params.get("open").map_or(Parsed::None, parse_ready);
     };
-    let rk = match plex.get("ratingKey") {
-        Some(serde_json::Value::String(s)) => s.trim().to_owned(),
-        Some(serde_json::Value::Number(n)) if n.is_u64() => n.to_string(),
-        _ => return Parsed::Bad,
-    };
-    if rk.is_empty() || rk.len() > 20 || !rk.bytes().all(|b| b.is_ascii_digit()) {
-        return Parsed::Bad;
-    }
-    let server = plex.get("server").and_then(|s| s.as_str()).map(str::trim)
-        .filter(|s| !s.is_empty()).map(str::to_owned);
+    let Some(rk) = rating_key(plex.get("ratingKey")) else { return Parsed::Bad };
     let action = match plex.get("action").and_then(|a| a.as_str()) {
         Some("play") => Action::Play,
         _ => Action::Open,
     };
-    Parsed::Link(Link { server, rk, action })
+    Parsed::Link(Link { server: server_of(plex), rk: Some(rk), action, ready: None })
+}
+
+/// A `ratingKey`: a string or an unsigned number, digits only.
+fn rating_key(v: Option<&serde_json::Value>) -> Option<String> {
+    let rk = match v? {
+        serde_json::Value::String(s) => s.trim().to_owned(),
+        serde_json::Value::Number(n) if n.is_u64() => n.to_string(),
+        _ => return None,
+    };
+    (!rk.is_empty() && rk.len() <= 20 && rk.bytes().all(|b| b.is_ascii_digit())).then_some(rk)
+}
+
+fn server_of(plex: &serde_json::Value) -> Option<String> {
+    plex.get("server").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// The `from` a "ready to watch" link is stamped with.
+const READY_FROM: &str = "lumatv-ready";
+
+/// LumaTV's toast shape, the `open` object of the params. An `open` that is not from LumaTV's toast
+/// is somebody else's and not a link (`None`); one that claims to be, with any field of the wrong
+/// shape, is `Bad`: nothing opens. The item or the title must be named, the title by both its
+/// `tmdb` (a positive integer) and its `kind` (`movie` or `show`).
+fn parse_ready(open: &serde_json::Value) -> Parsed {
+    if open.get("from").and_then(|f| f.as_str()) != Some(READY_FROM) {
+        return Parsed::None;
+    }
+    let plex = open.get("plex");
+    let rk = match plex.and_then(|p| p.get("ratingKey")) {
+        None => None,
+        Some(v) => match rating_key(Some(v)) {
+            Some(rk) => Some(rk),
+            None => return Parsed::Bad,
+        },
+    };
+    let kind = match open.get("kind") {
+        None => None,
+        Some(serde_json::Value::String(k)) if k == "movie" => Some(Kind::Movie),
+        Some(serde_json::Value::String(k)) if k == "show" => Some(Kind::Tv),
+        Some(_) => return Parsed::Bad,
+    };
+    let tmdb = match open.get("tmdb") {
+        None => None,
+        Some(serde_json::Value::Number(n)) => match n.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0) {
+            Some(n) => Some(n),
+            None => return Parsed::Bad,
+        },
+        Some(_) => return Parsed::Bad,
+    };
+    let ready = match (kind, tmdb) {
+        (Some(kind), Some(tmdb)) => Some(Ready { kind, tmdb }),
+        (None, None) => None,
+        _ => return Parsed::Bad,
+    };
+    if rk.is_none() && ready.is_none() {
+        return Parsed::Bad;
+    }
+    let server = plex.and_then(server_of);
+    Parsed::Link(Link { server, rk, action: Action::Open, ready })
 }
 
 /// How long a link waits for its server to appear in the roster once Home is up: shared servers
@@ -124,6 +191,8 @@ pub(crate) trait LinkRoster {
     fn by_machine(&self, machine: &str) -> Option<ServerId>;
     /// The signed-in current server, once there is one.
     fn current(&self) -> Option<ServerId>;
+    /// Where the library is known to hold a title, by TMDB id.
+    fn held(&self, kind: Kind, tmdb: u32) -> Option<(ServerId, String)>;
 }
 
 /// Where the stack's root stands, as the link reads it.
@@ -151,6 +220,8 @@ pub(crate) struct LinkEnv<'a> {
     /// A playback session stands: a player page is up, a parked one awaits its restore, or an
     /// engine is live that is not a preview. See [`session_stands`].
     pub(crate) session_stands: bool,
+    /// Requests (Seerr) is on, so a Discover title page can open.
+    pub(crate) requests_on: bool,
     pub(crate) roster: &'a dyn LinkRoster,
 }
 
@@ -161,6 +232,10 @@ pub(crate) struct LinkOut {
     /// The wait that lands the item: `(server, ratingKey, open instead of play)`. `MenuPlayAwait`
     /// is an inline driver with no effect value, so this stays an app-loop write.
     pub(crate) arm: Option<(ServerId, String, bool)>,
+    /// The Discover title page the wait opens when the item it waits for is not returned.
+    pub(crate) fallback: Option<Ready>,
+    /// The server whose library a "ready to watch" link refreshes before it opens anything.
+    pub(crate) refresh: Option<ServerId>,
     /// This step emitted `PlayerReq::Exit`: the link is ending playback, so a DID foreground that
     /// is being composed with it must not restore the film (`ForegroundInput::DidForegroundSuperseded`).
     pub(crate) leaves_playback: bool,
@@ -188,6 +263,13 @@ fn expired(now: u32, deadline: u32) -> bool { now.wrapping_sub(deadline) < u32::
 
 fn log_line(line: impl Into<String>) -> Fx<AppHost> { Fx::Log(LogLine(line.into())) }
 
+#[cfg(test)]
+impl Link {
+    pub(crate) fn item(server: Option<&str>, rk: &str, action: Action) -> Self {
+        Self { server: server.map(str::to_owned), rk: Some(rk.to_owned()), action, ready: None }
+    }
+}
+
 impl DeepLink {
     /// One frame of the link. Pure: no IO, no globals; every line and request is returned.
     pub(crate) fn step(&mut self, event: LinkEvent, env: &LinkEnv) -> LinkOut {
@@ -198,9 +280,12 @@ impl DeepLink {
                 Parsed::None => {}
                 Parsed::Bad => out.fx.push(log_line("deeplink: not opened (bad ratingKey)")),
                 Parsed::Link(link) => {
-                    out.fx.push(log_line(format!(
-                        "deeplink: {:?} rk={} server={}", link.action, link.rk,
-                        if link.server.is_some() { "named" } else { "current" })));
+                    let server = if link.server.is_some() { "named" } else { "current" };
+                    out.fx.push(log_line(match link.ready {
+                        None => format!("deeplink: {:?} rk={} server={server}", link.action, link.rk.as_deref().unwrap_or("-")),
+                        Some(r) => format!(
+                            "deeplink: ready rk={} {}={} server={server}", link.rk.as_deref().unwrap_or("-"), r.kind.word(), r.tmdb),
+                    }));
                     self.0 = match std::mem::take(&mut self.0) {
                         // A newer link replaces the one on its way out; the Exit is not sent twice.
                         LinkState::Leaving { crossed_sign_in, leave_deadline, .. } =>
@@ -264,21 +349,45 @@ impl DeepLink {
         if env.surface_up {
             return out;
         }
-        // Home alone underneath, so BACK off the page lands there: unwind whatever stands above it
-        // and wait for that to settle before asking.
-        if !env.home_settled {
+        // A launch from a toast lands over wherever the viewer was, so BACK returns there; only a
+        // pending navigation is waited out. Any other link has Home alone underneath, so BACK off
+        // the page lands there: unwind whatever stands above it and wait for that to settle.
+        if link.ready.is_some() {
+            if env.nav_pending {
+                return out;
+            }
+        } else if !env.home_settled {
             if !env.nav_pending {
                 out.fx.push(Fx::Nav(NavOp::SelectTab(AppArg::Home)));
             }
             return out;
         }
         let LinkState::Waiting { link, .. } = std::mem::take(&mut self.0) else { return out };
-        out.fx.push(Fx::App(AppFx::Store(
-            plx_data::stores::StoreId::Metadata,
-            plx_data::stores::StoreCmd::Metadata(plx_data::stores::metadata::MetadataCmd::RequestDetail {
-                sid, rk: link.rk.clone() }),
-        )));
-        out.arm = Some((sid, link.rk, link.action == Action::Open));
+        let open = link.action == Action::Open;
+        let held = link.ready.and_then(|r| env.roster.held(r.kind, r.tmdb));
+        if link.ready.is_some() {
+            out.refresh = Some(sid);
+        }
+        let item = match (link.rk, held) {
+            (Some(rk), _) => Some((sid, rk)),
+            (None, held) => held,
+        };
+        match (item, link.ready) {
+            (Some((sid, rk)), ready) => {
+                out.fx.push(Fx::App(AppFx::Store(
+                    plx_data::stores::StoreId::Metadata,
+                    plx_data::stores::StoreCmd::Metadata(plx_data::stores::metadata::MetadataCmd::RequestDetail {
+                        sid, rk: rk.clone() }),
+                )));
+                out.arm = Some((sid, rk, open));
+                out.fallback = ready.filter(|_| env.requests_on);
+            }
+            (None, Some(ready)) if env.requests_on => {
+                out.fx.push(Fx::Nav(NavOp::Push(AppArg::Content(ContentArg::RequestTitle {
+                    kind: ready.kind, tmdb: ready.tmdb }))));
+            }
+            _ => out.fx.push(log_line("deeplink: not opened (the title is not in the library and Requests is off)")),
+        }
         out
     }
 
@@ -317,7 +426,7 @@ impl DeepLink {
 
     #[cfg(test)]
     fn leaving_rk(&self) -> Option<&str> {
-        match &self.0 { LinkState::Leaving { link, .. } => Some(&link.rk), _ => None }
+        match &self.0 { LinkState::Leaving { link, .. } => link.rk.as_deref(), _ => None }
     }
 
     #[cfg(test)]
@@ -338,6 +447,9 @@ impl LinkRoster for GlobalRoster {
     fn by_machine(&self, machine: &str) -> Option<ServerId> { plx_plex::plex::id_of_machine(machine) }
     fn current(&self) -> Option<ServerId> {
         plx_plex::plex::client_opt().map(|_| plx_plex::plex::current_server())
+    }
+    fn held(&self, kind: Kind, tmdb: u32) -> Option<(ServerId, String)> {
+        plx_plex::plex::owned::lookup(kind, tmdb)
     }
 }
 
@@ -386,6 +498,7 @@ pub(crate) fn link_inputs(
         nav_pending: pages.has_pending_navigation(),
         home_settled: super::bridge::top_settled_on(pages, &AppArg::Home),
         session_stands,
+        requests_on: super::chrome::requests_on(),
         roster: &GlobalRoster,
     })
 }
@@ -396,9 +509,13 @@ pub(crate) fn link_inputs(
 pub(crate) fn perform(
     out: LinkOut,
     pages: &mut plx_ui::dispatch::Dispatcher<AppHost>,
+    bridge: &mut super::bridge::Bridge,
     menu_play_await: &mut Option<super::input::MenuPlayAwait>,
     now: u32,
 ) {
+    if let Some(sid) = out.refresh {
+        bridge.refresh_library(sid);
+    }
     for fx in out.fx {
         match fx {
             Fx::Nav(op) => pages.request(MachineId::Nav, op),
@@ -406,13 +523,15 @@ pub(crate) fn perform(
         }
     }
     if let Some((sid, rk, open)) = out.arm {
-        *menu_play_await = Some(super::input::MenuPlayAwait::for_link(sid, rk, open, now));
+        *menu_play_await = Some(super::input::MenuPlayAwait::for_link(
+            sid, rk, open, out.fallback.map(|r| (r.kind, r.tmdb)), now));
     }
 }
 
 /// One frame of the link, run just before `menu_play_tick`: read, step, perform.
 pub(crate) fn frame(
     pages: &mut plx_ui::dispatch::Dispatcher<AppHost>,
+    bridge: &mut super::bridge::Bridge,
     link: &mut DeepLink,
     menu_play_await: &mut Option<super::input::MenuPlayAwait>,
     foreground: bool,
@@ -421,7 +540,7 @@ pub(crate) fn frame(
 ) {
     let (event, env) = link_inputs(pages, foreground, session_stands, now);
     let out = link.step(event, &env);
-    perform(out, pages, menu_play_await, now);
+    perform(out, pages, bridge, menu_play_await, now);
 }
 
 #[cfg(test)]
@@ -429,7 +548,7 @@ mod tests {
     use super::*;
 
     fn link(server: Option<&str>, rk: &str, action: Action) -> Parsed {
-        Parsed::Link(Link { server: server.map(str::to_owned), rk: rk.to_owned(), action })
+        Parsed::Link(Link::item(server, rk, action))
     }
 
     /// The cold-launch argument exactly as SAM wrote it on the television (webOS 9.2.2).
@@ -473,6 +592,130 @@ mod tests {
         }
     }
 
+    fn ready(raw_open: &str) -> Parsed {
+        parse(&format!(r#"{{"event":"launch","parameters":{{"open":{raw_open}}}}}"#))
+    }
+
+    fn ready_link(rk: Option<&str>, title: Option<(Kind, u32)>) -> Parsed {
+        Parsed::Link(Link {
+            server: None,
+            rk: rk.map(str::to_owned),
+            action: Action::Open,
+            ready: title.map(|(kind, tmdb)| Ready { kind, tmdb }),
+        })
+    }
+
+    /// LumaTV's "Ready to watch" toast, exactly as its params are specified.
+    #[test]
+    fn reads_the_ready_to_watch_shape() {
+        let full = r#"{"plex":{"ratingKey":"4321"},"tmdb":603,"kind":"movie","from":"lumatv-ready"}"#;
+        assert_eq!(ready(full), ready_link(Some("4321"), Some((Kind::Movie, 603))));
+        assert_eq!(
+            ready(r#"{"plex":{"ratingKey":88},"tmdb":1399,"kind":"show","from":"lumatv-ready","more":[1]}"#),
+            ready_link(Some("88"), Some((Kind::Tv, 1399))),
+            "a numeric key reads the same, unknown keys are ignored");
+        assert_eq!(ready(r#"{"tmdb":603,"kind":"movie","from":"lumatv-ready"}"#), ready_link(None, Some((Kind::Movie, 603))), "tmdb alone");
+        assert_eq!(ready(r#"{"plex":{"ratingKey":"7"},"from":"lumatv-ready"}"#), ready_link(Some("7"), None), "the key alone");
+    }
+
+    #[test]
+    fn the_ready_shape_is_read_strictly() {
+        for bad in [
+            r#"{"from":"lumatv-ready"}"#,
+            r#"{"plex":{},"from":"lumatv-ready"}"#,
+            r#"{"plex":{"ratingKey":"../x"},"tmdb":603,"kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"plex":{"ratingKey":""},"from":"lumatv-ready"}"#,
+            r#"{"tmdb":0,"kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"tmdb":-5,"kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"tmdb":"603","kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"tmdb":6.5,"kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"tmdb":4294967296,"kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"tmdb":603,"from":"lumatv-ready"}"#,
+            r#"{"kind":"movie","from":"lumatv-ready"}"#,
+            r#"{"tmdb":603,"kind":"tv","from":"lumatv-ready"}"#,
+            r#"{"plex":{"ratingKey":"7"},"tmdb":603,"kind":5,"from":"lumatv-ready"}"#,
+        ] {
+            assert_eq!(ready(bad), Parsed::Bad, "{bad}");
+        }
+        for foreign in [
+            r#"{"plex":{"ratingKey":"7"},"tmdb":603,"kind":"movie"}"#,
+            r#"{"plex":{"ratingKey":"7"},"tmdb":603,"kind":"movie","from":"someone-else"}"#,
+            r#"{"plex":{"ratingKey":"7"},"from":1}"#,
+            r#""lumatv-ready""#,
+            r#"[]"#,
+        ] {
+            assert_eq!(ready(foreign), Parsed::None, "{foreign}");
+        }
+        let legacy = r#"{"parameters":{"plex":{"ratingKey":"5"},"open":{"from":"lumatv-ready"}}}"#;
+        assert_eq!(parse(legacy), link(None, "5", Action::Open), "a `plex` object keeps its old meaning");
+    }
+
+    fn ready_waiting(rk: Option<&str>, title: Option<(Kind, u32)>) -> DeepLink {
+        let Parsed::Link(link) = ready_link(rk, title) else { unreachable!() };
+        DeepLink::waiting_for_test(link, None, false)
+    }
+
+    /// Back returns to wherever the viewer was: nothing unwinds the stack to Home first.
+    #[test]
+    fn a_ready_link_lands_over_the_current_page_and_refreshes_the_library_first() {
+        let mut link = ready_waiting(Some("7"), Some((Kind::Movie, 603)));
+        let mut e = env(&KNOWN);
+        e.home_settled = false;
+        e.nav_pending = true;
+        let out = link.step(LinkEvent::Frame, &e);
+        assert!(fx_names(&out.fx).is_empty() && out.arm.is_none() && !link.is_idle(), "a navigation in flight is waited out");
+        e.nav_pending = false;
+        let out = link.step(LinkEvent::Frame, &e);
+        assert_eq!(fx_names(&out.fx), ["request-detail:7"], "no select-home: the page the viewer is on stays under it");
+        assert_eq!(out.refresh, Some(ServerId::UNSET));
+        assert!(matches!(out.arm, Some((_, ref rk, true)) if rk == "7"));
+        assert_eq!(out.fallback, Some(Ready { kind: Kind::Movie, tmdb: 603 }), "the title page is the fallback when the key is not returned");
+        assert!(link.is_idle());
+    }
+
+    #[test]
+    fn a_ready_link_without_a_key_opens_what_the_library_holds_or_the_title_page() {
+        let held = FixedRoster { named: None, current: Some(ServerId::UNSET), held: Some((Kind::Tv, 1399, "55")) };
+        let mut link = ready_waiting(None, Some((Kind::Tv, 1399)));
+        let out = link.step(LinkEvent::Frame, &env(&held));
+        assert_eq!(fx_names(&out.fx), ["request-detail:55"], "the title the library was seen to take opens as its own page");
+        assert!(out.refresh.is_some() && matches!(out.arm, Some((_, ref rk, true)) if rk == "55"));
+
+        let mut link = ready_waiting(None, Some((Kind::Movie, 603)));
+        let out = link.step(LinkEvent::Frame, &env(&KNOWN));
+        assert_eq!(fx_names(&out.fx), ["title-page:movie:603"], "not in the library yet: the Discover page");
+        assert!(out.arm.is_none() && out.refresh.is_some(), "and the library is refreshed so the page can flip to Play");
+
+        let mut link = ready_waiting(None, Some((Kind::Movie, 603)));
+        let mut e = env(&KNOWN);
+        e.requests_on = false;
+        let out = link.step(LinkEvent::Frame, &e);
+        assert_eq!(fx_names(&out.fx), ["log:deeplink: not opened (the title is not in the library and Requests is off)"]);
+    }
+
+    #[test]
+    fn a_ready_link_over_playback_ends_it_first_and_a_legacy_link_still_unwinds_home() {
+        let mut link = ready_waiting(Some("7"), None);
+        let out = link.step(LinkEvent::Frame, &standing(&KNOWN));
+        assert_eq!(fx_names(&out.fx), ["exit"]);
+        assert!(out.leaves_playback && out.refresh.is_none());
+
+        let mut legacy = waiting(None, false);
+        let mut e = env(&KNOWN);
+        e.home_settled = false;
+        assert_eq!(fx_names(&legacy.step(LinkEvent::Frame, &e).fx), ["select-home"]);
+    }
+
+    #[test]
+    fn a_ready_link_arrival_is_logged_without_naming_more_than_the_key_and_title() {
+        let mut link = DeepLink::default();
+        let mut e = env(&KNOWN);
+        e.root = Root::Other;
+        let Parsed::Link(l) = ready_link(Some("7"), Some((Kind::Tv, 1399))) else { unreachable!() };
+        let out = link.step(LinkEvent::Arrived(Parsed::Link(l)), &e);
+        assert_eq!(fx_names(&out.fx), ["log:deeplink: ready rk=7 tv=1399 server=current"]);
+    }
+
     /// A Sentry crash envelope path (`main.c` hands that to the spooler first) is not a launch.
     #[test]
     fn a_sentry_envelope_path_is_not_a_link() {
@@ -484,6 +727,7 @@ mod tests {
     struct FixedRoster {
         named: Option<(&'static str, ServerId)>,
         current: Option<ServerId>,
+        held: Option<(Kind, u32, &'static str)>,
     }
 
     impl LinkRoster for FixedRoster {
@@ -491,10 +735,13 @@ mod tests {
             self.named.filter(|(m, _)| *m == machine).map(|(_, sid)| sid)
         }
         fn current(&self) -> Option<ServerId> { self.current }
+        fn held(&self, kind: Kind, tmdb: u32) -> Option<(ServerId, String)> {
+            self.held.filter(|(k, t, _)| (*k, *t) == (kind, tmdb)).map(|(_, _, rk)| (ServerId::UNSET, rk.to_owned()))
+        }
     }
 
-    const KNOWN: FixedRoster = FixedRoster { named: Some(("abc", ServerId::UNSET)), current: Some(ServerId::UNSET) };
-    const EMPTY: FixedRoster = FixedRoster { named: None, current: None };
+    const KNOWN: FixedRoster = FixedRoster { named: Some(("abc", ServerId::UNSET)), current: Some(ServerId::UNSET), held: None };
+    const EMPTY: FixedRoster = FixedRoster { named: None, current: None, held: None };
 
     fn env(roster: &FixedRoster) -> LinkEnv<'_> {
         LinkEnv {
@@ -505,6 +752,7 @@ mod tests {
             nav_pending: false,
             home_settled: true,
             session_stands: false,
+            requests_on: true,
             roster,
         }
     }
@@ -518,13 +766,14 @@ mod tests {
                 plx_data::stores::StoreId::Metadata,
                 plx_data::stores::StoreCmd::Metadata(plx_data::stores::metadata::MetadataCmd::RequestDetail { rk, .. }),
             )) => format!("request-detail:{rk}"),
+            Fx::Nav(NavOp::Push(AppArg::Content(ContentArg::RequestTitle { kind, tmdb }))) => format!("title-page:{}:{tmdb}", kind.word()),
             _ => panic!("the link emitted an effect it must not"),
         }).collect()
     }
 
     fn waiting(server: Option<&str>, crossed: bool) -> DeepLink {
         DeepLink::waiting_for_test(
-            Link { server: server.map(str::to_owned), rk: "7".into(), action: Action::Open }, None, crossed)
+            Link::item(server, "7", Action::Open), None, crossed)
     }
 
     #[test]
@@ -624,7 +873,7 @@ mod tests {
         let mut link = DeepLink::default();
         let mut e = env(&KNOWN);
         e.root = Root::Other;
-        let arrived = LinkEvent::Arrived(Parsed::Link(Link { server: None, rk: "9".into(), action: Action::Play }));
+        let arrived = LinkEvent::Arrived(Parsed::Link(Link::item(None, "9", Action::Play)));
         let out = link.step(arrived, &e);
         assert_eq!(fx_names(&out.fx), ["log:deeplink: Play rk=9 server=current"]);
         assert!(!link.is_idle());
@@ -661,8 +910,8 @@ mod tests {
     #[test]
     fn link_step_an_arrival_while_leaving_replaces_the_link_without_a_second_exit() {
         let mut link = DeepLink::leaving_for_test(
-            Link { server: None, rk: "7".into(), action: Action::Open }, 1_000 + LEAVE_WAIT_MS);
-        let arrived = LinkEvent::Arrived(Parsed::Link(Link { server: None, rk: "9".into(), action: Action::Play }));
+            Link::item(None, "7", Action::Open), 1_000 + LEAVE_WAIT_MS);
+        let arrived = LinkEvent::Arrived(Parsed::Link(Link::item(None, "9", Action::Play)));
         let out = link.step(arrived, &standing(&KNOWN));
         assert_eq!(fx_names(&out.fx), ["log:deeplink: Play rk=9 server=current"]);
         assert!(!out.leaves_playback && link.is_leaving() && link.leaving_rk() == Some("9"));
@@ -671,7 +920,7 @@ mod tests {
     #[test]
     fn link_step_leaving_waits_while_the_session_or_the_stack_moves() {
         let mut link = DeepLink::leaving_for_test(
-            Link { server: None, rk: "7".into(), action: Action::Open }, 1_000 + LEAVE_WAIT_MS);
+            Link::item(None, "7", Action::Open), 1_000 + LEAVE_WAIT_MS);
         let mut e = env(&KNOWN);
         e.nav_pending = true;
         assert!(fx_names(&link.step(LinkEvent::Frame, &e).fx).is_empty() && link.is_leaving());
@@ -683,7 +932,7 @@ mod tests {
     #[test]
     fn link_step_leaving_returns_to_waiting_once_the_session_is_gone() {
         let mut link = DeepLink::leaving_for_test(
-            Link { server: None, rk: "7".into(), action: Action::Open }, 1_000 + LEAVE_WAIT_MS);
+            Link::item(None, "7", Action::Open), 1_000 + LEAVE_WAIT_MS);
         let out = link.step(LinkEvent::Frame, &env(&KNOWN));
         assert!(fx_names(&out.fx).is_empty() && out.arm.is_none() && !out.leaves_playback);
         assert!(!link.is_leaving() && !link.is_idle());
@@ -736,7 +985,7 @@ mod tests {
         let plain = r#"{"event":"relaunch","parameters":{}}"#.to_owned();
         let bad = r#"{"parameters":{"plex":{}}}"#.to_owned();
         let rk_of = |e: LinkEvent| match e {
-            LinkEvent::Arrived(Parsed::Link(link)) => link.rk,
+            LinkEvent::Arrived(Parsed::Link(link)) => link.rk.unwrap_or_default(),
             LinkEvent::Arrived(Parsed::Bad) => "bad".into(),
             LinkEvent::Arrived(Parsed::None) => "none".into(),
             LinkEvent::Frame => "frame".into(),

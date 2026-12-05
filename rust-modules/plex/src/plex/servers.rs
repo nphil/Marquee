@@ -1317,6 +1317,8 @@ pub fn install(origin: &Origin, token: &str, pin: Option<&ResolvePin>, connectio
 /// proved this primary machine is granted to the new profile, so the caller immediately re-tokens
 /// it while holding auth's activation gate.
 pub fn revoke_for_profile_switch() {
+    // What this profile's servers held says nothing about the next profile's.
+    super::owned::clear();
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let live: Vec<ServerId> = ids().collect();
     let keep = current();
@@ -1458,6 +1460,7 @@ pub fn revoke_all() {
     // Every plaintext grant dies with the identity that consented. First, and outside WRITE: its
     // re-grade takes the same lock.
     super::grant::identity_changed();
+    super::owned::clear();
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let n = COUNT.load(Ordering::Acquire);
     let floor = FLOOR.load(Ordering::Acquire);
