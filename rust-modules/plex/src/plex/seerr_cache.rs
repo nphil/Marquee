@@ -689,6 +689,7 @@ mod tests {
             state: MediaState { have, downloading: false },
             rating_tenths: 0,
             votes: 0,
+            tv_movie: false,
         }
     }
 

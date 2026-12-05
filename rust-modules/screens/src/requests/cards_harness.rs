@@ -43,6 +43,7 @@ pub(crate) fn title(tmdb: u32) -> Title {
         state: MediaState::default(),
         rating_tenths: 0,
         votes: 0,
+        tv_movie: false,
     }
 }
 

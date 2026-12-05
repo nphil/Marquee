@@ -151,6 +151,8 @@ pub(crate) struct Card {
     watched: bool,
     /// The viewer marked it not interested.
     rejected: bool,
+    /// TMDB files it under TV Movie, which "Real films only" leaves out.
+    tv_movie: bool,
 }
 
 /// One row of posters, and whether Seerr has more after them.
@@ -427,6 +429,7 @@ impl RequestsScreen {
             badge: badge.or_else(|| title.state.badge()),
             watched: false,
             rejected: false,
+            tv_movie: title.tv_movie,
         };
         self.taste.mark(&mut card);
         card

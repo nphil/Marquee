@@ -6,7 +6,7 @@
   "requests.rating_any": "Bármely értékelés",
   "requests.filter_any_theme": "Bármely téma",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Kevés szavazatú címek elrejtése",
+  "requests.real_films": "Csak igazi filmek",
   "requests.filter_watched": "Megnézettek elrejtése",
   "requests.moods": "Hangulatok",
   "requests.moods_all": "Minden téma",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Megnézett visszavonása",
   "requests.watched_unavailable": "Előzmények nem elérhetők",
   "requests.theme_rom_com": "Romkom",
-  "requests.rating_few_votes_note": "Kevés szavazatból adódó pontszám félrevezethet.",
+  "requests.real_films_note": "Nincsenek benne a 200 szavazat alatti címek, a 70 percnél rövidebb filmek és a tévéfilmek.",
   "requests.refine_count": "Szűrés · {count}",
   "requests.sort_newest": "Legújabb",
   "requests.filter_length": "Játékidő"

@@ -103,12 +103,14 @@ impl Films {
         self.row.epoch = self.row.epoch.wrapping_add(1);
     }
 
-    /// List what the viewer has not hidden, keep the page in range and cut it again.
-    pub(super) fn relist(&mut self, taste: &taste::Taste) {
+    /// List what the viewer has not hidden (and, for real films only, the TV movies), keep the page
+    /// in range and cut it again. Hidden titles stay in `held`, so [`count`](Self::count) takes them
+    /// off Seerr's total.
+    pub(super) fn relist(&mut self, taste: &taste::Taste, no_tv_movies: bool) {
         for card in &mut self.row.held {
             taste.mark(card);
         }
-        self.shown = (0..self.row.held.len()).filter(|&i| !taste.hidden(&self.row.held[i])).collect();
+        self.shown = (0..self.row.held.len()).filter(|&i| !taste.hidden(&self.row.held[i]) && !(no_tv_movies && self.row.held[i].tv_movie)).collect();
         self.page = self.page.min(self.pages());
         self.build_page();
     }
@@ -215,7 +217,7 @@ impl RequestsScreen {
             self.films.row.held.push(self.card_of(elem, title, None));
         }
         self.films.done = !found.titles.more();
-        self.films.relist(&self.taste);
+        self.films.relist(&self.taste, !self.browse.all_films);
         true
     }
 

@@ -6,7 +6,7 @@
   "requests.rating_any": "Любой рейтинг",
   "requests.filter_any_theme": "Любая тема",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Скрыть с малым числом голосов",
+  "requests.real_films": "Только настоящие фильмы",
   "requests.filter_watched": "Скрыть просмотренные",
   "requests.moods": "Настроения",
   "requests.moods_all": "Все темы",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Отменить «просмотрено»",
   "requests.watched_unavailable": "История недоступна",
   "requests.theme_rom_com": "Романтическая комедия",
-  "requests.rating_few_votes_note": "Оценка по малому числу голосов может ввести в заблуждение.",
+  "requests.real_films_note": "Без фильмов с менее чем 200 голосами, короче 70 минут и телефильмов.",
   "requests.refine_count": "Фильтры · {count}",
   "requests.sort_newest": "Новинки",
   "requests.filter_length": "Длительность"

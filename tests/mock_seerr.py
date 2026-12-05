@@ -222,11 +222,17 @@ class SeerrFixture:
                 "results": [self._row(t) for t in chunk]}
 
     # ---- discover ------------------------------------------------------------------------------------
+    @staticmethod
+    def _has_all_or_any(value, have):
+        """TMDB's id list: `,` needs every id, `|` any one of them."""
+        if "|" in value:
+            return bool({int(i) for i in value.split("|") if i.isdigit()} & have)
+        return {int(i) for i in value.split(",") if i.isdigit()} <= have
+
     def _filtered(self, kind, q):
         rows = [t for t in self.titles if t["kind"] == kind]
         if q.get("genre"):
-            want = {int(g) for g in re.split(r"[,|]", q["genre"]) if g.isdigit()}
-            rows = [t for t in rows if want <= {g["id"] for g in self._genre_objs(t)}]
+            rows = [t for t in rows if self._has_all_or_any(q["genre"], {g["id"] for g in self._genre_objs(t)})]
         lo = q.get("primaryReleaseDateGte") or q.get("firstAirDateGte")
         hi = q.get("primaryReleaseDateLte") or q.get("firstAirDateLte")
         if lo:
@@ -234,9 +240,11 @@ class SeerrFixture:
         if hi:
             rows = [t for t in rows if f"{t['year']:04d}-01-01" <= hi]
         if q.get("keywords"):
-            want = {int(k) for k in re.split(r"[,|]", q["keywords"]) if k.isdigit()}
-            rows = [t for t in rows if want <= set(self._keywords(t))]
+            rows = [t for t in rows if self._has_all_or_any(q["keywords"], set(self._keywords(t)))]
         rows = [t for t in rows if t["vote_count"] >= int(q.get("voteCountGte", 0))]
+        # The demo library is shorts of 8-15 minutes, so only a title that carries a feature's
+        # `runtime` is held to the runtime floor.
+        rows = [t for t in rows if t.get("runtime", 10**6) >= int(q.get("withRuntimeGte", 0) or 0)]
         rows = [t for t in rows if t["vote_average"] >= float(q.get("voteAverageGte", 0) or 0)]
         sort = q.get("sortBy", "popularity.desc")
         if sort.startswith("vote_average"):
@@ -475,7 +483,7 @@ class SeerrFixture:
         if rest == "discover/movies":
             page_size = self.browse_page_size if "sortBy" in q else PAGE
             return _json(dict(self._page(self._filtered("movie", q), q, page_size), keywords=[
-                {"id": int(k), "name": KEYWORDS[int(k)][0]} for k in re.split(r"[,|]", q.get("keywords", ""))
+                {"id": int(k), "name": KEYWORDS[int(k)][0]} for k in q.get("keywords", "").split(",")
                 if k.isdigit() and int(k) in KEYWORDS]))
         if rest == "discover/tv":
             return _json(self._page(self._filtered("tv", q), q))

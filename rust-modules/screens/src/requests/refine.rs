@@ -415,7 +415,7 @@ impl RequestsScreen {
 
     /// Whether Clear all has anything to clear.
     pub(super) fn is_filtered(&self) -> bool {
-        self.filter_count() > 0 || self.browse.few_votes
+        self.filter_count() > 0 || self.browse.all_films
     }
 
     fn genre_name(&self) -> Option<&str> {
@@ -728,8 +728,8 @@ impl RequestsScreen {
                     out.line(Line::new(msg::requests_rating_min(&tenths_text(score))).checked(b.min_score == Some(score)), Value::Rating(Some(score)));
                 }
                 out.section("");
-                out.line(Line::new(msg::requests_rating_few_votes()).toggle(!b.few_votes), Value::FewVotes);
-                out.note(msg::requests_rating_few_votes_note());
+                out.line(Line::new(msg::requests_real_films()).toggle(!b.all_films), Value::RealFilms);
+                out.note(msg::requests_real_films_note());
             }
             Pane::Floor(source) => {
                 out.section("");
@@ -808,8 +808,8 @@ impl RequestsScreen {
             }
             Value::Rating(score) => browse.min_score = score,
             Value::Floor(source, step) => source.set(&mut browse.floors, step),
-            Value::FewVotes => {
-                browse.few_votes = !browse.few_votes;
+            Value::RealFilms => {
+                browse.all_films = !browse.all_films;
                 self.set_filter(browse, fx);
                 self.rebuild_layer(Some(value), true);
                 return Handled::Yes;

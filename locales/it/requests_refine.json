@@ -6,7 +6,7 @@
   "requests.rating_any": "Qualsiasi voto",
   "requests.filter_any_theme": "Qualsiasi tema",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Nascondi titoli con pochi voti",
+  "requests.real_films": "Solo film veri",
   "requests.filter_watched": "Nascondi già visti",
   "requests.moods": "Atmosfere",
   "requests.moods_all": "Tutti i temi",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Annulla già visto",
   "requests.watched_unavailable": "Cronologia non disponibile",
   "requests.theme_rom_com": "Commedia romantica",
-  "requests.rating_few_votes_note": "Un voto basato su pochi voti può ingannare.",
+  "requests.real_films_note": "Esclude titoli con meno di 200 voti, film sotto i 70 minuti e film per la TV.",
   "requests.refine_count": "Filtri · {count}",
   "requests.sort_newest": "Più recenti",
   "requests.filter_length": "Durata"

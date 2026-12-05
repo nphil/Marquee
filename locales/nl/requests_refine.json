@@ -6,7 +6,7 @@
   "requests.rating_any": "Elke beoordeling",
   "requests.filter_any_theme": "Elk thema",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Titels met weinig stemmen verbergen",
+  "requests.real_films": "Alleen echte films",
   "requests.filter_watched": "Bekeken verbergen",
   "requests.moods": "Stemmingen",
   "requests.moods_all": "Alle thema’s",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Niet meer bekeken",
   "requests.watched_unavailable": "Geschiedenis niet beschikbaar",
   "requests.theme_rom_com": "Romcom",
-  "requests.rating_few_votes_note": "Een score met weinig stemmen kan misleiden.",
+  "requests.real_films_note": "Zonder titels met minder dan 200 stemmen, films korter dan 70 minuten en tv-films.",
   "requests.refine_count": "Verfijnen · {count}",
   "requests.sort_newest": "Nieuwste",
   "requests.filter_length": "Speelduur"

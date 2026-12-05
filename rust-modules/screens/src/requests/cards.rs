@@ -122,6 +122,7 @@ mod tests {
             badge,
             watched: false,
             rejected: false,
+            tv_movie: false,
         }
     }
 
