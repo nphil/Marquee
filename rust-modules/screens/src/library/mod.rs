@@ -349,6 +349,8 @@ pub struct LibraryScreen {
     hiding: bool,
     /// The filter came from Home: it follows the page across the Movies and Shows tabs.
     home_find: bool,
+    /// A filter has been sent to some library this session, so another may still hold it.
+    find_sent: bool,
 }
 
 impl LibraryScreen {
@@ -386,7 +388,7 @@ impl LibraryScreen {
             clock: Default::default(),
             plaintext_alert: super::plaintext_question::PlaintextAlert::new(PLAINTEXT_GROUP, PLAINTEXT_CANCEL, PLAINTEXT_CONNECT),
             hold_hint: plx_ui::hold_hint::HoldHint::new(),
-            find: Default::default(), more: Default::default(), hiding: false, home_find: false,
+            find: Default::default(), more: Default::default(), hiding: false, home_find: false, find_sent: false,
             more_shelf: plx_ui::cards::Shelf::new(entry, more::STYLE),
         }
     }

@@ -71,6 +71,7 @@ impl LibraryScreen {
     fn send_refine<H: LibraryLike>(&mut self, refine: plx_plex::plex::refine::Refine, unwatched: Option<bool>, cx: &Cx<'_, H>) {
         let Some(address) = self.requested_address(cx) else { return };
         let target = GridTarget { epoch: address.epoch, sid: address.sid, section: address.section, query: self.query.unwrap_or(0) };
+        self.find_sent |= !refine.is_empty();
         self.pending.request_grid(target, GridAction::Refine { refine, unwatched });
         self.grid_fade.reload();
     }
@@ -88,7 +89,9 @@ impl LibraryScreen {
             self.find = FindFilter::default();
             self.more.set(&self.find, self.find_scope(), fx);
         }
-        // Sent even when empty: a library that kept an earlier filter is cleared on arrival.
+        // Once a filter has been sent, an empty one is sent on arrival too: a library that kept an
+        // earlier filter is cleared by it.
+        if self.find.is_empty() && !self.find_sent { return; }
         let target = GridTarget { epoch: target.epoch, sid: target.identity.sid, section: target.identity.key, query: 0 };
         self.pending.request_grid(target, GridAction::Refine { refine: self.find.refine(), unwatched: None });
     }

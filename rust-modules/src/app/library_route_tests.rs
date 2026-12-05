@@ -16,13 +16,11 @@
 
 use super::*;
 use super::test_support::World;
-use plx_data::browse::GenreEntry;
 use plx_data::stores::browse::SecKind;
 use plx_machine::machine::Chrome;
 use plx_ui::screen::ScreenArg;
 use plx_screens::library::menu::LibraryMenu;
 use plx_screens::library::{LibraryScreen, RecommendedScreen};
-use plx_screens::watchlist::header::Count;
 use plx_ui::dispatch::STRIP_BASE;
 use plx_ui::widgets::{TAB_KEY_MOVIES, TAB_KEY_WATCHLIST};
 
@@ -206,12 +204,6 @@ fn members_answered(w: &mut World) {
     let items: Vec<_> = (0..9).map(|i| plx_data::pms::PmsMovie { sid, rk: format!("m{i}"), title: format!("Movie {i}"), ..Default::default() }).collect();
     w.bridge.stores.collection.install_for_test(items, plx_data::collection::CollectionStatus::Ready);
     w.frames(40);
-}
-
-/// The server's answer to a filter: `n` of the library's films remain.
-fn films_answered<const N: usize>(w: &mut World) {
-    w.bridge.stores.browse.borrow_mut().seed_items_for_test(N);
-    w.frames(30);
 }
 
 // ---- R7 + R8: Collections, and the chain to a film and back --------------------------------------
@@ -439,7 +431,7 @@ fn the_plus_n_list_and_sort_filter_both_lift_their_opener() {
             start: "header:collections",
             steps: {
                 let mut steps = to_sort_filter();
-                steps.push(press(Key::Ok, "library:Menu { kind: SortFilter", "library", "menu:unwatched"));
+                steps.push(press(Key::Ok, "library:Menu { kind: SortFilter", "library", "menu:section:0:1"));
                 steps
             },
             end: sort,
@@ -479,12 +471,12 @@ fn the_sort_filter_pill_is_the_lifts_alone_after_the_panel_and_the_glass_consume
         assert_eq!(here(&w), at, "premise: {key:?} lands on {at}");
     }
     // The control draws its criterion and never its name ("Sort & Filter"): the pill's run is "Title".
-    // The panel's rows run from its "SORT" section to the last "Genre" row.
+    // The panel's rows begin at its "SORT" heading.
     let frame = |w: &mut World| {
         let runs = w.drawn().runs;
         let pills: Vec<f32> = runs.iter().filter(|r| r.text == "Title").map(|r| r.ink[3]).collect();
         let pill_at = runs.iter().position(|r| r.text == "Title");
-        let last_row = runs.iter().rposition(|r| r.text == "Genre");
+        let last_row = runs.iter().rposition(|r| r.text == "SORT");
         let rows_alpha = runs.iter().find(|r| r.text == "SORT").map(|r| r.ink[3]);
         let lifted = w.d.lifted_opener().is_some();
         // what the surface says it leaves of its opener (`Screen::opener_alpha`), the alpha the lift paints at
@@ -570,63 +562,6 @@ fn to_sort_filter() -> Vec<Step> {
         press(Key::Right, "", "library", "header:recommended"),
         press(Key::Right, "", "library", "header:sort"),
     ]
-}
-
-fn with_genres(w: &mut World) {
-    w.open_library();
-    w.climb_into_header();
-    let genre = |id: &str, title: &str| GenreEntry { id: id.into(), title: title.into() };
-    w.bridge.stores.browse.borrow_mut().seed_query_choices_for_test(Vec::new(), vec![genre("g1", "Drama"), genre("g2", "Comedy")]);
-    w.frames(30);
-}
-
-#[test]
-fn a_filter_shows_n_of_m_beside_the_control_and_clears_when_reset() {
-    // The Watchlist's header wears the same sentence from the same message.
-    assert_eq!(Count::Of { shown: 37, total: 120 }.readout().as_deref(), Some("37 of 120"));
-    assert_eq!(Count::All(120).readout(), None);
-
-    let unwatched = |from: Vec<Step>| {
-        let mut steps = from;
-        steps.extend([
-            press(Key::Ok, "library:Menu { kind: SortFilter", "library", "menu:unwatched"),
-            // A toggle keeps the menu up…
-            press(Key::Ok, "", "library", "menu:unwatched"),
-            // …and Back closes it onto the control that opened it. The filtered answer is not in
-            // yet, so the row says nothing (the grid is mid-fade, the count would be a guess).
-            press(Key::Back, "", "library", "header:sort*"),
-            // The server answered: 37 of the library's 120.
-            after(films_answered::<37>, press(Key::Right, "", "library", "header:sort [37 of 120 films]")),
-            // Reset it, from the same control.
-            press(Key::Ok, "library:Menu { kind: SortFilter", "library", "menu:unwatched"),
-            press(Key::Ok, "", "library", "menu:unwatched"),
-            press(Key::Back, "", "library", "header:sort*"),
-            after(films_answered::<120>, press(Key::Right, "", "library", "header:sort")),
-        ]);
-        steps
-    };
-    run(vec![
-        Row { name: "r6-unwatched", setup: library, start: "header:collections", steps: unwatched(to_sort_filter()), end: no_checks },
-        Row {
-            name: "r6-genre",
-            setup: with_genres,
-            start: "header:collections",
-            steps: {
-                let mut steps = to_sort_filter();
-                steps.extend([
-                    press(Key::Ok, "library:Menu { kind: SortFilter", "library", "menu:unwatched"),
-                    press(Key::Down, "", "library", "menu:genre"),
-                    // The Genre row opens the genre list in place; a pick closes the menu.
-                    press(Key::Ok, "", "library", "menu:genre:all"),
-                    press(Key::Down, "", "library", "menu:genre:g1"),
-                    press(Key::Ok, "", "library", "header:sort*"),
-                    after(films_answered::<37>, press(Key::Right, "", "library", "header:sort [37 of 120 films]")),
-                ]);
-                steps
-            },
-            end: no_checks,
-        },
-    ]);
 }
 
 // ---- R11: the A-Z rail ---------------------------------------------------------------------------

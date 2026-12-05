@@ -41,7 +41,7 @@ fn library_strip_profile_navigation_and_armed_pill_use_the_actual_engine_identit
             .iter()
             .map(|member| member.elem)
             .collect::<Vec<_>>(),
-        vec![base + 4, base, base + 1, base + 2, base + 3, plx_ui::widgets::TAB_KEY_WATCHLIST]
+        vec![base + 4, base, base + 1, base + 2, base + 3, plx_ui::widgets::TAB_KEY_REFINE, plx_ui::widgets::TAB_KEY_MOODS, plx_ui::widgets::TAB_KEY_WATCHLIST]
     );
     let seat = |d: &mut Dispatcher<AppHost>, elem| {
         d.emit(
