@@ -28,5 +28,9 @@
   "requests.dl_step_downloading": "Downloaden",
   "requests.dl_step_repair": "Herstellen en uitpakken",
   "requests.dl_step_imported": "Geïmporteerd",
-  "requests.dl_step_library": "In de bibliotheek"
+  "requests.dl_step_library": "In de bibliotheek",
+  "requests.dl_requested": "Aangevraagd",
+  "requests.dl_waiting_release": "Wacht op een release",
+  "requests.dl_searching": "Zoeken",
+  "requests.dl_last_search": "Laatst gezocht"
 }

@@ -148,7 +148,7 @@ fn order(key: Key, step: Step, arr_id: Option<i64>, tvdb: Option<u32>) -> Order 
 fn radarr_is_asked_for_the_exact_tmdb_id_and_an_entry_of_another_id_is_not_taken() {
     let http = fake(vec![("/api/v3/movie?tmdbId=603", 200, r#"[{"id": 5, "tmdbId": 603, "hasFile": true}]"#)]);
     let got = run_arr(&link(), &http, &order(FILM, Step::Lookup, None, None));
-    assert_eq!(got, Ok(Answer::Lookup(Some(Held { id: 5, have: 1, total: 1, seasons: vec![] }))));
+    assert_eq!(got, Ok(Answer::Lookup(Some(Held { id: 5, have: 1, total: 1, seasons: vec![], ..Default::default() }))));
 
     let wrong = fake(vec![("/api/v3/movie?tmdbId=603", 200, r#"[{"id": 6, "tmdbId": 999, "hasFile": true}]"#)]);
     assert_eq!(run_arr(&link(), &wrong, &order(FILM, Step::Lookup, None, None)), Ok(Answer::Lookup(None)));
@@ -168,6 +168,7 @@ fn sonarr_is_asked_by_the_tvdb_id_seerr_gave_and_reports_its_file_counts() {
         have: 2,
         total: 8,
         seasons: vec![SeasonCount { number: 0, have: 0, total: 0 }, SeasonCount { number: 1, have: 2, total: 8 }],
+        ..Default::default()
     };
     assert_eq!(got, Ok(Answer::Lookup(Some(held))));
 
@@ -253,7 +254,7 @@ fn film_flow(downloads: Vec<Download>, held: Option<Held>, media: Have) -> Track
 }
 
 fn held(have: u32) -> Held {
-    Held { id: 7, have, total: 1, seasons: vec![] }
+    Held { id: 7, have, total: 1, ..Default::default() }
 }
 
 #[test]
@@ -394,6 +395,25 @@ fn a_film_seerr_calls_available_is_ready_whatever_the_queue_says() {
 }
 
 #[test]
+fn an_approved_film_with_no_queue_record_says_why_nothing_moves() {
+    let quiet = |h: Held| film_flow(vec![], Some(h), Have::Processing).snapshot();
+    let cinema = quiet(Held { unreleased: true, last_search: Some("2026-12-05".into()), ..held(0) });
+    assert_eq!((cinema.stage, cinema.detail.idle, cinema.detail.last_search.as_deref()), (Some(Stage::Approved), Some(Idle::WaitingForRelease), Some("2026-12-05")));
+    assert_eq!(quiet(held(0)).detail.idle, Some(Idle::Searching));
+    assert_eq!(film_flow(vec![], None, Have::Processing).snapshot().detail.idle, None, "not held: nothing to say");
+}
+
+#[test]
+fn radarr_lookup_reads_release_state_and_last_search() {
+    let body = r#"[{"id": 452, "tmdbId": 791523, "hasFile": false, "status": "inCinemas", "lastSearchTime": "2026-12-05T17:10:00Z"}]"#;
+    let http = fake(vec![("/api/v3/movie?tmdbId=791523", 200, body)]);
+    let key = Key { kind: Kind::Movie, tmdb: 791523 };
+    let got = run_arr(&link(), &http, &order(key, Step::Lookup, None, None));
+    let Ok(Answer::Lookup(Some(h))) = got else { panic!("{got:?}") };
+    assert_eq!((h.have, h.unreleased, h.last_search.as_deref()), (0, true, Some("2026-12-05")));
+}
+
+#[test]
 fn an_approved_film_the_app_does_not_hold_says_seerr_has_not_passed_it_on() {
     let t = film_flow(vec![], None, Have::Processing);
     let s = t.snapshot();
@@ -430,7 +450,7 @@ fn a_show_gets_a_row_per_season_and_a_shared_pack_has_a_stage_but_no_number() {
         SeasonCount { number: 2, have: 0, total: 10 },
         SeasonCount { number: 3, have: 0, total: 0 },
     ];
-    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 2, total: 20, seasons: counts }))));
+    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 2, total: 20, seasons: counts, ..Default::default() }))));
     let queue = vec![dl(Stage::Downloading, 1000, 250, Some(300), &[1]), dl(Stage::Queued, 2000, 2000, None, &[2, 3])];
     answer(&mut t, 0, Step::Queue, Ok(Answer::Queue(queue)));
 
@@ -454,7 +474,7 @@ fn a_season_is_imported_when_the_app_has_every_episode_and_partial_when_it_has_s
     let mut t = Tracker::new(SHOW, 1);
     answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(view)));
     let counts = vec![SeasonCount { number: 1, have: 8, total: 8 }, SeasonCount { number: 2, have: 3, total: 8 }];
-    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 11, total: 16, seasons: counts }))));
+    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 11, total: 16, seasons: counts, ..Default::default() }))));
     answer(&mut t, 0, Step::Queue, Ok(Answer::Queue(vec![])));
     let s = t.snapshot();
     let rows: Vec<_> = s.seasons.iter().map(|r| (r.number, r.stage)).collect();
@@ -608,7 +628,7 @@ fn with_two_downloads_only_the_one_nzbget_holds_is_live() {
 fn a_season_pack_is_one_live_download_for_all_its_seasons() {
     let mut t = Tracker::new(SHOW, 1);
     answer(&mut t, 0, Step::Seerr, Ok(Answer::Seerr(show_view())));
-    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 0, total: 12, seasons: vec![] }))));
+    answer(&mut t, 0, Step::Lookup, Ok(Answer::Lookup(Some(Held { id: 9, have: 0, total: 12, seasons: vec![], ..Default::default() }))));
     answer(&mut t, 0, Step::Queue, Ok(Answer::Queue(vec![dl_as("PACK", dl(Stage::Downloading, 24_000, 18_000, Some(100), &[1, 2]))])));
     nzb_at(&mut t, 0, vec![group_of("PACK", 24_000, 6_000, 4)], Some(500));
     let s = t.snapshot();

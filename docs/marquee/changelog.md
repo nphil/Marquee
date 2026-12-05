@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Discover: an approved title that Radarr or Sonarr holds with no file and no download no longer reads "Downloading". The button says "Requested" with no fill, and the details sheet says "Waiting for a release" (in cinemas or announced) or "Searching", with the last search date when the app reports one. The fill and "Downloading" need a queue record or an NZBGet download. Not yet checked on the TV.
 - Home: turning the hero page no longer slows every frame of its slide. The blurred header re-took its picture on every frame while the art slid under it (nine in ten frames in the simulator); it now follows the slide every third frame, which a blur that wide does not show. Not yet checked on the TV.
 
 ## 0.15.0

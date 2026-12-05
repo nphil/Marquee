@@ -28,5 +28,9 @@
   "requests.dl_step_downloading": "Спампоўка",
   "requests.dl_step_repair": "Аднаўленне і распакоўка",
   "requests.dl_step_imported": "Імпартавана",
-  "requests.dl_step_library": "У бібліятэцы"
+  "requests.dl_step_library": "У бібліятэцы",
+  "requests.dl_requested": "Запытана",
+  "requests.dl_waiting_release": "Чакае рэліз",
+  "requests.dl_searching": "Пошук",
+  "requests.dl_last_search": "Апошні пошук"
 }

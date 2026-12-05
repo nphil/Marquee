@@ -28,5 +28,9 @@
   "requests.dl_step_downloading": "Pobieranie",
   "requests.dl_step_repair": "Naprawa i rozpakowanie",
   "requests.dl_step_imported": "Zaimportowano",
-  "requests.dl_step_library": "W bibliotece"
+  "requests.dl_step_library": "W bibliotece",
+  "requests.dl_requested": "Poproszono",
+  "requests.dl_waiting_release": "Czeka na wydanie",
+  "requests.dl_searching": "Wyszukiwanie",
+  "requests.dl_last_search": "Ostatnie wyszukiwanie"
 }

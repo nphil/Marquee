@@ -279,6 +279,7 @@ impl Foreign {
             }
             Ask::Requested => match self.flight {
                 Flight::Active => Get::Downloading,
+                Flight::Waiting => Get::Waiting,
                 Flight::Problem => Get::Problem,
                 Flight::Asked | Flight::None => Get::Asked,
             },

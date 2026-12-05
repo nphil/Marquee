@@ -375,7 +375,7 @@ fn sum<'a>(downloads: impl IntoIterator<Item = &'a Download>) -> Option<Sum> {
 }
 
 /// One title's record in Radarr or Sonarr.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
     /// The app's own id, which selects its queue.
     pub id: i64,
@@ -383,6 +383,10 @@ pub struct Held {
     pub have: u32,
     pub total: u32,
     pub seasons: Vec<SeasonCount>,
+    /// The app says the title is in cinemas, announced or upcoming: no release is expected to exist yet.
+    pub unreleased: bool,
+    /// When the app last searched for it, as `YYYY-MM-DD`.
+    pub last_search: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,8 +411,12 @@ impl Held {
                 stats.and_then(|s| number(s, "episodeCount")).unwrap_or(0),
             )
         };
+        let unreleased = matches!(entry.get("status").and_then(Value::as_str), Some("inCinemas" | "announced" | "upcoming"));
+        let last_search = day(entry, "lastSearchTime");
         Some(match key.kind {
             Kind::Movie => Held {
+                unreleased,
+                last_search,
                 id,
                 have: u32::from(entry.get("hasFile").and_then(Value::as_bool).unwrap_or(false)),
                 total: 1,
@@ -426,7 +434,7 @@ impl Held {
                         Some(SeasonCount { number: number(s, "seasonNumber")?, have, total })
                     })
                     .collect();
-                Held { id, have, total, seasons }
+                Held { id, have, total, seasons, unreleased, last_search }
             }
         })
     }
@@ -963,9 +971,22 @@ pub struct Snapshot {
     pub detail: Detail,
 }
 
+/// Why an approved title with no file and no download is quiet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Idle {
+    /// Not released yet (cinemas, announced, upcoming) and nothing acceptable has turned up.
+    WaitingForRelease,
+    /// Released; the app has not grabbed anything yet.
+    Searching,
+}
+
 /// The finer facts of a title's download, for the details sheet: only what a source reported.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
+    /// Why an approved title has nothing downloading, when its app's record says.
+    pub idle: Option<Idle>,
+    /// When the app last searched for it, as `YYYY-MM-DD`.
+    pub last_search: Option<String>,
     /// Bytes received and bytes in all.
     pub bytes: Option<(u64, u64)>,
     /// Bytes a second, from NZBGet.
@@ -1027,6 +1048,18 @@ fn have_stage(have: Have) -> Option<Stage> {
 }
 
 fn build(t: &Tracker) -> Snapshot {
+    let mut snap = stages(t);
+    // Approved with no queue record and no NZBGet download: nothing is moving, so say why.
+    if snap.stage == Some(Stage::Approved) && !snap.not_sent {
+        if let Some(h) = t.held.as_ref().and_then(|h| h.as_ref()).filter(|h| h.have == 0) {
+            snap.detail.idle = Some(if h.unreleased { Idle::WaitingForRelease } else { Idle::Searching });
+            snap.detail.last_search = h.last_search.clone();
+        }
+    }
+    snap
+}
+
+fn stages(t: &Tracker) -> Snapshot {
     let mut snap = Snapshot {
         loading: false,
         stage: None,

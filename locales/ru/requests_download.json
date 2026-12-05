@@ -28,5 +28,9 @@
   "requests.dl_step_downloading": "Загрузка",
   "requests.dl_step_repair": "Восстановление и распаковка",
   "requests.dl_step_imported": "Импортировано",
-  "requests.dl_step_library": "В библиотеке"
+  "requests.dl_step_library": "В библиотеке",
+  "requests.dl_requested": "Запрошено",
+  "requests.dl_waiting_release": "Ждёт релиза",
+  "requests.dl_searching": "Поиск",
+  "requests.dl_last_search": "Последний поиск"
 }

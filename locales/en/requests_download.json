@@ -129,5 +129,21 @@
   "requests.dl_step_library": {
     "value": "In the library",
     "description": "Download details sheet, timeline step: ready to watch in the library."
+  },
+  "requests.dl_requested": {
+    "value": "Requested",
+    "description": "The Download button of a title that is approved but has nothing downloading yet."
+  },
+  "requests.dl_waiting_release": {
+    "value": "Waiting for a release",
+    "description": "Download details sheet: the film is in cinemas or announced and no acceptable release has been found."
+  },
+  "requests.dl_searching": {
+    "value": "Searching",
+    "description": "Download details sheet: the app has not grabbed a release for this title yet."
+  },
+  "requests.dl_last_search": {
+    "value": "Last search",
+    "description": "Download details sheet, row label: when Radarr or Sonarr last searched for the title."
   }
 }

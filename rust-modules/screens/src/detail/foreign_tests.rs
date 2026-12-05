@@ -206,6 +206,11 @@ fn the_download_pill_asks_once_and_follows_the_title_into_the_library() {
     tick(&mut screen, 700);
     assert_eq!(foreign(&screen).get(), Some(hero::Get::Asked));
 
+    // Approved with nothing queued: "Requested", no fill.
+    screen.foreign.as_mut().unwrap().apply(snapshot(progress::Stage::Approved));
+    assert_eq!(foreign(&screen).get(), Some(hero::Get::Waiting));
+    assert_eq!(foreign(&screen).fill(), 0.0);
+
     // The download starts: the pill is the bar, and the info segment and the pill both open the sheet.
     screen.foreign.as_mut().unwrap().apply(snapshot(progress::Stage::Downloading));
     assert_eq!(foreign(&screen).get(), Some(hero::Get::Downloading));

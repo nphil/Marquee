@@ -28,5 +28,9 @@
   "requests.dl_step_downloading": "Download",
   "requests.dl_step_repair": "Reparieren und entpacken",
   "requests.dl_step_imported": "Importiert",
-  "requests.dl_step_library": "In der Mediathek"
+  "requests.dl_step_library": "In der Mediathek",
+  "requests.dl_requested": "Angefragt",
+  "requests.dl_waiting_release": "Wartet auf eine Veröffentlichung",
+  "requests.dl_searching": "Suche läuft",
+  "requests.dl_last_search": "Letzte Suche"
 }

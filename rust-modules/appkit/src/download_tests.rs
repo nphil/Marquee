@@ -13,9 +13,9 @@ pub(crate) fn snap(stage: Stage, percent: Option<u8>, bytes: Option<(u64, u64)>)
 
 #[test]
 fn every_stage_maps_to_what_the_button_does() {
-    use Flight::{Active, Asked, None as Idle, Problem};
+    use Flight::{Active, Asked, None as Idle, Problem, Waiting};
     let table = [
-        (Stage::Requested, Asked), (Stage::Approved, Active), (Stage::Queued, Active), (Stage::Downloading, Active),
+        (Stage::Requested, Asked), (Stage::Approved, Waiting), (Stage::Queued, Active), (Stage::Downloading, Active),
         (Stage::Paused, Active), (Stage::Finishing, Active), (Stage::Importing, Active), (Stage::Imported, Active),
         (Stage::Attention, Problem), (Stage::Failed, Problem),
         (Stage::Partial, Idle), (Stage::Declined, Idle), (Stage::Available, Idle),

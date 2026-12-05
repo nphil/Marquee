@@ -143,7 +143,9 @@ pub enum Get {
     Sending,
     /// Asked for, waiting for approval.
     Asked,
-    /// Approved and on its way.
+    /// Approved; nothing is downloading yet.
+    Waiting,
+    /// Bytes are on their way.
     Downloading,
     /// Failed or needs attention.
     Problem,
@@ -159,6 +161,7 @@ impl Get {
         match self {
             Get::Download | Get::Sending => msg::requests_request_c(),
             Get::Asked => msg::requests_already_c(),
+            Get::Waiting => msg::requests_dl_requested_c(),
             Get::Downloading => msg::requests_dl_downloading_c(),
             Get::Problem => msg::requests_dl_problem_c(),
             Get::Available => msg::requests_available_c(),
@@ -171,7 +174,7 @@ impl Get {
         use plx_ui::icons::Icon;
         match self {
             Get::Download | Get::Sending => Icon::Bookmark,
-            Get::Asked | Get::Downloading | Get::NotYet => Icon::Clock,
+            Get::Asked | Get::Waiting | Get::Downloading | Get::NotYet => Icon::Clock,
             Get::Problem | Get::Unavailable => Icon::Alert,
             Get::Available => Icon::Check,
         }
@@ -179,7 +182,7 @@ impl Get {
 
     /// The pill is the progress readout rather than a button.
     pub fn in_flight(self) -> bool {
-        matches!(self, Get::Asked | Get::Downloading | Get::Problem)
+        matches!(self, Get::Asked | Get::Waiting | Get::Downloading | Get::Problem)
     }
 
     pub fn tone(self) -> plx_appkit::download::Tone {

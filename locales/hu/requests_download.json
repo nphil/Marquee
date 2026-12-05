@@ -28,5 +28,9 @@
   "requests.dl_step_downloading": "Letöltés",
   "requests.dl_step_repair": "Javítás és kicsomagolás",
   "requests.dl_step_imported": "Importálva",
-  "requests.dl_step_library": "A könyvtárban"
+  "requests.dl_step_library": "A könyvtárban",
+  "requests.dl_requested": "Kérve",
+  "requests.dl_waiting_release": "Kiadásra vár",
+  "requests.dl_searching": "Keresés",
+  "requests.dl_last_search": "Utolsó keresés"
 }

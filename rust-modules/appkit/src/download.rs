@@ -4,7 +4,7 @@ use crate::progress_words as progress_text;
 use plx_machine::machine::Measure;
 use plx_platform::i18n::msg;
 use plx_plex::plex::nzbget::{Post, PostStage};
-use plx_plex::plex::progress::{Snapshot, Stage};
+use plx_plex::plex::progress::{Idle, Snapshot, Stage};
 use plx_plex::plex::seerr::Kind;
 use plx_ui::icons::{self, Icon};
 use plx_ui::consts::{MARGIN_X, SAFE, SCR_W};
@@ -94,6 +94,8 @@ pub enum Flight {
     None,
     /// Asked for, waiting for approval.
     Asked,
+    /// Approved, but nothing is queued or downloading yet: no fill.
+    Waiting,
     /// Approved and on its way: queued, downloading, finishing or importing.
     Active,
     /// Failed or needs attention.
@@ -103,7 +105,8 @@ pub enum Flight {
 pub fn flight(stage: Option<Stage>) -> Flight {
     match stage {
         Some(Stage::Requested) => Flight::Asked,
-        Some(Stage::Approved | Stage::Queued | Stage::Downloading | Stage::Paused | Stage::Finishing | Stage::Importing | Stage::Imported) => Flight::Active,
+        Some(Stage::Approved) => Flight::Waiting,
+        Some(Stage::Queued | Stage::Downloading | Stage::Paused | Stage::Finishing | Stage::Importing | Stage::Imported) => Flight::Active,
         Some(Stage::Attention | Stage::Failed) => Flight::Problem,
         Some(Stage::Partial | Stage::Declined | Stage::Available) | None => Flight::None,
     }
@@ -245,6 +248,14 @@ pub fn lines(snap: &Snapshot, kind: Kind) -> Vec<Line> {
         if let Some(detail) = &words.detail { out.push(Line::Soft(detail.clone())); }
     }
     let d = &snap.detail;
+    match d.idle {
+        Some(Idle::WaitingForRelease) => out.push(Line::Soft(msg::requests_dl_waiting_release().to_string())),
+        Some(Idle::Searching) => out.push(Line::Soft(msg::requests_dl_searching().to_string())),
+        None => {}
+    }
+    if let Some(when) = &d.last_search {
+        out.push(Line::Row(msg::requests_dl_last_search(), day(when)));
+    }
     if let Some(speed) = d.speed {
         out.push(Line::Row(msg::requests_dl_speed(), msg::requests_dl_per_second(&plx_ui::fmt::bytes(i64::try_from(speed).unwrap_or(i64::MAX), (1, 1, 0)))));
     }
