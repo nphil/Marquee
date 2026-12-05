@@ -15,8 +15,12 @@ pub(super) const HEAD_H: f32 = plx_ui::page_header::GRID_TOP;
 pub(super) const LANDING_HEAD_H: f32 = HEAD_H + space::LG;
 /// The Films page's head is the library's: its grid stands at the library grid's line.
 pub(super) const FILMS_HEAD_H: f32 = HEAD_H;
-/// A typed search keeps only the pill and its results row.
-pub(super) const SEARCH_HEAD_H: f32 = HEAD_H + StatusOverlay::CTRL_H + space::MD;
+/// A typed search heads its sections as the library's search does: the words as the page title, the
+/// line naming what is searched under them.
+pub(super) const SEARCH_TITLE_Y: f32 = HEAD_H;
+pub(super) const SEARCH_TITLE_H: f32 = plx_ui::theme::size::HERO as f32 * 1.3;
+pub(super) const SEARCH_SCOPE_H: f32 = plx_ui::theme::size::CAPTION as f32 * 1.35;
+pub(super) const SEARCH_HEAD_H: f32 = SEARCH_TITLE_Y + SEARCH_TITLE_H + SEARCH_SCOPE_H + space::LG;
 pub(super) const HEAD_TO_ROW: f32 = 60.0;
 /// The read-out under the head while a page has nothing to show.
 pub(super) const NOTE_H: f32 = 220.0;

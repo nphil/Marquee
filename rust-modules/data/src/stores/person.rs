@@ -24,6 +24,8 @@ pub enum PersonCmd {
         thumb: String,
     },
     Close,
+    /// Seat a person read from TMDB through Seerr (a Discover cast bubble's page).
+    Tmdb(Box<crate::person::TmdbPerson>),
     /// The profile/account switch.
     Reset,
     /// The optimistic half of a view-state change, on the person's shelves.

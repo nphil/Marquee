@@ -190,7 +190,7 @@ impl RequestsScreen {
 
     /// Give focus to the poster the last page turn aimed at, once the page has it.
     pub(super) fn resolve_seat<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
-        if self.layer.is_some() || !self.films.open || self.results.is_some() {
+        if self.layer.is_some() || !self.films.open || !self.results.is_empty() {
             return;
         }
         let Some((row, col)) = self.films.seat else { return };

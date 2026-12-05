@@ -133,7 +133,7 @@ impl RequestsScreen {
     fn back<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
         if self.layer.is_some() {
             self.layer_back(fx);
-        } else if self.results.is_some() || !self.query.text().is_empty() {
+        } else if !self.results.is_empty() || !self.query.text().is_empty() {
             self.clear(fx);
         } else if !self.back_in_films(fx) {
             fx.push(Fx::App(AppFx::Search(SearchReq::Back)));

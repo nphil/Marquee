@@ -393,6 +393,8 @@ pub use crate::item_menu::has_actions as item_has_menu;
 pub use crate::player::ass_subtitles::{AssSubtitles, Mapping};
 /// The item menu's action vocabulary, for a screen that builds one (the Detail disc's press).
 pub use crate::item_menu::Action as ItemMenuAction;
+/// Where an item menu stands beside its anchor: shared with any page that opens a menu of its own.
+pub(crate) use crate::item_menu::panel_at as item_menu_panel_at;
 /// Re-exported so a screen's test host names its init through the registry.
 pub use crate::family::NoInit;
 /// Seats the engine's focus on a group of a screen: the item menu's delete confirmation hands focus
@@ -2582,7 +2584,11 @@ where
                 let keyword = plx_plex::plex::seerr::Keyword { id: *theme, name: name.clone() };
                 Box::new(crate::requests::RequestsScreen::themed(entry, id, keyword))
             }
-            AppArg::Content(ContentArg::RequestPerson { tmdb }) => Box::new(crate::requests::person::PersonScreen::new(entry, *tmdb)),
+            AppArg::Content(ContentArg::RequestPerson { tmdb }) => {
+                let mut page = crate::person::PersonScreen::tmdb(entry, *tmdb);
+                if let PageMemory::Person(memory) = &ret.memory { page.restore(memory); }
+                Box::new(page)
+            }
             // the first-run Favourites screen is OWNED (§14: "retirement 5b Onboard"); the route
             // word stays the loop's while the loop still names the page
             AppArg::Onboard => Box::new(crate::onboard::OnboardScreen::first_run(

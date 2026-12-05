@@ -44,9 +44,11 @@ use plx_ui::widgets::{Art, PageGround, StatusKind, StatusOverlay};
 use plx_ui::{Env, Painter, Rect, View};
 
 use super::registry::{
-    tile_facts, AppFx, CardIdentity, CardKeys, CardPageMemory, ContentArg, ContentLike, ContentReq, PageMemory,
-    PersonLike,
+    seerr_error_text, tile_facts, AppFx, CardIdentity, CardKeys, CardPageMemory, ContentArg, ContentLike, ContentReq, PageMemory,
+    PersonLike, RequestsCmd,
 };
+
+mod tmdb;
 
 // -------------------------------------------------------------------------------------------
 // element-key + group-id namespace (module doc: "Element-key namespace")
@@ -368,6 +370,22 @@ impl<H: ContentLike> CardSource<H> for ShelfCards<'_> {
     fn progress(&self, i: usize) -> Option<f32> {
         self.person.shelf(self.kind).get(i).and_then(|m| m.resume_frac())
     }
+    /// A title no server holds has no item menu.
+    fn holdable(&self, i: usize) -> bool {
+        self.person.shelves[self.kind].wanted(i).is_none()
+    }
+    /// A title no server holds wears Seerr's request state, as Discover's posters do.
+    fn overlay(&self, p: Painter, i: usize, tile: &plx_ui::cards::Tile, measure: &dyn Measure) {
+        use plx_ui::theme::{size, space};
+        let Some(word) = self.person.shelves[self.kind].wanted(i).and_then(|w| w.state.badge()).map(plx_appkit::progress_words::badge_word) else {
+            return;
+        };
+        let inset = space::SM;
+        let chrome = plx_ui::widgets::badge_w("", None, measure);
+        let fit = measure.fit_line(word, (tile.rect.w - 2.0 * inset - chrome).max(0.0), size::CAPTION, true);
+        let cy = tile.rect.y + inset + plx_ui::widgets::BADGE_H * 0.5;
+        plx_ui::widgets::badge(p, tile.rect.x + inset, cy, fit.to_str().unwrap_or_default(), None, plx_ui::widgets::BadgeStyle::OverArt, measure);
+    }
 }
 
 // -------------------------------------------------------------------------------------------
@@ -393,6 +411,9 @@ struct Page {
     sid: ServerId,
     key: String,
     guid: String,
+    /// A person read from TMDB through Seerr instead of a Plex server: the page asks for it and
+    /// seats the answer in the store.
+    tmdb: Option<Box<tmdb::Source>>,
     name: String,
     thumb: String,
 
@@ -490,6 +511,9 @@ impl LogicalState for PersonScreen {
             page.cards.len(),
             page.cards.next
         ));
+        if let Some(source) = &page.tmdb {
+            out.push_str(&format!(" tmdb={} ready={}", source.id, u8::from(source.seat.answered)));
+        }
     }
 }
 
@@ -516,6 +540,15 @@ impl PersonScreen {
         }
     }
 
+    /// Mount a person read from TMDB through Seerr (a Discover cast bubble): the same page, its
+    /// header and shelves seated from that answer.
+    pub fn tmdb(entry: EntryId, tmdb: u32) -> Self {
+        // The key is only this page's identity: a TMDB person is never addressed on a server.
+        let mut screen = Self::new(entry, plx_plex::plex::ServerId::UNSET, format!("tmdb/{tmdb}"), String::new(), String::new(), String::new());
+        screen.page.tmdb = Some(Box::new(tmdb::Source::new(tmdb)));
+        screen
+    }
+
     /// The page's `Focusable` (see `focusable_via_view!` below): the stack's view over the page.
     fn view<H: ContentLike + PersonLike>(&self) -> impl Focusable<H> + '_ {
         self.stack.view(&self.page)
@@ -533,6 +566,7 @@ impl Page {
             sid,
             key,
             guid,
+            tmdb: None,
             name,
             thumb,
             header_marked: false,
@@ -558,24 +592,51 @@ impl Page {
 
     /// Claim this Bridge's Person owner for this identity through the addressed store effect.
     fn request_store<H: ContentLike + PersonLike>(&mut self, fx: &mut Effects<'_, H>) {
-        fx.push(plx_machine::machine::Fx::App(AppFx::Store(
-            plx_data::stores::StoreId::Person,
-            plx_data::stores::StoreCmd::Person(PersonCmd::Open {
-            sid: self.sid,
-            key: self.key.clone(),
-            guid: self.guid.clone(),
-            name: self.name.clone(),
-            thumb: self.thumb.clone(),
-            }),
-        )));
+        let cmd = match self.tmdb.as_deref_mut() {
+            Some(source) => {
+                if !source.asked {
+                    source.asked = true;
+                    fx.push(plx_machine::machine::Fx::App(AppFx::Requests(RequestsCmd::Person { tmdb: source.id, reply: source.reply_to() })));
+                }
+                PersonCmd::Tmdb(Box::new(source.seat.clone()))
+            }
+            None => PersonCmd::Open {
+                sid: self.sid,
+                key: self.key.clone(),
+                guid: self.guid.clone(),
+                name: self.name.clone(),
+                thumb: self.thumb.clone(),
+            },
+        };
+        fx.push(plx_machine::machine::Fx::App(AppFx::Store(plx_data::stores::StoreId::Person, plx_data::stores::StoreCmd::Person(cmd))));
         self.header_dirty = true;
         self.amb_seeded = false;
     }
 
+    /// Seat the Seerr answer that arrived for a TMDB person.
+    fn receive<H: ContentLike + PersonLike>(&mut self, fx: &mut Effects<'_, H>) {
+        let Some(source) = self.tmdb.as_deref_mut() else { return };
+        if !source.receive() {
+            return;
+        }
+        let seat = Box::new(source.seat.clone());
+        fx.push(plx_machine::machine::Fx::App(AppFx::Store(
+            plx_data::stores::StoreId::Person,
+            plx_data::stores::StoreCmd::Person(PersonCmd::Tmdb(seat)),
+        )));
+        fx.invalidate(Provenance::Landing(fx.from()));
+    }
+
+    /// Whether the store's person is this page's.
+    fn holds(&self, p: &Person) -> bool {
+        match &self.tmdb {
+            Some(source) => p.tmdb == source.id,
+            None => p.tmdb == 0 && plx_plex::plex::same_item((p.sid, p.key.as_str()), (self.sid, self.key.as_str())),
+        }
+    }
+
     fn person<'a, H: PersonLike>(&self, cx: &Cx<'a, H>) -> Option<&'a Person> {
-        H::person(cx).current().filter(|p| {
-            plx_plex::plex::same_item((p.sid, p.key.as_str()), (self.sid, self.key.as_str()))
-        })
+        H::person(cx).current().filter(|p| self.holds(p))
     }
 
     fn sync_card_keys<H: PersonLike>(&mut self, cx: &Cx<'_, H>) {
@@ -738,13 +799,18 @@ impl Page {
         }
     }
 
+    /// The focused card's library item; a title no server holds has none.
     pub fn focused_item<'a, H: PersonLike>(
         &self,
         focus: Option<plx_machine::machine::FocusKey<u32>>,
         cx: &Cx<'a, H>,
     ) -> Option<&'a PmsMovie> {
         let p = self.person(cx)?;
-        self.focused_movie_in(p, focus.filter(|k| k.entry == self.entry).map(|k| k.elem))
+        let elem = focus.filter(|k| k.entry == self.entry).map(|k| k.elem);
+        match elem.and_then(|e| self.locate(p, e))? {
+            Located::Shelf(kind, col) if p.shelves[kind].wanted(col).is_none() => p.shelf(kind).get(col),
+            _ => None,
+        }
     }
 
     /// The zero-area geometric anchor. Keeping this separate from [`Self::header_rect`] lets DOWN
@@ -852,9 +918,7 @@ impl Page {
     /// The scenario has no frame capability; it reads the header's last measured answer and
     /// waits for the next measure after a store invalidation, just as the painted header does.
     pub fn bio_available(&self, view: plx_data::person::PersonView<'_>) -> bool {
-        view.current().is_some_and(|person| plx_plex::plex::same_item(
-            (person.sid, person.key.as_str()), (self.sid, self.key.as_str())))
-            && self.bio_more()
+        view.current().is_some_and(|person| self.holds(person)) && self.bio_more()
     }
 
     /// **Is there more biography than the header shows?** The one predicate the `MORE` mark, the
@@ -886,17 +950,19 @@ impl Page {
         }
     }
 
-    /// A press committed on card `elem`: leave for its detail page.
+    /// A press committed on card `elem`: leave for its library page, or for its Discover page when
+    /// no server holds it.
     fn open_card<H: ContentLike + PersonLike>(&self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
-        let item = self.person(cx).and_then(|p| self.focused_movie_in(p, Some(elem)));
-        if let Some(m) = item {
-            fx.push(plx_machine::machine::Fx::App(AppFx::Content(
-                ContentReq::Push(ContentArg::Detail {
-                    sid: m.sid,
-                    rk: m.rk.clone(),
-                }),
-            )));
-        }
+        let Some(p) = self.person(cx) else { return };
+        let arg = match self.locate(p, elem) {
+            Some(Located::Shelf(kind, col)) => match (p.shelves[kind].wanted(col), p.shelf(kind).get(col)) {
+                (Some(w), _) => ContentArg::RequestTitle { kind: w.kind, tmdb: w.tmdb },
+                (None, Some(m)) => ContentArg::Detail { sid: m.sid, rk: m.rk.clone() },
+                (None, None) => return,
+            },
+            _ => return,
+        };
+        fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(arg))));
     }
 
     // ---- draw ----
@@ -1032,6 +1098,15 @@ impl Page {
             return;
         }
         let band = Rect::new(0.0, y, SCR_W, CARD_H);
+        if let Some(error) = self.tmdb.as_ref().and_then(|s| s.failed) {
+            let reason = match error {
+                plx_plex::plex::seerr::SeerrError::NotFound => plx_platform::i18n::msg::requests_person_not_found(),
+                other => seerr_error_text(other),
+            };
+            let reason = CString::new(reason).unwrap_or_default();
+            StatusOverlay::new(band, plx_platform::i18n::msg::requests_failed_c(), StatusKind::Failed).reason(&reason).draw(env, p);
+            return;
+        }
         if !person.landed {
             let phase = plx_ui::widgets::skeleton_phase(self.spin_ms as u32);
             plx_ui::widgets::skeleton_bar(
@@ -1224,7 +1299,10 @@ impl<H: ContentLike + PersonLike> Machine<H> for PersonScreen {
         // The content the stack reads is current before it reads it for this event.
         let mut live = false;
         match ev {
-            ScreenEvent::Tick(t) => live = self.page.pre_tick(t.dt(), cx),
+            ScreenEvent::Tick(t) => {
+                self.page.receive(fx);
+                live = self.page.pre_tick(t.dt(), cx);
+            }
             ScreenEvent::StoreChanged(ord, _) if *ord == plx_data::stores::StoreId::Person.ord() => {
                 self.page.header_dirty = true;
                 self.page.refresh_store_cache(cx);
@@ -2196,6 +2274,42 @@ mod tests {
             plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(ContentArg::Detail { sid, rk })))
                 if *sid == ServerId::UNSET && rk == "m0"
         )));
+        store.run(PersonCmd::Close);
+    }
+
+    /// A TMDB person is the same page: an owned credit opens its library page, any other its
+    /// Discover page, and only the owned one is a library item with a menu.
+    #[test]
+    fn a_tmdb_person_opens_owned_titles_in_the_library_and_the_rest_on_discover() {
+        let _serial = plx_base::testlock::serial();
+        let mut store = plx_data::stores::person::PersonStore::default();
+        let mut shelf = plx_data::person::Shelf { total: 2, ..Default::default() };
+        shelf.items = vec![item("33"), item("tmdb/0/1")];
+        shelf.roles = vec![String::new(); 2];
+        let wanted = plx_data::person::Wanted { kind: plx_plex::plex::seerr::Kind::Movie, tmdb: 1, state: Default::default() };
+        shelf.wanted = vec![None, Some(wanted)];
+        let seat = plx_data::person::TmdbPerson { tmdb: 7, name: "Keanu".into(), shelves: [shelf, Default::default()], answered: true, ..Default::default() };
+        store.run(PersonCmd::Tmdb(Box::new(seat)));
+        let mut s = PersonScreen::tmdb(EntryId(0), 7);
+        s.page.refresh_store_cache(&cx(&FixtureMeasure, store.view()));
+        lay(&mut s, &store, &FixtureMeasure);
+        let m = FixtureMeasure;
+        let open = |s: &mut PersonScreen, col: usize| {
+            let focus = focus_of(s, &store, 0, col);
+            let cxv = Cx { focus: FocusRead { current: Some(focus), ..Default::default() }, ..cx(&m, store.view()) };
+            let mut present = plx_machine::present::Present::new();
+            let mut buf: Vec<plx_machine::machine::Stamped<PersonHost>> = Vec::new();
+            let mut fx = Effects::new(&mut buf, plx_machine::machine::MachineId::Instance(plx_machine::machine::InstanceId(0)), &mut present);
+            Machine::<PersonHost>::step(s, &ScreenEvent::PressCommit(plx_machine::machine::PressId(1)), &cxv, &mut fx);
+            let item = s.focused_item(Some(focus), &cxv).is_some();
+            drop(fx);
+            (buf.into_iter().find_map(|st| match st.fx {
+                plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(arg))) => Some(arg),
+                _ => None,
+            }), item)
+        };
+        assert!(matches!(open(&mut s, 0), (Some(ContentArg::Detail { rk, .. }), true) if rk == "33"));
+        assert!(matches!(open(&mut s, 1), (Some(ContentArg::RequestTitle { tmdb: 1, .. }), false)));
         store.run(PersonCmd::Close);
     }
 

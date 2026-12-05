@@ -3399,7 +3399,13 @@ fn page_probe(d: &Dispatcher<AppHost>, rig: &Bridge) -> String {
                 });
             } else { out.push_str("- epwatched=-"); }
         }
-        AppArg::Content(ContentArg::Person { .. }) => {
+        AppArg::Content(arg @ (ContentArg::Person { .. } | ContentArg::RequestPerson { .. })) => {
+            if matches!(arg, ContentArg::RequestPerson { .. }) {
+                // the page's own line ends with its `tmdb=` and `ready=` read-outs
+                let mut line = String::new();
+                instance.screen.state().probe(&mut line);
+                if let Some(at) = line.find(" tmdb=") { out.push_str(&line[at..]); }
+            }
             let filmography = d.nav.is_surface(owner)
                 && d.nav.entry(owner).is_some_and(|e| matches!(e.arg, AppArg::Content(ContentArg::Filmography { .. })));
             let _ = write!(out, " card={} filmography={}", card as u8, filmography as u8);
@@ -3422,7 +3428,7 @@ fn page_probe(d: &Dispatcher<AppHost>, rig: &Bridge) -> String {
             } else { out.push_str(" sid=- rk=-"); }
         }
         AppArg::Requests
-        | AppArg::Content(ContentArg::RequestTitle { .. } | ContentArg::RequestTheme { .. } | ContentArg::RequestPerson { .. }) => {
+        | AppArg::Content(ContentArg::RequestTitle { .. } | ContentArg::RequestTheme { .. }) => {
             out.push(' ');
             instance.screen.state().probe(&mut out);
             let _ = write!(out, " card={}", u8::from(card));

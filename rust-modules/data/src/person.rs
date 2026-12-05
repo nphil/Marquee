@@ -103,7 +103,7 @@ const RESOLVE_LIMIT: i64 = 12;
 /// One shelf of a person's page. The three fields move together and must never be updated apart:
 /// the captions describe THESE items by index, and the total is the number to print rather than
 /// `items.len()`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shelf {
     /// every item of this kind the `/media` response held, in server order
@@ -117,6 +117,52 @@ pub struct Shelf {
     /// rather than a field on `PmsMovie`, because a character name is a fact about a *person's
     /// credit in* an item, not about the item: the same movie on a home shelf has no role.
     pub roles: Vec<String>,
+    /// For a TMDB person ([`TmdbPerson`]), PARALLEL to `items`: `Some` for a title no server holds,
+    /// which opens its Discover page instead of a library one. Empty on a Plex person's shelves.
+    #[serde(skip)]
+    pub wanted: Vec<Option<Wanted>>,
+}
+
+/// A credit on a TMDB person's shelf that no server holds: its row is a stand-in whose `rk` is an
+/// identity only, never an address on a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub kind: plx_plex::plex::seerr::Kind,
+    pub tmdb: u32,
+    /// Seerr's request state, for the badge over the poster.
+    pub state: plx_plex::plex::seerr::MediaState,
+}
+
+impl Shelf {
+    pub fn wanted(&self, i: usize) -> Option<Wanted> {
+        self.wanted.get(i).copied().flatten()
+    }
+}
+
+/// A person read from TMDB through Seerr, seated on the same page a Plex person has: the header
+/// facts and the shelves, built by the page, with no server to ask. `answered` is false for the
+/// placeholder seated while the read is out.
+#[derive(Clone, Default)]
+pub struct TmdbPerson {
+    pub tmdb: u32,
+    /// The server whose photo proxy draws the pictures.
+    pub sid: ServerId,
+    pub name: String,
+    /// The headshot's whole address on TMDB.
+    pub photo: String,
+    pub bio: String,
+    pub roles: Vec<String>,
+    pub born: String,
+    pub died: String,
+    pub birthplace: String,
+    pub shelves: [Shelf; NSHELF],
+    pub answered: bool,
+}
+
+impl std::fmt::Debug for TmdbPerson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TmdbPerson").field("tmdb", &self.tmdb).field("answered", &self.answered).finish_non_exhaustive()
+    }
 }
 
 /// The shelves a person's page has, in flow order. `ui/person.rs` indexes everything by this.
@@ -207,6 +253,9 @@ pub struct Person {
     /// agree on, which is what makes [`resolve_local`] possible. Empty when the credit row carried
     /// none, which costs both the biography and every cross-server join.
     pub guid: String,
+    /// The TMDB id of a person seated from Seerr ([`TmdbPerson`]), `0` for a Plex person. Such a
+    /// person has no sources: nothing here fetches for it.
+    pub tmdb: u32,
     pub name: String,
     pub thumb: String,
     /// Biography, from plex.tv. Empty until the profile fetch lands — and STAYS empty for a person
@@ -412,7 +461,7 @@ pub fn facts_pending(p: &Person) -> bool {
     // **And only when there is something to ask.** A person with no plex.tv guid is never
     // addressed (`address` has nothing to send), so no attempt can ever turn `profile_tried`; the
     // wait would be unbounded in exactly the way the paragraph above rules out.
-    !p.profiled && !p.profile_tried && !p.guid.is_empty()
+    !p.profiled && !p.profile_tried && (!p.guid.is_empty() || p.tmdb != 0)
 }
 
 // Shelves have their OWN pending question already — [`loading`], just below — which is `!landed`
@@ -1053,6 +1102,7 @@ fn open(
         sid,
         key: key.to_string(),
         guid: guid.to_string(),
+        tmdb: 0,
         name: name.to_string(),
         thumb: thumb.to_string(),
         bio: String::new(),
@@ -1078,6 +1128,37 @@ fn open(
             seed_dev_profile(p);
         }
     }
+}
+
+/// Seat a person read from TMDB, replacing whatever the page held. It has no sources, so the pump
+/// asks nothing for it; the shelves are final as given.
+fn seat_tmdb(state: &mut PersonState, adapter: &PersonAdapter, t: TmdbPerson) {
+    state.supersede(adapter);
+    state.revision += 1;
+    let TmdbPerson { tmdb, sid, name, photo, bio, roles, born, died, birthplace, shelves, answered } = t;
+    state.current = Some(Person {
+        sid,
+        key: String::new(),
+        guid: String::new(),
+        tmdb,
+        name,
+        thumb: photo,
+        bio,
+        roles,
+        born,
+        died,
+        birthplace,
+        shelves,
+        srcs: Vec::new(),
+        landed: answered,
+        profiled: answered,
+        profile_tried: answered,
+        credits: Vec::new(),
+        credited: true,
+        // Never read: `sync_roster` leaves a TMDB person alone.
+        roster_gen: 0,
+        roster_sig: None,
+    });
 }
 
 /// `/tmp/plxnative-personbio[=<text>]` — **stand in for the plex.tv biography record**, so the
@@ -1209,6 +1290,10 @@ impl PersonState {
                 close(self, adapter);
                 true
             }
+            PersonCmd::Tmdb(person) => {
+                seat_tmdb(self, adapter, *person);
+                true
+            }
             PersonCmd::Reset => {
                 reset(self, adapter);
                 true
@@ -1268,7 +1353,7 @@ impl PersonState {
                 if self.session_identity != identity {
                     self.session_identity = identity;
                     self.supersede(adapter);
-                    if let Some(person) = &mut self.current {
+                    if let Some(person) = self.current.as_mut().filter(|p| p.tmdb == 0) {
                         person.profiled = false;
                         person.credited = false;
                         session_changed = true;
@@ -1465,7 +1550,7 @@ fn sync_roster(state: &mut PersonState, adapter: &PersonAdapter, keys: &ClientKe
     else {
         return false;
     };
-    if old == gen {
+    if old == gen || state.current().is_some_and(|p| p.tmdb != 0) {
         if let Some(p) = state.current.as_mut().filter(|p| p.roster_sig.is_none()) {
             p.roster_sig = Some(roster_sig(keys));
         }
@@ -2481,6 +2566,7 @@ pub fn install_for_test(&mut self, movies: Vec<PmsMovie>, shows: Vec<PmsMovie>) 
         total: items.len(),
         items,
         roles: Vec::new(),
+        wanted: Vec::new(),
     });
     p.srcs[0].landed = true;
     p.srcs[0].roled = false;
@@ -2517,6 +2603,7 @@ pub fn install_source_for_test(&mut self, sid: ServerId, movies: Vec<PmsMovie>, 
         total: items.len(),
         items,
         roles: Vec::new(),
+        wanted: Vec::new(),
     });
     source.landed = true;
     source.roled = false;
@@ -3177,6 +3264,7 @@ mod tests {
                 total: items.len(),
                 items,
                 roles: Vec::new(),
+                wanted: Vec::new(),
             }),
             matches: Vec::new(),
         }))
@@ -3215,6 +3303,7 @@ mod tests {
             total,
             items: movies,
             roles,
+            wanted: Vec::new(),
         };
         s
     }
