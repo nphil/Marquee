@@ -61,5 +61,6 @@
   "requests.mood_haunted_house": "Casa encantada",
   "requests.mood_alien_invasion": "Invasión alienígena",
   "requests.mood_christmas": "Navidad",
-  "requests.mood_found_footage": "Metraje encontrado"
+  "requests.mood_found_footage": "Metraje encontrado",
+  "requests.themes_more": "+{n} más"
 }

@@ -222,7 +222,7 @@ fn populated_detail_geometry_uses_recorded_metrics() {
     plx_ui::rec::assert_measured_geometry(|measure| {
         let mut s = bare(sid, "show");
         let meta = test_store().view();
-        s.about_rows.update(s.detail(meta).unwrap());
+        s.about_rows.update(s.detail(meta).unwrap(), measure);
         s.season_metrics.update(s.detail(meta).unwrap(), measure);
         let context = cx(measure, None);
         let mut groups = Vec::new();

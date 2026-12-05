@@ -1743,9 +1743,11 @@ impl<H: ContentLike + crate::registry::MetadataLike> Focusable<H> for DetailScre
                 (0, Dir::Down, true) => Some(about::LANGUAGES_ELEM),
                 (0, Dir::Down, false) if self.about_rows.theme_count() > 0 => Some(about::THEME_ELEM_START),
                 (1, Dir::Up, _) => Some(about::CARD_ELEM),
-                (2, Dir::Up, _) => Some(about::CARD_ELEM),
-                (n, Dir::Up, _) if n > 2 => Some(about::THEME_ELEM_START + (n - 3) as u32),
-                (n, Dir::Down, _) if n >= 2 && n - 1 < self.about_rows.theme_count() => Some(about::THEME_ELEM_START + (n - 1) as u32),
+                (n, dir, _) if n >= 2 => match self.about_rows.chip_step(n - 2, dir) {
+                    Some(j) => Some(about::THEME_ELEM_START + j as u32),
+                    None if dir == Dir::Up => Some(about::CARD_ELEM),
+                    None => None,
+                },
                 _ => None,
             },
         };
@@ -1864,7 +1866,7 @@ impl<H: ContentLike + crate::registry::MetadataLike> Focusable<H> for DetailScre
                 let base = match i {
                     0 => self.about_rows.card_rect(d, top, measure),
                     1 => self.about_rows.languages_rect(top, measure),
-                    n => self.about_rows.theme_rect(n - 2, top, measure),
+                    n => self.about_rows.theme_rect(n - 2, top),
                 };
                 (base, base, Some(i as u32))
             }
@@ -2154,6 +2156,9 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
             }
             ScreenEvent::Tick(t) => {
                 self.pump_replies(t.ms, t.dt(), meta, fx);
+                if self.foreign.as_mut().is_some_and(|f| f.step_themes(t.dt(), cx.measure)) {
+                    fx.note(plx_machine::present::PresentEvent::Motion);
+                }
                 self.tick(*t, cx, fx);
                 Handled::Yes
             }
@@ -2221,7 +2226,7 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
                     self.about_rows.invalidate();
                     if let Some(detail) = self.detail(meta) {
                         self.season_metrics.update(detail, cx.measure);
-                        self.about_rows.update(detail);
+                        self.about_rows.update(detail, cx.measure);
                     }
                 }
                 self.pump_restore(meta, fx);
@@ -2797,6 +2802,9 @@ impl<H: ContentLike + crate::registry::MetadataLike> Screen<H> for DetailScreen 
         }
         if let Some(pick) = self.foreign.as_ref().and_then(|g| g.picker()) {
             plx_appkit::season_pick::draw(f.painter, pick, f.underlay, f.cx.measure);
+        }
+        if let Some(list) = self.foreign.as_ref().and_then(|g| g.themes()) {
+            list.draw(f.painter, f.underlay, f.cx.measure);
         }
         // **This page draws no panel at all any more.** All three of its own — *Also available*,
         // *Track information* and *About* — are `ModalStack` surfaces since phase 10, so the
@@ -3975,7 +3983,7 @@ impl DetailScreen {
         if let Some(d) = d {
             self.note_lineage(d);
             self.season_metrics.update(d, cx.measure);
-            self.about_rows.update(d);
+            self.about_rows.update(d, cx.measure);
         }
 
         let focused = cx
@@ -4552,7 +4560,9 @@ impl DetailScreen {
     fn activate<H: ContentLike + crate::registry::MetadataLike>(&mut self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         let meta = H::metadata(cx);
         let local = self.locate(elem, meta).and_then(Located::local_key).unwrap_or(elem);
-        if self.foreign.is_some() && self.activate_foreign(self.locate(elem, meta), cx.tick.ms, meta, fx) {
+        // The chip an About press landed on: what a list it opens hangs off.
+        let anchor = <Self as Focusable<H>>::place(self, &elem, cx, At::Drawn).map(|placed| placed.rect);
+        if self.foreign.is_some() && self.activate_foreign(self.locate(elem, meta), anchor, cx.tick.ms, meta, fx) {
             fx.invalidate(Provenance::Input);
             return;
         }

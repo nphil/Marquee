@@ -163,5 +163,12 @@
   "requests.mood_found_footage": {
     "value": "Found footage",
     "description": "Requests area, mood list. A horror and thriller style filmed as if recovered camera footage."
+  },
+  "requests.themes_more": {
+    "value": "+{n} more",
+    "description": "Title page, Themes column. The last chip when a title has more themes than fit: it opens the whole list. {n} is how many are not shown.",
+    "args": {
+      "n": "i64"
+    }
   }
 }

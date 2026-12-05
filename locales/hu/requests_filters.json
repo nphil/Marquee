@@ -61,5 +61,6 @@
   "requests.mood_haunted_house": "Kísértetház",
   "requests.mood_alien_invasion": "Idegen invázió",
   "requests.mood_christmas": "Karácsony",
-  "requests.mood_found_footage": "Found footage"
+  "requests.mood_found_footage": "Found footage",
+  "requests.themes_more": "+{n} további"
 }
