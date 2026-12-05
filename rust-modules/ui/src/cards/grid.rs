@@ -81,6 +81,8 @@ pub struct GridSpec {
     pub landings: bool,
     /// Rows REST rather than snap (see [`resting`](Self::resting)).
     pub rests: bool,
+    /// The page never scrolls for this grid (see [`pinned`](Self::pinned)).
+    pub pinned: bool,
     /// Every visible cell carries its sort value line ([`card_row::SortValue`]) and the grid's
     /// rows are [`card_row::SORT_VALUE_ROW_GAP`] apart, opening [`card_row::SORT_VALUE_OPEN`] on focus.
     pub value_line: bool,
@@ -89,7 +91,7 @@ pub struct GridSpec {
 impl GridSpec {
     /// A grid that scrolls home when focus leaves it.
     pub const fn new(top: f32, edge: f32) -> Self {
-        Self { top, edge, home_when_unfocused: true, cols: COLS, style: STYLE, left: MARGIN_X, scroll: ScrollMode::Own, landings: false, rests: false, value_line: false }
+        Self { top, edge, home_when_unfocused: true, cols: COLS, style: STYLE, left: MARGIN_X, scroll: ScrollMode::Own, landings: false, rests: false, pinned: false, value_line: false }
     }
 
     /// **A grid whose rows rest where the first row does** (the Library's rule, `poster_grid::rest_scroll`):
@@ -101,6 +103,13 @@ impl GridSpec {
     /// the screen still shows, so the edge is the screen's top (0).
     pub const fn resting(top: f32) -> Self {
         Self { rests: true, ..Self::new(top, 0.0) }
+    }
+
+    /// **A grid of a page that holds all its rows on screen**: a focused row never moves the page, so
+    /// the header above and every row stay where they are and only focus travels (the design keeps
+    /// the open caption band over the bottom margin rather than scrolling for it).
+    pub const fn pinned(self) -> Self {
+        Self { pinned: true, ..self }
     }
 
     /// The distance between two COLLAPSED rows' tops: what a page whose chrome tucks once the first
@@ -332,7 +341,10 @@ impl Grid {
                 if deliberate || arrived.is_none() {
                     self.returning = false;
                 }
+                // The owner reads the wanted scroll from this very event (`Stack::reveal_on`), a tick
+                // before the next one would have refreshed it: it names the row focus is moving to.
                 if let Some(a) = arrived {
+                    self.reveal = Some(self.reveal_of(a, src.len()));
                     self.seen = if arrival { Seen::Deliberate(a) } else { Seen::of(by, a) };
                 }
                 let left_cards = arrived.is_none() && left.is_some();
@@ -477,16 +489,7 @@ impl Grid {
             }
         }
         let home = if self.spec.home_when_unfocused { 0.0 } else { self.target };
-        let wanted = focus.map(|i| {
-            let row = i / self.spec.cols;
-            let at = if self.spec.rests {
-                self.rest_scroll(row, f32::INFINITY)
-            } else {
-                poster_grid::snap_row_in_for(self.band_h(), &self.spec.geom(), self.scroll.pos + self.shift, row, src.len(), self.spec.top, self.spec.edge)
-            };
-            (row, at)
-        });
-        self.reveal = wanted;
+        self.reveal = focus.map(|i| self.reveal_of(i, src.len()));
         if let Some(i) = focus {
             self.bands.note_card(i / self.spec.cols, i);
         }
@@ -498,7 +501,7 @@ impl Grid {
         if self.spec.scroll == ScrollMode::External {
             return;
         }
-        self.target = wanted.map_or(home, |(_, at)| at);
+        self.target = self.reveal.map_or(home, |(_, at)| at);
         self.scroll.step(self.target, K_SCROLL, dt);
         if (self.scroll.pos - self.target).abs() > 0.25 || self.scroll.vel.abs() > 0.5 {
             fx.note(PresentEvent::Motion);
@@ -668,6 +671,19 @@ impl Grid {
     /// grid springs to it.
     pub fn reveal_target(&self) -> Option<f32> {
         self.reveal.map(|(_, at)| at)
+    }
+
+    /// The focused row of card `i` in `len` cards and the scroll it wants.
+    fn reveal_of(&self, i: usize, len: usize) -> (usize, f32) {
+        let row = i / self.spec.cols;
+        let at = if self.spec.pinned {
+            0.0
+        } else if self.spec.rests {
+            self.rest_scroll(row, f32::INFINITY)
+        } else {
+            poster_grid::snap_row_in_for(self.band_h(), &self.spec.geom(), self.scroll.pos + self.shift, row, len, self.spec.top, self.spec.edge)
+        };
+        (row, at)
     }
 
     /// Whether the grid's rows rest where the first row does ([`GridSpec::resting`]).

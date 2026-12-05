@@ -117,6 +117,12 @@ pub(super) fn status_band(top: f32, editing: bool) -> Rect {
     Rect::new(0.0, top, SCR_W, h)
 }
 
+/// The Films page's status line, in the band between the head and the first row, with the page
+/// moved up by `shift` (the lift and the scroll).
+pub(super) fn status_line(shift: f32) -> Rect {
+    Rect::new(MARGIN_X, HEAD_H - shift, SCR_W - 2.0 * MARGIN_X, STATUS_H)
+}
+
 /// A shelf's block: its heading, the posters, the caption band and the air under it.
 pub(super) fn block_h(band: f32) -> f32 {
     HEAD_TO_ROW + POSTER.h + plx_ui::consts::UNDER_LABEL_AIR + band

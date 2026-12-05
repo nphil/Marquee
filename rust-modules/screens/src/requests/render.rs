@@ -204,7 +204,7 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
         note(screen, f, p);
         return;
     };
-    let line = Rect::new(MARGIN_X, layout::LANDING_HEAD_H - screen.lift() - scroll, SCR_W - 2.0 * MARGIN_X, layout::STATUS_H);
+    let line = layout::status_line(screen.lift() + scroll);
     if plx_ui::on_axis(line.y, line.h, SCR_H, 0.0) {
         let measure = f.cx.measure;
         let size = theme::size::CAPTION;
