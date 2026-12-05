@@ -6,6 +6,7 @@ use super::films::Note;
 use super::layout::PAGE;
 use super::*;
 use plx_machine::machine::Stamped;
+use plx_ui::screen::{At, Focusable};
 use plx_platform::i18n::msg;
 use plx_plex::plex::seerr::SeerrError;
 use plx_plex::plex::session::FeedbackChange;
@@ -293,4 +294,28 @@ fn a_theme_chip_opens_the_films_page_of_that_theme_and_back_leaves_for_the_title
     let (taken, out) = h.press_key(Key::Back);
     assert_eq!(taken, Handled::Yes);
     assert!(matches!(app(&out).as_slice(), [AppFx::Content(ContentReq::Back)]));
+}
+
+#[test]
+fn down_and_up_in_the_grid_leave_the_page_where_it_is() {
+    let mut h = Harness::films_read(2);
+    let grid = Sec::Grid(h.screen.grid_gen);
+    let line = layout::status_line(0.0);
+    for (k, from, to) in [(Key::Down, 0, 7), (Key::Up, 7, 0), (Key::Down, 3, 10), (Key::Up, 10, 3)] {
+        let (taken, _) = h.press_on(h.film(from), k);
+        assert_eq!(taken, Handled::No, "{k:?} is the focus engine's");
+        h.rest_on(h.film(to));
+        for ms in 0..120 {
+            h.tick_at(ms * 17);
+        }
+        let stack = &h.screen.stack;
+        assert_eq!((stack.scroll(), stack.target()), (0.0, 0.0), "{k:?} to poster {to}");
+        let painted = stack.grid(grid).unwrap().painted(plx_ui::Painter::root(), PAGE);
+        assert_eq!(painted, 0..PAGE, "{k:?} to poster {to}: every poster is drawn");
+        // The status line's text stays clear of the posters, the focused one's pop included.
+        for i in 0..PAGE {
+            let at = Focusable::<ReqHost>::place(&h.screen, &h.film(i), &h.cx(), At::Drawn).unwrap().rect;
+            assert!(at.y >= line.cy() + plx_ui::theme::size::CAPTION as f32 / 2.0, "{k:?} to poster {to}: poster {i} covers the status line");
+        }
+    }
 }

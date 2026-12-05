@@ -172,7 +172,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
             }
             Mode::Films => {
                 let lift = self.lift();
-                let spec = GridSpec::new(layout::GRID_TOP - lift, layout::GRID_TOP - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X);
+                let spec = GridSpec::new(layout::GRID_TOP - lift, layout::GRID_TOP - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X).pinned();
                 out.push(SectionSpec::new(Sec::Grid(self.grid_gen), Shape::Grid { spec }, Lane::Films.group()).of_kind(ElemKind::Card));
             }
             Mode::Search => out.extend(self.shown().map(|row| self.row_section(row.lane))),

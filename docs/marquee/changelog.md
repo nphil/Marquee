@@ -2,6 +2,7 @@
 
 ## 0.14.3
 
+- Discover: on the Films page Up and Down only move focus. Moving into the second row and back no longer scrolls the page away, hiding the header, the page line and the top row of posters, and the page line is drawn above the first row instead of behind it. Not yet checked on the TV.
 - Subtitles: one style for every kind of subtitle. A custom style now also restyles ASS/SSA subtitles; "Keep the file's styling" (off by default) leaves them as authored, and picture subtitles keep their own look. Settings > Subtitles can save the current look as a named preset (up to ten per profile), shown with the built-in presets and in the player's Style menu; a saved preset can be renamed, updated or deleted, with Undo. Not yet checked on the TV.
 
 ## 0.14.2
