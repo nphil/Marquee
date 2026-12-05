@@ -104,7 +104,7 @@ impl RequestsScreen {
             }
             SORT => {
                 let top = -self.stack.scroll();
-                let anchor = self.head_rect(cx.measure, SORT, top, self.field_open()).unwrap_or_default();
+                let anchor = self.head_rect(cx.measure, SORT, top).unwrap_or_default();
                 self.open_sort(anchor, fx);
                 return Handled::Yes;
             }
@@ -175,6 +175,8 @@ impl RequestsScreen {
             }
         }
         let dt = tick.dt();
+        let head = self.head(cx.measure);
+        head.row().step(self.entry, cx.focus.current, &mut self.capsules, &mut self.pop, dt);
         if self.layer.is_some() {
             self.layer_tick(dt, cx);
         }
