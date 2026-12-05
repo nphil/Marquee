@@ -293,18 +293,18 @@ impl RequestsScreen {
         let lane = self.spot_of(elem).map_or(Lane::Results, |s| s.0);
         let has = |signal| self.taste.feedback.has(card.tmdb, card.kind, signal);
         out.section("");
-        out.line(Line::new(msg::requests_open_title()), Value::Hold(Hold::Open));
+        out.line(Line::new(msg::requests_open_title()).licon(plx_ui::icons::Icon::Info), Value::Hold(Hold::Open));
         if card.kind == Kind::Movie {
             if has(Signal::Watched) {
-                out.line(Line::new(msg::requests_watched_undo()), Value::Hold(Hold::Unwatched));
+                out.line(Line::new(msg::requests_watched_undo()).licon(plx_ui::icons::Icon::MinusCircleFill), Value::Hold(Hold::Unwatched));
             } else if !card.watched {
-                out.line(Line::new(msg::requests_mark_watched()), Value::Hold(Hold::Watched));
+                out.line(Line::new(msg::requests_mark_watched()).licon(plx_ui::icons::Icon::CheckCircleFill), Value::Hold(Hold::Watched));
             }
         }
         if has(Signal::NotInterested) {
-            out.line(Line::new(msg::requests_interested_again()), Value::Hold(Hold::Unhide));
+            out.line(Line::new(msg::requests_interested_again()).licon(plx_ui::icons::Icon::Check), Value::Hold(Hold::Unhide));
         } else if lane.hides() {
-            out.line(Line::new(msg::requests_not_interested()), Value::Hold(Hold::Hide));
+            out.line(Line::new(msg::requests_not_interested()).licon(plx_ui::icons::Icon::Close).destructive(true), Value::Hold(Hold::Hide));
         }
         out
     }

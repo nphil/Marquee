@@ -95,11 +95,13 @@ impl RequestsScreen {
                 return Handled::Yes;
             }
             REFINE => {
-                self.open_sheet(refine::Pane::Main, REFINE, fx);
+                let anchor = self.head_rect(cx.measure, REFINE, -self.stack.scroll()).unwrap_or_default();
+                self.open_sheet(refine::Pane::Main, REFINE, anchor, fx);
                 return Handled::Yes;
             }
             MOODS => {
-                self.open_sheet(refine::Pane::Moods, MOODS, fx);
+                let anchor = self.head_rect(cx.measure, MOODS, -self.stack.scroll()).unwrap_or_default();
+                self.open_sheet(refine::Pane::Moods, MOODS, anchor, fx);
                 return Handled::Yes;
             }
             SORT => {
