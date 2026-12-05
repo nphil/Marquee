@@ -319,3 +319,32 @@ fn down_and_up_in_the_grid_leave_the_page_where_it_is() {
         }
     }
 }
+
+#[test]
+fn real_films_only_leaves_out_tv_movies_and_the_count_follows() {
+    let mut h = Harness::new(Vec::new());
+    let out = h.pick_mood(2);
+    let (_, sort, page, gen) = browses(&out).remove(0);
+    let mut reply = browse_reply(gen, sort, page, 1, 20, &films_page(1));
+    // Films 5, 10, 15 and 20 are filed under TV Movie.
+    if let RequestsReply::Browse { result: Ok(read), .. } = &mut reply {
+        read.titles.items.iter_mut().for_each(|t| t.tv_movie = t.tmdb % 5 == 0);
+    }
+    let reply_again = match &reply {
+        RequestsReply::Browse { page, sort, result: Ok(read), .. } => (*sort, *page, read.clone()),
+        _ => unreachable!(),
+    };
+    h.screen.receive(reply);
+    let films = &h.screen.films;
+    assert_eq!((films.shown.len(), films.count(), films.pages()), (16, 16, 2));
+    assert!(films.row.cards.iter().all(|c| !c.tv_movie));
+
+    // Switching the floor off asks again, without the floor, and lists them.
+    let off = Browse { genre: h.screen.browse.genre, keywords: h.screen.browse.keywords.clone(), all_films: true, ..Browse::default() };
+    let out = with_fx(&mut h, |s, fx| s.set_filter(off, fx));
+    let (_, _, _, gen) = browses(&out).remove(0);
+    let (sort, page, read) = reply_again;
+    h.screen.receive(RequestsReply::Browse { gen, sort, page, result: Ok(read) });
+    let films = &h.screen.films;
+    assert_eq!((films.shown.len(), films.count()), (20, 20));
+}

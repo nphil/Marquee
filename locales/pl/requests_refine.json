@@ -6,7 +6,7 @@
   "requests.rating_any": "Dowolna ocena",
   "requests.filter_any_theme": "Dowolny motyw",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Ukryj tytuły z małą liczbą głosów",
+  "requests.real_films": "Tylko prawdziwe filmy",
   "requests.filter_watched": "Ukryj obejrzane",
   "requests.moods": "Nastroje",
   "requests.moods_all": "Wszystkie motywy",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Cofnij obejrzane",
   "requests.watched_unavailable": "Historia niedostępna",
   "requests.theme_rom_com": "Komedia romantyczna",
-  "requests.rating_few_votes_note": "Ocena oparta na kilku głosach może wprowadzać w błąd.",
+  "requests.real_films_note": "Bez tytułów z mniej niż 200 głosami, filmów krótszych niż 70 minut i filmów telewizyjnych.",
   "requests.refine_count": "Filtry · {count}",
   "requests.sort_newest": "Najnowsze",
   "requests.filter_length": "Czas trwania"

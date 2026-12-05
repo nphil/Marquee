@@ -6,7 +6,7 @@
   "requests.rating_any": "Qualquer avaliação",
   "requests.filter_any_theme": "Qualquer tema",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Ocultar títulos com poucos votos",
+  "requests.real_films": "Só filmes de verdade",
   "requests.filter_watched": "Ocultar vistos",
   "requests.moods": "Ambientes",
   "requests.moods_all": "Todos os temas",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Anular visto",
   "requests.watched_unavailable": "Histórico indisponível",
   "requests.theme_rom_com": "Comédia romântica",
-  "requests.rating_few_votes_note": "Uma nota com poucos votos pode enganar.",
+  "requests.real_films_note": "Sem títulos com menos de 200 votos, filmes com menos de 70 minutos nem filmes para TV.",
   "requests.refine_count": "Filtros · {count}",
   "requests.sort_newest": "Mais recentes",
   "requests.filter_length": "Duração"

@@ -145,15 +145,15 @@ fn a_custom_year_range_applies_only_when_asked() {
 }
 
 #[test]
-fn the_few_votes_switch_flips_in_place_and_is_no_kind_of_filter() {
+fn the_real_films_switch_flips_in_place_and_is_no_kind_of_filter() {
     let mut h = sheet();
     h.choose(Value::Open(Pane::Rating));
-    let out = h.choose(Value::FewVotes);
+    let out = h.choose(Value::RealFilms);
     assert_eq!(sheet_pane(&h), Pane::Rating, "the sheet stays on its page");
-    reads(&h, &out, Browse { few_votes: true, ..Browse::default() });
+    reads(&h, &out, Browse { all_films: true, ..Browse::default() });
     assert!(h.screen.is_filtered() && h.screen.filter_count() == 0);
     assert_eq!(refine_text(&h), msg::requests_refine());
-    let out = h.choose(Value::FewVotes);
+    let out = h.choose(Value::RealFilms);
     reads(&h, &out, Browse::default());
     assert!(!h.screen.is_filtered());
 }
@@ -164,7 +164,7 @@ fn clear_all_drops_every_filter_and_does_nothing_when_none_is_set() {
     h.choose(Value::Open(Pane::Language));
     h.choose(Value::Language(Some("fr")));
     h.choose(Value::Open(Pane::Rating));
-    h.choose(Value::FewVotes);
+    h.choose(Value::RealFilms);
     h.press_key(Key::Back);
     h.choose(Value::Open(Pane::Themes));
     h.choose(Value::Open(Pane::Family(0)));

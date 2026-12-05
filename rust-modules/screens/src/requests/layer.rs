@@ -54,7 +54,7 @@ pub(super) enum Value {
     RetryGenres,
     Rating(Option<u8>),
     Floor(refine::Source, Option<u8>),
-    FewVotes,
+    RealFilms,
     Language(Option<&'static str>),
     Length(Option<u16>, Option<u16>),
     Sort(Sort),

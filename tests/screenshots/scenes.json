@@ -207,7 +207,7 @@
       "virtual": {"preroll": 500, "press": ["up", "right", "right", "right", "ok", "right", "right", "ok", "ok"]},
       "expect_focus": {"route": "requests", "films": "true", "page": "1", "total": "5", "layer": "None"},
       "expect_http": [{"path": "/api/v1/request"},
-                      {"path": "/api/v1/discover/movies", "query": {"genre": "35", "keywords": "10051"}}],
+                      {"path": "/api/v1/discover/movies", "query": {"genre": "35", "keywords": "10051|9728|10453|15363|191845"}}],
       "outputs": [{"file": "ux-discover-films.jpg", "size": "1920x1080"}]
     },
     {
@@ -221,6 +221,18 @@
       "expect_http": [{"path": "/api/v1/request"},
                       {"path": "/api/v1/discover/movies", "query": {"page": "2"}}],
       "outputs": [{"file": "ux-discover-films-page2.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-films-downup",
+      "state": "The same second page after Down into the second row and Up again: the page has not scrolled, the page line stands above the first row and every poster of it is drawn.",
+      "requests_link": true,
+      "triggers": {"focus": "", "heropin": "0"},
+      "timeout_s": 240,
+      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "right", "right", "right", "right", "right", "right", "right", "down", "up"]},
+      "expect_focus": {"route": "requests", "films": "true", "page": "2", "total": "23"},
+      "expect_http": [{"path": "/api/v1/request"},
+                      {"path": "/api/v1/discover/movies", "query": {"page": "2"}}],
+      "outputs": [{"file": "ux-discover-films-downup.jpg", "size": "1920x1080"}]
     },
     {
       "name": "discover-sort",
@@ -294,7 +306,7 @@
       "virtual": {"preroll": 535, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "down", "down", "ok"]},
       "expect_focus": {"route": "requests", "films": "true", "page": "1", "total": "3", "layer": "None"},
       "expect_http": [{"path": "/api/v1/movie/700004"},
-                      {"path": "/api/v1/discover/movies", "query": {"keywords": "4379"}}],
+                      {"path": "/api/v1/discover/movies", "query": {"keywords": "4379|10854"}}],
       "outputs": [{"file": "ux-discover-themed.jpg", "size": "1920x1080"}]
     },
     {
@@ -306,7 +318,7 @@
       "virtual": {"preroll": 515, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "down", "down", "ok", "back"]},
       "expect_focus": {"route": "detail", "tmdb": "700004", "ready": "1", "themes": "2"},
       "expect_http": [{"path": "/api/v1/movie/700004"},
-                      {"path": "/api/v1/discover/movies", "query": {"keywords": "4379"}}],
+                      {"path": "/api/v1/discover/movies", "query": {"keywords": "4379|10854"}}],
       "outputs": [{"file": "ux-discover-themed-back.jpg", "size": "1920x1080"}]
     },
 

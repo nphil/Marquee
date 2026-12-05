@@ -220,7 +220,7 @@ impl RequestsScreen {
         if let Some(row) = &mut self.results {
             row.relist(taste, false);
         }
-        self.films.relist(taste);
+        self.films.relist(taste, !self.browse.all_films);
         self.rev = self.rev.wrapping_add(1);
     }
 
@@ -383,6 +383,7 @@ mod tests {
             badge: None,
             watched: false,
             rejected: false,
+            tv_movie: false,
         }
     }
 

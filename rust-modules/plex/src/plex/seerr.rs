@@ -224,6 +224,9 @@ pub struct Title {
     /// TMDB's `voteCount`.
     #[serde(default)]
     pub votes: u32,
+    /// TMDB lists it under the TV Movie genre ([`TV_MOVIE`]).
+    #[serde(default)]
+    pub tv_movie: bool,
 }
 
 impl Title {
@@ -244,6 +247,7 @@ impl Title {
             state: v.get("mediaInfo").map(|info| MediaState::of(info, false)).unwrap_or_default(),
             rating_tenths: v.get("voteAverage").and_then(Value::as_f64).map_or(0, tenths),
             votes: u32::try_from(int(v, "voteCount")).unwrap_or(0),
+            tv_movie: v.get("genreIds").and_then(Value::as_array).is_some_and(|g| g.iter().any(|g| g.as_u64() == Some(u64::from(TV_MOVIE)))),
         })
     }
 
@@ -262,8 +266,27 @@ pub(super) fn tenths(score: f64) -> u16 {
     (score * 10.0).round().clamp(0.0, 100.0) as u16
 }
 
-/// Titles with fewer TMDB votes than this have scores too thin to rank by.
-pub const FEW_VOTES: u32 = 300;
+/// The quality floor of "Real films only": titles with fewer TMDB votes than this have scores too
+/// thin to rank by, ...
+const REAL_VOTES: u32 = 200;
+/// ... and films shorter than this many minutes are shorts and clips.
+const REAL_MINUTES: u16 = 70;
+/// TMDB's TV Movie genre. Seerr's discover takes `genre` as `with_genres` only, so it cannot leave
+/// the genre out: [`Title::tv_movie`] lets the page hide those titles itself. Seerr does not forward
+/// TMDB's `with_release_type` either, so release types are not filtered.
+pub const TV_MOVIE: u32 = 10770;
+
+/// The related themes a theme stands for when it is the only one picked, each an id TMDB lists
+/// under its own name. TMDB's `with_keywords` takes `|` (sent as `%7C`) for any of them but cannot mix it with `,`,
+/// so a page of several picked themes (all of them) uses the picked ids alone.
+const RELATED_THEMES: [(u32, &[u32]); 3] = [
+    // heist, caper, con artist, bank robbery, bank heist
+    (10051, &[10051, 9728, 10453, 15363, 191845]),
+    // neo-noir, film noir
+    (207268, &[207268, 9807]),
+    // time travel, time loop
+    (4379, &[4379, 10854]),
+];
 
 /// Most themes a detail carries.
 const KEYWORDS_MAX: usize = 12;
@@ -382,7 +405,8 @@ impl Sort {
     }
 }
 
-/// Filters that Seerr passes to TMDB before paging. Keywords match all selected themes.
+/// Filters that Seerr passes to TMDB before paging. Several picked themes must all match; a single
+/// one matches any of its [`RELATED_THEMES`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Browse {
     pub genre: Option<u32>,
@@ -396,8 +420,9 @@ pub struct Browse {
     pub runtime_max: Option<u16>,
     /// The lowest TMDB score to list, in tenths (60, 65, 70, 75, 80).
     pub min_score: Option<u8>,
-    /// `false` hides titles with fewer than [`FEW_VOTES`] votes, which is the default and no filter.
-    pub few_votes: bool,
+    /// `false` lists real films only (the default, no filter): at least [`REAL_VOTES`] votes and
+    /// [`REAL_MINUTES`] minutes, and no TV movies ([`TV_MOVIE`], which the page hides itself).
+    pub all_films: bool,
     /// The lowest MDBList scores to list. Not part of Seerr's query ([`Browse::path`]): they cut the
     /// listing Seerr returns, which is why they sit with the filters (same, empty, cleared and
     /// counted like the rest).
@@ -423,10 +448,11 @@ impl Browse {
             let _ = write!(path, "&genre={genre}");
         }
         if let Some((first, rest)) = self.keywords.split_first() {
-            let _ = write!(path, "&keywords={first}");
-            for keyword in rest {
-                let _ = write!(path, ",{keyword}");
-            }
+            let (any, themes) = match (rest, RELATED_THEMES.iter().find(|(id, _)| id == first)) {
+                ([], Some((_, related))) => ("%7C", *related),
+                _ => (",", &self.keywords[..]),
+            };
+            let _ = write!(path, "&keywords={}", themes.iter().map(u32::to_string).collect::<Vec<_>>().join(any));
         }
         // Seerr injects 1900 or a near-future cutoff if the other bound is missing.
         if self.from.is_some() || self.to.is_some() {
@@ -437,7 +463,8 @@ impl Browse {
         if let Some(language) = self.language {
             let _ = write!(path, "&language={language}");
         }
-        if let Some(minutes) = self.runtime_min {
+        let floor = if self.all_films { 0 } else { REAL_MINUTES };
+        if let Some(minutes) = Some(self.runtime_min.map_or(floor, |m| m.max(floor))).filter(|m| *m > 0) {
             let _ = write!(path, "&withRuntimeGte={minutes}");
         }
         if let Some(minutes) = self.runtime_max {
@@ -446,8 +473,8 @@ impl Browse {
         if let Some(score) = self.min_score {
             let _ = write!(path, "&voteAverageGte={}.{}", score / 10, score % 10);
         }
-        if !self.few_votes {
-            let _ = write!(path, "&voteCountGte={FEW_VOTES}");
+        if !self.all_films {
+            let _ = write!(path, "&voteCountGte={REAL_VOTES}");
         }
         path
     }
@@ -1199,28 +1226,56 @@ mod tests {
             runtime_max: Some(120),
             ..Browse::default()
         };
-        let filters = "&genre=35&keywords=10051,10123&primaryReleaseDateGte=1999-01-01&primaryReleaseDateLte=1999-12-31&language=ko&withRuntimeGte=91&withRuntimeLte=120&voteCountGte=300";
+        let filters = "&genre=35&keywords=10051,10123&primaryReleaseDateGte=1999-01-01&primaryReleaseDateLte=1999-12-31&language=ko&withRuntimeGte=91&withRuntimeLte=120&voteCountGte=200";
         for (sort, order) in Sort::ALL.into_iter().zip(["popularity.desc", "vote_average.desc", "primary_release_date.desc", "vote_count.desc"]) {
             assert_eq!(filter.path(sort, 2), format!("/api/v1/discover/movies?page=2&sortBy={order}{filters}"));
         }
         let open = Browse { from: Some(2010), language: Some("all"), ..Browse::default() };
-        assert!(open.path(Sort::Popular, 1).ends_with("&primaryReleaseDateGte=2010-01-01&primaryReleaseDateLte=9999-12-31&language=all&voteCountGte=300"));
+        assert!(open.path(Sort::Popular, 1).ends_with("&primaryReleaseDateGte=2010-01-01&primaryReleaseDateLte=9999-12-31&language=all&withRuntimeGte=70&voteCountGte=200"));
         let until = Browse { to: Some(1899), ..Browse::default() };
-        assert!(until.path(Sort::Newest, 1).ends_with("&primaryReleaseDateGte=1800-01-01&primaryReleaseDateLte=1899-12-31&voteCountGte=300"));
+        assert!(until.path(Sort::Newest, 1).ends_with("&primaryReleaseDateGte=1800-01-01&primaryReleaseDateLte=1899-12-31&withRuntimeGte=70&voteCountGte=200"));
     }
 
     #[test]
-    fn the_score_floor_and_the_few_votes_switch_are_query_params() {
+    fn the_score_floor_and_the_real_films_switch_are_query_params() {
         let plain = Browse::default();
-        assert!(plain.is_empty(), "hiding few-vote titles is the default, not a filter");
-        assert_eq!(plain.path(Sort::TopRated, 1), "/api/v1/discover/movies?page=1&sortBy=vote_average.desc&voteCountGte=300");
+        assert!(plain.is_empty(), "real films only is the default, not a filter");
+        assert_eq!(plain.path(Sort::TopRated, 1), "/api/v1/discover/movies?page=1&sortBy=vote_average.desc&withRuntimeGte=70&voteCountGte=200");
         let floor = Browse { min_score: Some(75), runtime_max: Some(120), ..Browse::default() };
         assert!(!floor.is_empty());
         assert_eq!(floor.path(Sort::Popular, 1),
-            "/api/v1/discover/movies?page=1&sortBy=popularity.desc&withRuntimeLte=120&voteAverageGte=7.5&voteCountGte=300");
-        let all = Browse { min_score: Some(60), few_votes: true, ..Browse::default() };
+            "/api/v1/discover/movies?page=1&sortBy=popularity.desc&withRuntimeGte=70&withRuntimeLte=120&voteAverageGte=7.5&voteCountGte=200");
+        let all = Browse { min_score: Some(60), all_films: true, ..Browse::default() };
         assert!(!all.is_empty());
         assert_eq!(all.path(Sort::MostVoted, 3), "/api/v1/discover/movies?page=3&sortBy=vote_count.desc&voteAverageGte=6.0");
+    }
+
+    #[test]
+    fn the_real_films_runtime_floor_yields_to_a_longer_one_and_to_the_switch() {
+        let long = Browse { runtime_min: Some(91), ..Browse::default() };
+        assert!(long.path(Sort::Popular, 1).contains("&withRuntimeGte=91&"));
+        let short = Browse { runtime_min: Some(30), ..Browse::default() };
+        assert!(short.path(Sort::Popular, 1).contains("&withRuntimeGte=70&"), "a floor below 70 minutes is raised to it");
+        let any = Browse { runtime_min: Some(30), all_films: true, ..Browse::default() };
+        assert!(any.path(Sort::Popular, 1).contains("&withRuntimeGte=30"));
+    }
+
+    #[test]
+    fn a_lone_mood_theme_matches_any_of_its_related_themes_and_several_picks_all_match() {
+        let key = |keywords: Vec<u32>| Browse { keywords, ..Browse::default() }.path(Sort::Popular, 1);
+        assert!(key(vec![10051]).contains("&keywords=10051%7C9728%7C10453%7C15363%7C191845&"));
+        assert!(key(vec![207268]).contains("&keywords=207268%7C9807&"));
+        assert!(key(vec![4379]).contains("&keywords=4379%7C10854&"));
+        assert!(key(vec![9728]).contains("&keywords=9728&"), "a theme with no related ones stays itself");
+        assert!(key(vec![9728, 10051]).contains("&keywords=9728,10051&"), "two picks are ANDed as picked, never expanded");
+    }
+
+    #[test]
+    fn a_title_knows_whether_tmdb_files_it_under_tv_movie() {
+        let of = |genres: &str| Title::of(&serde_json::from_str(&format!(r#"{{"id":1,"title":"A","genreIds":{genres}}}"#)).unwrap(), Kind::Movie).unwrap();
+        assert!(of("[18,10770]").tv_movie);
+        assert!(!of("[18,35]").tv_movie);
+        assert!(!Title::of(&serde_json::from_str(r#"{"id":1,"title":"A"}"#).unwrap(), Kind::Movie).unwrap().tv_movie);
     }
 
     #[test]
@@ -1281,8 +1336,8 @@ mod tests {
         let hit = Browse { genre: Some(28), keywords: vec![779], from: Some(1990), to: Some(1999), ..Browse::default() };
         let miss = Browse { genre: Some(99), keywords: vec![12339], from: Some(1930), to: Some(1939), ..Browse::default() };
         let fake = Fake::new(&[
-            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=28&keywords=779&primaryReleaseDateGte=1990-01-01&primaryReleaseDateLte=1999-12-31&voteCountGte=300", 200, found),
-            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=99&keywords=12339&primaryReleaseDateGte=1930-01-01&primaryReleaseDateLte=1939-12-31&voteCountGte=300", 200, none),
+            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=28&keywords=779&primaryReleaseDateGte=1990-01-01&primaryReleaseDateLte=1999-12-31&withRuntimeGte=70&voteCountGte=200", 200, found),
+            ("/api/v1/discover/movies?page=1&sortBy=popularity.desc&genre=99&keywords=12339&primaryReleaseDateGte=1930-01-01&primaryReleaseDateLte=1939-12-31&withRuntimeGte=70&voteCountGte=200", 200, none),
         ]);
         let seerr = Seerr::new(BASE, SESSION, "plex-token", &fake);
         let BrowsePage { titles: page, total, capped } = seerr.browse(&hit, Sort::Popular, 1).unwrap();

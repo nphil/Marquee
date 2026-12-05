@@ -30,9 +30,9 @@
       "score": "str"
     }
   },
-  "requests.rating_few_votes": {
-    "value": "Hide titles with few votes",
-    "description": "Requests area, Refine panel. Switch that leaves out movies that only a handful of people have rated."
+  "requests.real_films": {
+    "value": "Real films only",
+    "description": "Requests area, Refine panel. Switch for the quality floor on by default: leaves out movies with few votes, shorts and TV movies."
   },
   "requests.filter_watched": {
     "value": "Hide watched",
@@ -280,9 +280,9 @@
     "value": "Rom-com",
     "description": "Requests area, Themes. A film theme: romantic comedy. One or two words."
   },
-  "requests.rating_few_votes_note": {
-    "value": "A score from only a few votes can mislead.",
-    "description": "Requests area, Refine panel, Rating. Quiet note under the Hide titles with few votes switch."
+  "requests.real_films_note": {
+    "value": "Leaves out titles with under 200 votes, films under 70 minutes and TV movies.",
+    "description": "Requests area, Refine panel, Rating. Quiet note under the Real films only switch."
   },
   "requests.refine_count": {
     "value": "Refine · {count}",

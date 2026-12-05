@@ -6,7 +6,7 @@
   "requests.rating_any": "Beliebige Bewertung",
   "requests.filter_any_theme": "Beliebiges Thema",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Titel mit wenigen Stimmen ausblenden",
+  "requests.real_films": "Nur echte Spielfilme",
   "requests.filter_watched": "Gesehene ausblenden",
   "requests.moods": "Stimmungen",
   "requests.moods_all": "Alle Themen",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Gesehen rückgängig",
   "requests.watched_unavailable": "Verlauf nicht verfügbar",
   "requests.theme_rom_com": "Romcom",
-  "requests.rating_few_votes_note": "Eine Wertung mit nur wenigen Stimmen kann täuschen.",
+  "requests.real_films_note": "Ohne Titel mit unter 200 Stimmen, Filme unter 70 Minuten und Fernsehfilme.",
   "requests.refine_count": "Filter · {count}",
   "requests.sort_newest": "Neueste",
   "requests.filter_length": "Laufzeit"

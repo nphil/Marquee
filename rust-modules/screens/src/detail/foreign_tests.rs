@@ -26,6 +26,7 @@ fn page(kind: Kind, have: Have, seasons: Vec<seerr::Season>, rules: Rules, plex:
         state: MediaState { have, downloading: false },
         rating_tenths: 0,
         votes: 0,
+        tv_movie: false,
     };
     let info = seerr::Info {
         people: vec![seerr::Person { id: 7, name: "Ada".into(), role: seerr::Role::Director, photo: String::new() }],

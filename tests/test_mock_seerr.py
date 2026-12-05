@@ -39,6 +39,26 @@ class SeerrMock(unittest.TestCase):
         self.assertEqual(sorted(r["title"] for r in page["results"]),
                          ["Sherlock Jr.", "The General", "The Kid"])
 
+    def test_a_pipe_in_keywords_or_genre_matches_any_id_and_a_comma_needs_every_one(self):
+        ids = lambda q: {r["id"] for r in get(self.fx, "/api/v1/discover/movies?" + q)[1]["results"]}
+        both, heist, true_story = ids("keywords=10051,4379"), ids("keywords=10051"), ids("keywords=4379")
+        either = ids("keywords=10051|4379")
+        self.assertTrue(heist and true_story and both < heist | true_story)
+        self.assertEqual(either, heist | true_story)
+        self.assertEqual(both, heist & true_story)
+        _, page = get(self.fx, "/api/v1/discover/movies?keywords=10051|4379")
+        self.assertEqual(page["keywords"], [], "Seerr names only comma-separated ids")
+
+    def test_the_runtime_and_vote_floors_apply_to_titles_that_carry_them(self):
+        first = self.fx.titles[0]
+        first["runtime"] = 50
+        _, page = get(self.fx, "/api/v1/discover/movies?withRuntimeGte=70&voteCountGte=200")
+        titles = {r["title"] for r in page["results"]}
+        self.assertNotIn(first["title"], titles)
+        self.assertTrue(all(r["voteCount"] >= 200 for r in page["results"]))
+        total = lambda floor: get(self.fx, f"/api/v1/discover/movies?voteCountGte={floor}")[1]["totalResults"]
+        self.assertEqual(total(100) - total(200), len(mock_seerr.LOW_VOTES), "the movies under 200 votes")
+
     def test_filtered_paging_reports_the_whole_match_count(self):
         self.fx.browse_page_size = 3
         path = ("/api/v1/discover/movies?genre=35&primaryReleaseDateGte=1920-01-01"

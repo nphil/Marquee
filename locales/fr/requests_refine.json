@@ -6,7 +6,7 @@
   "requests.rating_any": "Toutes les notes",
   "requests.filter_any_theme": "Tous les thèmes",
   "requests.rating_min": "{score}+",
-  "requests.rating_few_votes": "Masquer les titres avec peu de votes",
+  "requests.real_films": "Vrais films uniquement",
   "requests.filter_watched": "Masquer les vus",
   "requests.moods": "Ambiances",
   "requests.moods_all": "Tous les thèmes",
@@ -66,7 +66,7 @@
   "requests.undo_watched": "Annuler « vu »",
   "requests.watched_unavailable": "Historique indisponible",
   "requests.theme_rom_com": "Comédie romantique",
-  "requests.rating_few_votes_note": "Une note basée sur peu de votes peut être trompeuse.",
+  "requests.real_films_note": "Sans titres de moins de 200 votes, films de moins de 70 minutes ni téléfilms.",
   "requests.refine_count": "Affiner · {count}",
   "requests.sort_newest": "Plus récents",
   "requests.filter_length": "Durée"

@@ -44,7 +44,7 @@ fn filtered() -> Harness {
         runtime_min: Some(91),
         runtime_max: Some(120),
         min_score: Some(70),
-        few_votes: true,
+        all_films: true,
         floors: Floors { imdb: Some(75), tomatoes: Some(80), metacritic: Some(60) },
     };
     h.screen.selected_themes = themes;

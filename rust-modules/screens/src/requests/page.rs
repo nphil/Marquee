@@ -407,7 +407,7 @@ impl LogicalState for RequestsScreen {
         let b = &self.browse;
         c.u32(b.genre.unwrap_or(0)).u32(u32::from(b.from.unwrap_or(0))).u32(u32::from(b.to.unwrap_or(0)));
         c.str(b.language.unwrap_or("")).u32(u32::from(b.runtime_min.unwrap_or(0))).u32(u32::from(b.runtime_max.unwrap_or(0)));
-        c.u32(u32::from(b.min_score.unwrap_or(0))).bool(b.few_votes);
+        c.u32(u32::from(b.min_score.unwrap_or(0))).bool(b.all_films);
         c.seq(b.keywords.len());
         for id in &b.keywords {
             c.u32(*id);
