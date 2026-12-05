@@ -7,7 +7,7 @@
 //! Download pill, the themes and the details sheet, which live here.
 use std::sync::mpsc::Sender;
 
-use plx_appkit::download::{self, Fill, Flight, Line, Sheet};
+use plx_appkit::download::{self, Fill, Flight, Sheet};
 use plx_appkit::list_pop::{ListPop, PopRow, PopSection};
 use plx_appkit::progress_words;
 use plx_appkit::season_pick::{Pressed, SeasonPick};
@@ -34,6 +34,8 @@ use crate::registry::{AppFx, ContentArg, ContentLike, ContentReq, RequestsCmd, R
 
 /// Rotten Tomatoes' own line: 60% and up is fresh (critics) or upright (audience).
 const RT_FRESH_FROM: u8 = 60;
+/// Where a popover hangs when the press that opened it carried no control rectangle: the hero's pill row.
+const HERO_ANCHOR: Rect = Rect { x: plx_ui::consts::MARGIN_X, y: 600.0, w: 340.0, h: 56.0 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sent {
@@ -72,7 +74,6 @@ pub(super) struct Foreign {
     flight: Flight,
     fill: Fill,
     sheet: Sheet,
-    sheet_lines: Vec<Line>,
     /// The season choice a show's Download opens, while it is up.
     picker: Option<SeasonPick>,
     /// The whole list of themes, while the "+N more" chip's panel is up: each row is a theme.
@@ -130,7 +131,6 @@ impl Foreign {
             flight: Flight::None,
             fill: Fill::default(),
             sheet: Sheet::default(),
-            sheet_lines: Vec::new(),
             picker: None,
             themes: None,
             visible: true,
@@ -164,11 +164,8 @@ impl Foreign {
     pub(super) fn sheet(&self) -> &Sheet {
         &self.sheet
     }
-    pub(super) fn sheet_lines(&self) -> &[Line] {
-        &self.sheet_lines
-    }
-    pub(super) fn sheet_mut(&mut self) -> (&mut Sheet, &[Line]) {
-        (&mut self.sheet, &self.sheet_lines)
+    pub(super) fn sheet_mut(&mut self) -> &mut Sheet {
+        &mut self.sheet
     }
     pub(super) fn fill(&self) -> f32 {
         self.fill.shown()
@@ -187,6 +184,11 @@ impl Foreign {
             section = section.item(PopRow(n as u16), RowKind::Button, theme.clone(), Row::new(theme.1.clone()));
         }
         self.themes = Some(ListPop::new(section, anchor, now));
+    }
+
+    /// One frame of the season choice's motion. Whether it is up.
+    pub(super) fn step_picker_motion(&mut self, dt: f32, measure: &dyn plx_machine::machine::Measure) -> bool {
+        self.picker.as_mut().map(|p| p.step_motion(dt, measure)).is_some()
     }
 
     /// One frame of the themes list's motion. Whether it is up.
@@ -267,7 +269,7 @@ impl Foreign {
     }
 
     /// OK on the first pill: ask for the title, or open the sheet while it is in flight.
-    pub(super) fn press_get<H: ContentLike>(&mut self, now: u32, fx: &mut Effects<'_, H>) {
+    pub(super) fn press_get<H: ContentLike>(&mut self, anchor: Rect, now: u32, fx: &mut Effects<'_, H>) {
         match self.get() {
             Some(Get::Download) => {
                 let Some(page) = &self.page else { return };
@@ -282,14 +284,14 @@ impl Foreign {
                     // A server that takes some seasons and not others lets the viewer pick; with one
                     // season to ask for there is nothing to choose.
                     if page.rules.partial && seasons.len() > 1 {
-                        self.picker = Some(SeasonPick::new(seasons, now));
+                        self.picker = Some(SeasonPick::new(seasons, anchor, now));
                         self.dirty = true;
                         return;
                     }
                 }
                 self.send(seasons, fx);
             }
-            Some(get) if get.in_flight() => self.open_sheet(now),
+            Some(get) if get.in_flight() => self.open_sheet(anchor, now),
             _ => {}
         }
     }
@@ -326,15 +328,13 @@ impl Foreign {
         self.picker = None;
     }
 
-    pub(super) fn open_sheet(&mut self, now: u32) {
+    pub(super) fn open_sheet(&mut self, anchor: Rect, now: u32) {
         let Some(snapshot) = &self.snapshot else { return };
-        self.sheet_lines = download::lines(snapshot, self.kind);
-        self.sheet.open(now);
+        self.sheet.open(now, anchor, &download::lines(snapshot, self.kind));
     }
 
     pub(super) fn close_sheet(&mut self) {
         self.sheet.close();
-        self.sheet_lines = Vec::new();
     }
 
     /// Open the video `key` in the player, once at a time.
@@ -446,7 +446,7 @@ impl Foreign {
             self.progress_at = now;
             self.read_progress();
         }
-        let moving = self.fill.step(dt) | self.sheet.step(dt, &self.sheet_lines);
+        let moving = self.fill.step(dt) | self.sheet.step(dt);
         (std::mem::take(&mut self.dirty), moving)
     }
 
@@ -469,7 +469,7 @@ impl Foreign {
             self.flight = flight;
         }
         if self.sheet.is_open() {
-            self.sheet_lines = download::lines(&snapshot, self.kind);
+            self.sheet.set_lines(&download::lines(&snapshot, self.kind));
         }
         self.snapshot = Some(snapshot);
         self.dirty = true;
@@ -807,12 +807,10 @@ impl DetailScreen {
                         (K::Back, Edge::Down) if choosing => f.close_picker(),
                         (K::Ok, Edge::Down) if choosing => f.press_picker(now, fx),
                         (K::Up, Edge::Down | Edge::Repeat) => {
-                            let (sheet, lines) = f.sheet_mut();
-                            sheet.scroll(false, lines);
+                            f.sheet_mut().scroll(false);
                         }
                         (K::Down, Edge::Down | Edge::Repeat) => {
-                            let (sheet, lines) = f.sheet_mut();
-                            sheet.scroll(true, lines);
+                            f.sheet_mut().scroll(true);
                         }
                         (K::Back, Edge::Down) => f.close_sheet(),
                         (K::Ok, Edge::Down) if f.sheet().press_closes(now) => f.close_sheet(),
@@ -861,13 +859,13 @@ impl DetailScreen {
         match located {
             Some(Located::Hero(super::hero::HeroCtl::Info)) => {
                 if let Some(f) = self.foreign.as_mut() {
-                    f.open_sheet(now);
+                    f.open_sheet(anchor.unwrap_or(HERO_ANCHOR), now);
                 }
                 true
             }
             Some(Located::Hero(_)) => {
                 if let Some(f) = self.foreign.as_mut() {
-                    f.press_get(now, fx);
+                    f.press_get(anchor.unwrap_or(HERO_ANCHOR), now, fx);
                 }
                 true
             }

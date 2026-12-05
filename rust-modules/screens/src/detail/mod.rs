@@ -2156,7 +2156,7 @@ impl<H: ContentLike + crate::registry::MetadataLike> Machine<H> for DetailScreen
             }
             ScreenEvent::Tick(t) => {
                 self.pump_replies(t.ms, t.dt(), meta, fx);
-                if self.foreign.as_mut().is_some_and(|f| f.step_themes(t.dt(), cx.measure)) {
+                if self.foreign.as_mut().is_some_and(|f| f.step_themes(t.dt(), cx.measure) | f.step_picker_motion(t.dt(), cx.measure)) {
                     fx.note(plx_machine::present::PresentEvent::Motion);
                 }
                 self.tick(*t, cx, fx);
@@ -2798,7 +2798,7 @@ impl<H: ContentLike + crate::registry::MetadataLike> Screen<H> for DetailScreen 
         // A standing note, never a target: over the page, records no stop and no hit rect.
         self.hold_hint.draw(f.painter, f.measure);
         if let Some(foreign) = self.foreign.as_ref().filter(|g| g.sheet().is_open()) {
-            plx_appkit::download::draw(f.painter, foreign.sheet(), foreign.sheet_lines(), f.underlay, f.cx.measure);
+            plx_appkit::download::draw(f.painter, foreign.sheet(), f.underlay, f.cx.measure);
         }
         if let Some(pick) = self.foreign.as_ref().and_then(|g| g.picker()) {
             plx_appkit::season_pick::draw(f.painter, pick, f.underlay, f.cx.measure);
