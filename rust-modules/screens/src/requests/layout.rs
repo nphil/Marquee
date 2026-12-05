@@ -26,13 +26,13 @@ pub(super) const NOTE_H: f32 = 220.0;
 pub(super) const KEYBOARD_H: f32 = 324.0;
 pub(super) static POSTER: RowStyle = RowStyle { w: CARD_W, h: CARD_H, ..RowStyle::HOME };
 
-/// The Films page: two rows of seven posters.
-pub(super) const COLS: usize = 7;
-pub(super) const PAGE: usize = COLS * 2;
-const GRID_W: f32 = 196.0;
-const GRID_H: f32 = 294.0;
-const GRID_GAP: f32 = (SCR_W - 2.0 * MARGIN_X - COLS as f32 * GRID_W) / (COLS as f32 - 1.0);
-pub(super) const GRID_STYLE: RowStyle = RowStyle { w: GRID_W, h: GRID_H, gap: GRID_GAP, ..RowStyle::HOME };
+/// The Films page: the library's grid, six columns of its posters.
+pub(super) const COLS: usize = plx_ui::poster_grid::COLS;
+/// The films asked for before the viewer scrolls: three rows, one more than the screen shows.
+pub(super) const FIRST_FILL: usize = COLS * 3;
+pub(super) const GRID_STYLE: RowStyle = plx_ui::poster_grid::STYLE;
+/// A shelf that hides titles reads on until it holds this many.
+pub(super) const SHELF_FILL: usize = 14;
 /// The first row of posters, which is also the line a focused row snaps to.
 pub(super) const GRID_TOP: f32 = FILMS_HEAD_H;
 
@@ -51,15 +51,4 @@ pub(super) fn status_line(shift: f32) -> Rect {
 /// A shelf's block: its heading, the posters, the caption band and the air under it.
 pub(super) fn block_h(band: f32) -> f32 {
     HEAD_TO_ROW + POSTER.h + plx_ui::consts::UNDER_LABEL_AIR + band
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn two_rows_of_posters_and_a_caption_fit_the_screen() {
-        let pitch = GRID_H + plx_ui::cards::LABEL_BAND_COLLAPSED + plx_ui::consts::UNDER_LABEL_AIR;
-        assert!(GRID_TOP + pitch + GRID_H + plx_ui::cards::UNDER_LABEL_H <= SCR_H);
-    }
 }

@@ -29,8 +29,6 @@
   "requests.filter_retry": "Újra",
   "requests.filter_none": "Egy film sem felel meg ezeknek a szűrőknek",
   "requests.filter_none_reason": "Törölj egy szűrőt, vagy válassz hosszabb időszakot.",
-  "requests.matches_page": "{page}. oldal / {pages}",
-  "requests.matches_page_limit": "{page}. oldal (legfeljebb {pages})",
   "requests.sort_popular": "Népszerűség",
   "requests.sort_rated": "Legjobb értékelés",
   "requests.matches_previous": "Előző oldal",

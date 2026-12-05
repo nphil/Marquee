@@ -29,8 +29,6 @@
   "requests.filter_retry": "Повторить",
   "requests.filter_none": "Нет фильмов под эти фильтры",
   "requests.filter_none_reason": "Уберите фильтр или расширьте диапазон лет.",
-  "requests.matches_page": "Страница {page} из {pages}",
-  "requests.matches_page_limit": "Страница {page} из {pages} доступных",
   "requests.sort_popular": "По популярности",
   "requests.sort_rated": "По рейтингу",
   "requests.matches_previous": "Предыдущая страница",

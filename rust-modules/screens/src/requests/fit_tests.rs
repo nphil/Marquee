@@ -8,7 +8,7 @@ use plx_base::fontcov::advances::ShippedMeasure;
 use plx_platform::i18n::{language_on_this_thread_for_test, msg, SHIPPED};
 use plx_plex::plex::mdblist::Floors;
 use plx_plex::plex::seerr::Genre;
-use plx_ui::theme::{size, space};
+use plx_ui::theme::size;
 
 fn every_page() -> Vec<Pane> {
     let mut panes = vec![
@@ -117,17 +117,14 @@ fn the_head_controls_fit_between_the_margins_in_every_language() {
 }
 
 #[test]
-fn the_films_status_line_fits_beside_the_count_in_every_language() {
-    // The worst read-out: a six-digit count of films on the last of 8819 pages, as `sync_status` words it.
+fn the_films_count_fits_the_status_line_in_every_language() {
+    // The worst read-out: a six-digit count with the plus a capped list carries.
     let room = SCR_W - 2.0 * plx_ui::consts::MARGIN_X;
     for language in SHIPPED {
         let _guard = language_on_this_thread_for_test(language);
-        let count = msg::requests_films_count("123456");
-        for place in [msg::requests_matches_page("8819", "8819"), msg::requests_matches_page_limit("8819", "8819")] {
-            let status = format!("\u{2039}  {place}  \u{203A}");
-            let used = ShippedMeasure.width_str(&status, size::BODY, false) + space::LG + ShippedMeasure.width_str(&count, size::BODY, true);
-            assert!(used <= room, "{}: the status line and the count need {used}px of {room}px", language.tag());
-        }
+        let count = msg::requests_films_count("123456+");
+        let used = ShippedMeasure.width_str(&count, size::CAPTION, false);
+        assert!(used <= room / 2.0, "{}: the count needs {used}px of {room}px", language.tag());
     }
 }
 
