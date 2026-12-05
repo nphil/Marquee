@@ -61,6 +61,14 @@ LOW_VOTES = {"Coffee Run": 190, "Glass Half": 184, "Singularity": 178, "Seder-Ma
 DETAIL_KEYWORDS = [(10051, "heist"), (9728, "caper"), (207268, "neo-noir"), (12570, "whodunit"),
                    (4379, "time travel"), (7312, "road trip"), (10349, "survival"), (9672, "true story")]
 NO_KEYWORDS = ("movie", "Singularity")
+# Tears of Steel carries a long list on top of its own, so its Themes block shows the wrapping flow
+# and the "+N more" chip.
+MANY_KEYWORDS = ("movie", "Tears of Steel")
+EXTRA_KEYWORDS = [(1701, "amsterdam"), (14544, "post-apocalyptic future"), (2964, "future"), (4565, "dystopia"),
+                  (9951, "alien"), (18001, "robot"), (3801, "friendship between a man and a woman"),
+                  (156395, "imax"), (10714, "serial killer"), (6054, "friendship"), (9715, "superhero"),
+                  (209714, "3d"), (14643, "cyborg"), (4458, "second chance"), (818, "based on novel or book"),
+                  (9799, "romantic comedy")]
 # The cast of these titles has headshots (TMDB lists only people with a picture), so the page shows a
 # Cast row and each bubble opens a person's page. The headshot is the film's own backdrop.
 HEADSHOTS = {("movie", "Tears of Steel")}
@@ -182,8 +190,10 @@ class SeerrFixture:
         if (t["kind"], t["title"]) == NO_KEYWORDS:
             return None
         n = t["order"]
-        return [{"id": i, "name": name} for i, name in
-                (DETAIL_KEYWORDS[(n + k) % len(DETAIL_KEYWORDS)] for k in range(2 + n % 4))]
+        own = [DETAIL_KEYWORDS[(n + k) % len(DETAIL_KEYWORDS)] for k in range(2 + n % 4)]
+        if (t["kind"], t["title"]) == MANY_KEYWORDS:
+            own += EXTRA_KEYWORDS
+        return [{"id": i, "name": name} for i, name in own]
 
     def _ratings(self, t):
         """`(RT, IMDb)` score blocks derived from the title's vote_average."""

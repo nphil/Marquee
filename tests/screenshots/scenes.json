@@ -277,11 +277,11 @@
     },
     {
       "name": "discover-themes",
-      "state": "Four Downs from the Tears of Steel hero, past the cast and the About card: the Themes column with its second chip, road trip, focused.",
+      "state": "Four Downs from the Tears of Steel hero, past the cast and the About card: the Themes flow of a title with many themes, wrapped onto three lines and ending in the +N more chip, with a chip of its second line focused.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "virtual": {"preroll": 455, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "down", "down", "down"]},
-      "expect_focus": {"route": "detail", "tmdb": "700004", "ready": "1", "themes": "2", "group": "5", "elem": "67108867"},
+      "expect_focus": {"route": "detail", "tmdb": "700004", "ready": "1", "themes": "12", "group": "5", "elem": "67108870"},
       "expect_http": [{"path": "/api/v1/movie/700004"}],
       "outputs": [{"file": "ux-discover-themes.jpg", "size": "1920x1080"}]
     },
