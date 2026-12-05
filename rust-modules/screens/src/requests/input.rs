@@ -210,7 +210,7 @@ impl RequestsScreen {
         let short: Vec<Lane> = self
             .rows
             .iter()
-            .filter(|r| r.lane.hides() && r.loaded && r.more && !r.asked && r.cards.len() < layout::PAGE && r.pages < 6)
+            .filter(|r| r.lane.hides() && r.loaded && r.more && !r.asked && r.cards.len() < layout::SHELF_FILL && r.pages < 6)
             .map(|r| r.lane)
             .collect();
         for lane in short {
@@ -250,6 +250,16 @@ impl RequestsScreen {
         match self.with_stack(|stack, page| stack.on(page, ev, cx, fx)) {
             Some(StackEvent::Card(Sec::Row(lane, _), CardEvent::Want(range))) => {
                 self.want(lane, fx);
+                Some(CardEvent::Want(range))
+            }
+            Some(StackEvent::Card(Sec::Grid(_), CardEvent::Want(range))) => {
+                self.films.want(range.end);
+                // The grid repeats an ask nothing answered: after a failed read that is the retry.
+                if self.films.failed && !self.films.row.cards.is_empty() {
+                    self.retry_films(fx);
+                } else {
+                    self.fill_films(fx);
+                }
                 Some(CardEvent::Want(range))
             }
             Some(StackEvent::Card(_, card)) => Some(card),
@@ -370,13 +380,6 @@ impl<H: ContentLike> Machine<H> for RequestsScreen {
                     if *key == Key::Back {
                         self.back(fx);
                         return Handled::Yes;
-                    }
-                    if matches!(*key, Key::Left | Key::Right | Key::Up | Key::Down) {
-                        if let Some(elem) = focused {
-                            if self.films_key(*key, elem, fx) {
-                                return Handled::Yes;
-                            }
-                        }
                     }
                     return Handled::No;
                 }

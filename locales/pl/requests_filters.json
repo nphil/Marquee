@@ -29,8 +29,6 @@
   "requests.filter_retry": "Spróbuj ponownie",
   "requests.filter_none": "Żaden film nie pasuje do tych filtrów",
   "requests.filter_none_reason": "Usuń filtr lub poszerz zakres lat.",
-  "requests.matches_page": "Strona {page} z {pages}",
-  "requests.matches_page_limit": "Strona {page} z {pages} dostępnych",
   "requests.sort_popular": "Popularność",
   "requests.sort_rated": "Najwyżej oceniane",
   "requests.matches_previous": "Poprzednia strona",

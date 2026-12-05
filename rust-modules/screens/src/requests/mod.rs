@@ -340,8 +340,7 @@ pub struct RequestsScreen {
     pop: plx_ui::widgets::CtlPop<1>,
     /// "N films" and the page read-out of the Films page.
     count_text: CString,
-    status_text: CString,
-    status_key: (bool, usize, usize, usize, bool),
+    status_key: (bool, usize, bool),
 }
 
 impl RequestsScreen {
@@ -398,8 +397,7 @@ impl RequestsScreen {
             capsules: plx_ui::widgets::TabStrip::new(),
             pop: plx_ui::widgets::CtlPop::new(),
             count_text: CString::default(),
-            status_text: CString::default(),
-            status_key: (false, 0, 0, 0, false),
+            status_key: (false, 0, false),
         };
         page.relabel();
         page.sync_status();
@@ -529,19 +527,15 @@ impl RequestsScreen {
     pub(super) fn sync_status(&mut self) {
         use plx_platform::i18n::msg;
         let films = &self.films;
-        let key = (films.open, films.count(), films.page, films.pages(), films.capped);
+        let key = (films.open, films.count(), films.capped);
         if key == self.status_key {
             return;
         }
         self.status_key = key;
-        let (_, count, page, pages, capped) = key;
-        let c = |text: &str| CString::new(text).unwrap_or_default();
-        self.count_text = c(&msg::requests_films_count(&count.to_string()));
-        let (page_text, pages_text) = (page.to_string(), pages.to_string());
-        let place = if capped { msg::requests_matches_page_limit(&page_text, &pages_text) } else { msg::requests_matches_page(&page_text, &pages_text) };
-        let before = if page > 1 { "\u{2039}  " } else { "" };
-        let after = if page < pages { "  \u{203A}" } else { "" };
-        self.status_text = c(&format!("{before}{place}{after}"));
+        let (_, count, capped) = key;
+        // A list Seerr will not page further says so with a plus: there are more than it lets through.
+        let shown = if capped { format!("{count}+") } else { count.to_string() };
+        self.count_text = CString::new(msg::requests_films_count(&shown)).unwrap_or_default();
         self.rev = self.rev.wrapping_add(1);
     }
 
@@ -831,14 +825,13 @@ impl RequestsScreen {
         };
         let total = if self.films.open && self.films.read > 0 { self.films.count().to_string() } else { "-".to_owned() };
         format!(
-            "requests entry={} editing={} phase={:?} rows={} searching={} films={} page={} total={} layer={} keyword_results={}",
+            "requests entry={} editing={} phase={:?} rows={} searching={} films={} total={} layer={} keyword_results={}",
             self.entry.0,
             self.editing,
             self.phase,
             self.shown().count(),
             self.searching,
             self.films.open,
-            self.films.page,
             total,
             layer,
             self.keyword_search.as_ref().and_then(|s| s.found.as_ref()).map_or(0, |p| p.items.len()),

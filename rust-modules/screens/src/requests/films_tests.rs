@@ -1,9 +1,8 @@
-//! The Films page: how a mood or the Refine sheet reads a list of films from Seerr, which the page
-//! cuts into pages of two rows, counts, thins by what the viewer has watched and turns with the
-//! arrow keys.
+//! The Films page: how a mood or the Refine menu reads a list of films from Seerr as the grid asks for
+//! them, counts them and thins them by what the viewer has watched.
 use super::cards_harness::{app, browse_reply, browses, feedback, films_page, seats, watched, with_fx, Harness, ReqHost};
 use super::films::Note;
-use super::layout::PAGE;
+use super::layout::FIRST_FILL;
 use super::*;
 use plx_machine::machine::Stamped;
 use plx_ui::screen::{At, Focusable};
@@ -14,10 +13,6 @@ use plx_plex::plex::session::FeedbackChange;
 /// The Seerr pages the Films reads in `out` ask for.
 fn pages_asked(out: &[Stamped<ReqHost>]) -> Vec<u32> {
     browses(out).into_iter().map(|b| b.2).collect()
-}
-
-fn status(h: &Harness) -> &str {
-    h.screen.status_text.to_str().unwrap()
 }
 
 #[test]
@@ -37,31 +32,27 @@ fn a_mood_press_reads_its_films_and_opens_the_page() {
 }
 
 #[test]
-fn the_page_reads_one_seerr_page_ahead_and_counts_from_seerrs_total() {
+fn the_list_is_read_as_the_grid_asks_and_counts_from_seerrs_total() {
     let mut h = Harness::new(Vec::new());
     let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 3, 55, &films_page(1)));
     let films = &h.screen.films;
-    assert_eq!((films.row.cards.len(), films.count(), films.pages()), (PAGE, 55, 4));
-    assert!(films.has_next());
+    assert_eq!((films.row.cards.len(), films.count()), (20, 55));
 
-    // The next frame reads the second Seerr page and seats the first poster.
+    // Twenty films fill the first three rows: nothing more is read, and the first poster is seated.
     let out = h.tick_at(0);
-    let (_, sort, page, gen) = browses(&out).remove(0);
-    assert_eq!(page, 2);
+    assert!(browses(&out).is_empty());
     assert!(seats(&out, h.film(0)));
     assert_eq!(h.screen.count_text.to_str().unwrap(), msg::requests_films_count("55"));
-    assert!(status(&h).contains(&msg::requests_matches_page("1", "4")));
 
-    // Forty films are in hand: enough for two pages, so nothing more is read until a page turns.
+    // Focus near the end of the list makes the grid ask for more, and the next Seerr page is read.
+    h.rest_on(h.film(FIRST_FILL));
+    let out = h.tick_at(17);
+    assert_eq!(pages_asked(&out), [2]);
+    let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 3, 55, &films_page(2)));
-    assert!(browses(&h.tick_at(0)).is_empty());
-    let (_, out) = h.press_on(h.film(6), Key::Right);
-    assert_eq!(pages_asked(&out), [3], "turning to page 2 reads ahead for page 3");
-    h.tick_at(0);
-    assert!(status(&h).contains(&msg::requests_matches_page("2", "4")));
-    assert!(status(&h).starts_with('\u{2039}') && status(&h).ends_with('\u{203A}'), "arrows to both neighbours");
+    assert_eq!(h.screen.films.row.cards.len(), 40, "the grid is one list, not pages");
 }
 
 #[test]
@@ -73,20 +64,19 @@ fn the_count_follows_seerrs_less_the_watched_until_the_last_page_is_read() {
     // Seerr counts 60 matches but gives two pages (forty films), six of the first twenty watched.
     h.screen.receive(browse_reply(gen, sort, page, 2, 60, &films_page(1)));
     let out = h.tick_at(0);
-    assert_eq!((h.screen.films.count(), h.screen.films.pages()), (54, 4));
+    assert_eq!(h.screen.films.count(), 54);
     assert_eq!(h.screen.count_text.to_str().unwrap(), msg::requests_films_count("54"));
 
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 2, 60, &films_page(2)));
     h.tick_at(0);
     assert!(h.screen.films.done);
-    assert_eq!((h.screen.films.count(), h.screen.films.pages()), (34, 3));
+    assert_eq!(h.screen.films.count(), 34);
     assert_eq!(h.screen.count_text.to_str().unwrap(), msg::requests_films_count("34"));
-    assert!(status(&h).contains(&msg::requests_matches_page("1", "3")));
 }
 
 #[test]
-fn a_list_seerr_cuts_short_says_so_in_its_page_count() {
+fn a_list_seerr_cuts_short_says_so_with_a_plus_on_its_count() {
     let mut h = Harness::new(Vec::new());
     let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
@@ -97,8 +87,8 @@ fn a_list_seerr_cuts_short_says_so_in_its_page_count() {
     h.screen.receive(reply);
     h.tick_at(0);
     assert!(h.screen.films.capped);
-    let pages = h.screen.films.pages().to_string();
-    assert!(status(&h).contains(&msg::requests_matches_page_limit("1", &pages)));
+    let count = format!("{}+", h.screen.films.count());
+    assert_eq!(h.screen.count_text.to_str().unwrap(), msg::requests_films_count(&count));
 }
 
 #[test]
@@ -113,67 +103,15 @@ fn a_list_with_no_films_says_so_and_focus_goes_to_refine() {
 }
 
 #[test]
-fn a_page_of_mostly_watched_films_is_read_five_seerr_pages_at_a_time() {
-    // Three films of each Seerr page are unwatched, two of the fifth: the first Films page is full
-    // (fourteen) exactly when the fifth read lands, the last of the five reads one page turn gets.
-    let hidden = |id: u32| (id - 1) % 20 >= if (id - 1) / 20 == 4 { 2 } else { 3 };
+fn a_list_of_mostly_watched_films_is_read_on_until_it_fills_the_first_rows() {
+    // Three films of each Seerr page are unwatched: the first three rows take six reads.
     let mut h = Harness::new(Vec::new());
-    h.screen.receive(watched((1..=200).filter(|id| hidden(*id))));
+    h.screen.receive(watched((1..=400).filter(|id| (id - 1) % 20 >= 3)));
     let out = h.pick_mood(2);
-    assert_eq!(h.serve(out, 9), 5);
+    assert_eq!(h.serve(out, 12), 6);
     let films = &h.screen.films;
-    assert_eq!(films.shown.len(), PAGE);
-    assert!(!films.has_next() && !films.done && films.pending.is_none());
-
-    // Right off the end of the short list reads on, five more.
-    let (taken, out) = h.press_on(h.film(6), Key::Right);
-    assert_eq!(taken, Handled::Yes);
-    assert_eq!(pages_asked(&out), [6]);
-    let (_, sort, page, gen) = browses(&out).remove(0);
-    h.screen.receive(browse_reply(gen, sort, page, 9, 180, &films_page(6)));
-    assert!(h.screen.films.has_next());
-}
-
-#[test]
-fn left_and_right_turn_the_page_at_its_edges_and_up_and_down_never_do() {
-    let mut h = Harness::films_read(2);
-    assert_eq!((h.screen.films.page, h.screen.films.pages()), (1, 3), "forty films: pages of 14, 14 and 12");
-
-    // (key, the poster it is pressed on, the page after, the poster focus lands on); each starts where the last ended.
-    let turns = [
-        (Key::Right, 6, 2, 0),  // the end of a row: the next page, the same row
-        (Key::Right, 13, 3, 7), // page 3 is shorter, so the last column falls back to the first
-        (Key::Left, 7, 2, 13),  // the first column: the page before, the same row, its last column
-        (Key::Left, 0, 1, 6),
-    ];
-    for (k, on, page, lands) in turns {
-        let (taken, out) = h.press_on(h.film(on), k);
-        assert_eq!(taken, Handled::Yes, "{k:?} on poster {on}");
-        assert_eq!(h.screen.films.page, page, "{k:?} on poster {on}");
-        assert!(seats(&out, h.film(lands)), "{k:?} on poster {on}");
-    }
-
-    // With nowhere to turn the key is the focus engine's.
-    for (k, on) in [(Key::Left, 0), (Key::Right, 2)] {
-        let (taken, out) = h.press_on(h.film(on), k);
-        assert_eq!(taken, Handled::No, "{k:?} on poster {on}");
-        assert!(out.is_empty(), "{k:?} on poster {on}");
-    }
-    assert_eq!(h.screen.films.page, 1);
-    // Up from the first row and Down from the last stay on the page, from the middle one too.
-    with_fx(&mut h, |s, fx| s.turn(2, (0, 0), fx));
-    for (k, on) in [(Key::Up, 3), (Key::Down, 9)] {
-        let (taken, out) = h.press_on(h.film(on), k);
-        assert_eq!(taken, Handled::No, "{k:?} on poster {on}");
-        assert!(out.is_empty(), "{k:?} on poster {on}");
-        assert_eq!(h.screen.films.page, 2);
-    }
-    with_fx(&mut h, |s, fx| s.turn(3, (0, 0), fx));
-    for (k, on) in [(Key::Right, 11), (Key::Down, 8)] {
-        let (taken, _) = h.press_on(h.film(on), k);
-        assert_eq!(taken, Handled::No, "{k:?} on poster {on}");
-        assert_eq!(h.screen.films.page, 3);
-    }
+    assert_eq!(films.shown.len(), FIRST_FILL);
+    assert!(!films.done && films.pending.is_none());
 }
 
 #[test]
@@ -192,7 +130,11 @@ fn a_reply_for_a_list_the_page_has_since_left_is_dropped() {
     assert!(!h.screen.receive(reply(gen, sort, page)), "an answer is taken once");
 
     // A new order starts the list over; the old order's next page no longer fits it.
-    let (_, _, next, old) = browses(&h.tick_at(0)).remove(0);
+    let out = with_fx(&mut h, |s, fx| {
+        s.films.want(40);
+        s.fill_films(fx);
+    });
+    let (_, _, next, old) = browses(&out).remove(0);
     with_fx(&mut h, |s, fx| s.set_sort(Sort::TopRated, fx));
     assert!(h.screen.films.row.held.is_empty());
     assert!(!h.screen.receive(reply(old, sort, next)));
@@ -217,21 +159,20 @@ fn a_failed_read_says_so_and_retry_reads_the_first_page_again() {
 }
 
 #[test]
-fn a_failed_read_ahead_is_tried_again_when_the_viewer_pages_past_the_end() {
+fn a_failed_read_ahead_is_tried_again_when_the_grid_asks_again() {
     let mut h = Harness::new(Vec::new());
     let out = h.pick_mood(2);
     let (_, sort, page, gen) = browses(&out).remove(0);
     h.screen.receive(browse_reply(gen, sort, page, 3, 60, &films_page(1)));
-    let (_, sort, page, gen) = browses(&h.tick_at(0)).remove(0);
+    h.tick_at(0);
+    h.rest_on(h.film(FIRST_FILL));
+    let (_, sort, page, gen) = browses(&h.tick_at(17)).remove(0);
     h.screen.receive(RequestsReply::Browse { gen, sort, page, result: Err(SeerrError::TimedOut) });
     assert!(h.screen.films.failed);
 
-    // Page 1 is whole and page 2 holds the six films left; Right off the end of it reads on.
-    h.press_on(h.film(6), Key::Right);
-    assert_eq!(h.screen.films.page, 2);
-    let (taken, out) = h.press_on(h.film(5), Key::Right);
-    assert_eq!(taken, Handled::Yes);
-    assert_eq!(pages_asked(&out), [2]);
+    // The grid's own retry asks for the cards again, and that reads on.
+    let asked = (1..40).map(|n| pages_asked(&h.tick_at(n * 1_000))).find(|asked| !asked.is_empty());
+    assert_eq!(asked, Some(vec![2]));
     assert!(!h.screen.films.failed);
 }
 
@@ -244,13 +185,13 @@ fn watched_films_are_left_out_until_the_viewer_asks_for_them() {
     // One Seerr page of twenty films, six of them watched.
     h.screen.receive(browse_reply(gen, sort, page, 1, 20, &films_page(1)));
     let films = &h.screen.films;
-    assert_eq!((films.shown.len(), films.count(), films.pages()), (14, 14, 1));
+    assert_eq!((films.shown.len(), films.count()), (14, 14));
 
     // Switching the choice off lists them with the mark, and keeps the choice on the profile.
     let out = with_fx(&mut h, |s, fx| s.set_hide_watched(false, fx));
     assert_eq!(feedback(&out), [FeedbackChange::ShowWatched(true)]);
     let films = &h.screen.films;
-    assert_eq!((films.shown.len(), films.count(), films.pages()), (20, 20, 2));
+    assert_eq!((films.shown.len(), films.count()), (20, 20));
     assert_eq!(films.row.cards.iter().filter(|c| c.watched).count(), 6);
 
     let out = with_fx(&mut h, |s, fx| s.set_hide_watched(true, fx));
@@ -282,41 +223,26 @@ fn a_theme_chip_opens_the_films_page_of_that_theme_and_back_leaves_for_the_title
     h.screen.receive(browse_reply(gen, sort, page, 2, 40, &films_page(1)));
     let out = h.tick_at(0);
     assert!(seats(&out, h.film(0)), "focus lands on the first poster");
-    let (_, sort, page, gen) = browses(&out).remove(0);
-    h.screen.receive(browse_reply(gen, sort, page, 2, 40, &films_page(2)));
-    h.tick_at(0);
-
-    // Back turns to the first page, then leaves for the title the page was pushed over.
-    h.press_on(h.film(6), Key::Right);
-    assert_eq!(h.screen.films.page, 2);
-    let (taken, out) = h.press_key(Key::Back);
-    assert_eq!((taken, h.screen.films.page, app(&out).len()), (Handled::Yes, 1, 0));
     let (taken, out) = h.press_key(Key::Back);
     assert_eq!(taken, Handled::Yes);
     assert!(matches!(app(&out).as_slice(), [AppFx::Content(ContentReq::Back)]));
 }
 
 #[test]
-fn down_and_up_in_the_grid_leave_the_page_where_it_is() {
+fn the_grid_scrolls_a_row_at_a_time_like_the_librarys_and_stays_clear_of_the_status_line() {
     let mut h = Harness::films_read(2);
-    let grid = Sec::Grid(h.screen.grid_gen);
     let line = layout::status_line(0.0);
-    for (k, from, to) in [(Key::Down, 0, 7), (Key::Up, 7, 0), (Key::Down, 3, 10), (Key::Up, 10, 3)] {
-        let (taken, _) = h.press_on(h.film(from), k);
-        assert_eq!(taken, Handled::No, "{k:?} is the focus engine's");
-        h.rest_on(h.film(to));
+    // (poster focus rests on, whether the page has scrolled to bring its row to the top).
+    for (poster, scrolled) in [(0, false), (7, true), (13, true), (3, false)] {
+        h.rest_on(h.film(poster));
         for ms in 0..120 {
             h.tick_at(ms * 17);
         }
         let stack = &h.screen.stack;
-        assert_eq!((stack.scroll(), stack.target()), (0.0, 0.0), "{k:?} to poster {to}");
-        let painted = stack.grid(grid).unwrap().painted(plx_ui::Painter::root(), PAGE);
-        assert_eq!(painted, 0..PAGE, "{k:?} to poster {to}: every poster is drawn");
-        // The status line's text stays clear of the posters, the focused one's pop included.
-        for i in 0..PAGE {
-            let at = Focusable::<ReqHost>::place(&h.screen, &h.film(i), &h.cx(), At::Drawn).unwrap().rect;
-            assert!(at.y >= line.cy() + plx_ui::theme::size::CAPTION as f32 / 2.0, "{k:?} to poster {to}: poster {i} covers the status line");
-        }
+        assert_eq!(stack.target() > 0.0, scrolled, "poster {poster}");
+        assert!((stack.scroll() - stack.target()).abs() < 0.5, "poster {poster}: the scroll has settled");
+        let at = Focusable::<ReqHost>::place(&h.screen, &h.film(poster), &h.cx(), At::Drawn).unwrap().rect;
+        assert!(at.y >= line.cy() + plx_ui::theme::size::CAPTION as f32 / 2.0, "poster {poster} covers the status line");
     }
 }
 
@@ -336,7 +262,7 @@ fn real_films_only_leaves_out_tv_movies_and_the_count_follows() {
     };
     h.screen.receive(reply);
     let films = &h.screen.films;
-    assert_eq!((films.shown.len(), films.count(), films.pages()), (16, 16, 2));
+    assert_eq!((films.shown.len(), films.count()), (16, 16));
     assert!(films.row.cards.iter().all(|c| !c.tv_movie));
 
     // Switching the floor off asks again, without the floor, and lists them.

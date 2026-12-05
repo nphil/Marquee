@@ -50,8 +50,6 @@
     "value": "Remove a filter or choose a wider year range.",
     "description": "Requests area. Second line under the no-match read-out: what to change. One short sentence."
   },
-  "requests.matches_page": { "value": "Page {page} of {pages}", "description": "Current page in a paginated listing.", "args": { "page": "str", "pages": "str" } },
-  "requests.matches_page_limit": { "value": "Page {page} of {pages} available", "description": "Current page when the catalog's paging limit is reached by these filters.", "args": { "page": "str", "pages": "str" } },
   "requests.sort_popular": { "value": "Popular", "description": "Sort movies by descending popularity." },
   "requests.sort_rated": { "value": "Top rated", "description": "Sort movies by descending average rating." },
   "requests.matches_previous": { "value": "Previous page", "description": "Go to the previous page of results." },

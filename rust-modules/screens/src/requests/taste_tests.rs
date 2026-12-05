@@ -3,7 +3,6 @@
 //! hands over when the page opens.
 use super::cards_harness::{app, feedback, seats, sent, title, trending, watched, with_fx, Harness, ReqHost};
 use super::layer::Value;
-use super::layout::PAGE;
 use super::taste::{Hold, UNDO_MS};
 use super::*;
 use plx_platform::i18n::msg;
@@ -80,7 +79,7 @@ fn the_hold_menu_offers_only_what_applies_to_the_poster() {
 #[test]
 fn not_interested_takes_the_film_off_the_page_and_undo_puts_it_back() {
     let mut h = Harness::films_read(1);
-    assert_eq!((h.screen.films.count(), h.screen.films.pages()), (20, 2));
+    assert_eq!(h.screen.films.count(), 20);
     let fourth = h.film(3);
     let out = h.hold_on(fourth);
     assert_eq!(h.screen.layer.as_ref().map(|l| l.kind), Some(LayerKind::Hold(fourth)));
@@ -92,7 +91,7 @@ fn not_interested_takes_the_film_off_the_page_and_undo_puts_it_back() {
     assert!(h.screen.layer.is_none());
     // The film is off the page, the next one has taken its place and has focus.
     let films = &h.screen.films;
-    assert_eq!((films.count(), films.pages(), films.row.cards.len()), (19, 2, PAGE));
+    assert_eq!((films.count(), films.row.cards.len()), (19, 19));
     assert!(films.row.cards.iter().all(|c| c.tmdb != 4));
     assert_eq!(films.row.cards[3].tmdb, 5);
     assert!(seats(&out, h.film(3)));

@@ -168,7 +168,7 @@ impl<H: ContentLike> StackPage<H> for RequestsScreen {
             }
             Mode::Films => {
                 let lift = self.lift();
-                let spec = GridSpec::new(layout::GRID_TOP - lift, layout::GRID_TOP - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X).pinned();
+                let spec = GridSpec::resting(layout::GRID_TOP - lift).columns(layout::COLS, layout::GRID_STYLE, MARGIN_X);
                 out.push(SectionSpec::new(Sec::Grid(self.grid_gen), Shape::Grid { spec }, Lane::Films.group()).of_kind(ElemKind::Card));
             }
             Mode::Search => out.extend(self.shown().map(|row| self.row_section(row.lane))),
@@ -437,8 +437,8 @@ impl LogicalState for RequestsScreen {
             }
         }
         let f = &self.films;
-        c.bool(f.open).u32(f.sort as u32).u32(f.page as u32).u32(f.read).u32(f.total).bool(f.capped);
-        c.bool(f.pending.is_some()).u32(f.scanned).bool(f.failed).bool(f.done).u32(f.shown.len() as u32).u32(f.opener);
+        c.bool(f.open).u32(f.sort as u32).u32(f.demand as u32).u32(f.read).u32(f.total).bool(f.capped);
+        c.bool(f.pending.is_some()).bool(f.failed).bool(f.done).u32(f.shown.len() as u32).u32(f.opener);
         c.u32(f.seat.map_or(u32::MAX, |(row, col)| (row * 100 + col) as u32));
         c.u32(match self.taste.history {
             taste::History::Idle => 0,

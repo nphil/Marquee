@@ -102,16 +102,12 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
     if plx_ui::on_axis(line.y, line.h, SCR_H, 0.0) {
         let measure = f.cx.measure;
         let size = theme::size::CAPTION;
-        // One quiet line at the left margin: the count, then which page of how many. A long list
-        // asks to be narrowed at the right margin.
+        // One quiet line at the left margin: the count, then the filter in words. A long list asks
+        // to be narrowed at the right margin.
         let count = screen.count_text.as_c_str();
-        let status = screen.status_text.as_c_str();
         let ink = theme::TEXT_TERTIARY;
         Label::new(count.as_ptr(), size, ink).draw(p, line);
-        let after = measure.width(count, size, false) + theme::space::LG;
-        let rest = Rect::new(line.x + after, line.y, (line.w - after).max(0.0), line.h);
-        Label::new(status.as_ptr(), size, ink).draw(p, rest);
-        let mut reach = after + measure.width(status, size, false) + theme::space::LG;
+        let mut reach = measure.width(count, size, false) + theme::space::LG;
         if !screen.words.as_bytes().is_empty() {
             let words = Rect::new(line.x + reach, line.y, (line.w - reach).max(0.0), line.h);
             let mut slot = None;
@@ -120,7 +116,7 @@ fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, 
             reach += measure.width(text, size, false) + theme::space::LG;
         }
         let room = line.w - reach;
-        if screen.films.pages() > films::NARROW_PAGES && room > 0.0 {
+        if screen.films.count() > films::NARROW_AT && room > 0.0 {
             let mut slot = None;
             let nudge = fit_in(measure, msg::requests_narrow_c(), room, size, false, &mut slot);
             Label::new(nudge.as_ptr(), size, ink).h(HAlign::Right).draw(p, line);

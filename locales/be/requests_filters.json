@@ -29,8 +29,6 @@
   "requests.filter_retry": "Паўтарыць",
   "requests.filter_none": "Няма фільмаў пад гэтыя фільтры",
   "requests.filter_none_reason": "Прыбярыце фільтр або пашырце дыяпазон гадоў.",
-  "requests.matches_page": "Старонка {page} з {pages}",
-  "requests.matches_page_limit": "Старонка {page} з {pages} даступных",
   "requests.sort_popular": "Па папулярнасці",
   "requests.sort_rated": "Па ацэнцы",
   "requests.matches_previous": "Папярэдняя старонка",

@@ -292,6 +292,8 @@ impl Harness {
     pub(crate) fn films_read(pages: u32) -> Self {
         let mut h = Self::new(Vec::new());
         let out = h.pick_mood(2);
+        // The grid has asked for every film the pages hold.
+        h.screen.films.want(20 * pages as usize);
         h.serve(out, pages);
         h
     }

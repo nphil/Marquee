@@ -248,7 +248,7 @@ impl RequestsScreen {
         if self.taste.hiding() {
             if let Some((lane, _)) = self.seen_focus.and_then(|elem| self.spot_of(elem)).filter(|(lane, _)| lane.hides()) {
                 let taste = &self.taste;
-                let shown: Vec<&Card> = if lane == Lane::Films { self.films.listed_through_page() } else { self.cards_in(lane).iter().collect() };
+                let shown: Vec<&Card> = if lane == Lane::Films { self.films.row.cards.iter().collect() } else { self.cards_in(lane).iter().collect() };
                 let kept: Vec<u32> = shown.into_iter().filter_map(|c| {
                     let mut c = c.clone();
                     taste.mark(&mut c);

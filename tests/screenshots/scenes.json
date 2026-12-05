@@ -205,34 +205,22 @@
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
       "virtual": {"preroll": 500, "press": ["up", "right", "right", "right", "ok", "right", "right", "ok", "ok"]},
-      "expect_focus": {"route": "requests", "films": "true", "page": "1", "total": "5", "layer": "None"},
+      "expect_focus": {"route": "requests", "films": "true", "total": "5", "layer": "None"},
       "expect_http": [{"path": "/api/v1/request"},
                       {"path": "/api/v1/discover/movies", "query": {"genre": "35", "keywords": "10051|9728|10453|15363|191845"}}],
       "outputs": [{"file": "ux-discover-films.jpg", "size": "1920x1080"}]
     },
     {
-      "name": "discover-films-page2",
-      "state": "Films rated 6.0 and up, 23 in all: the second of two pages, reached with Right past the last column, with a poster of its second row focused.",
+      "name": "discover-films-scrolled",
+      "state": "Films rated 6.0 and up, 23 in all, in the library's six-column grid: Down into the second row scrolls it to the top, with the header scrolled away.",
       "requests_link": true,
       "triggers": {"focus": "", "heropin": "0"},
       "timeout_s": 240,
-      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "right", "right", "right", "right", "right", "right", "right", "down"]},
-      "expect_focus": {"route": "requests", "films": "true", "page": "2", "total": "23"},
+      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "down"]},
+      "expect_focus": {"route": "requests", "films": "true", "total": "23"},
       "expect_http": [{"path": "/api/v1/request"},
-                      {"path": "/api/v1/discover/movies", "query": {"page": "2"}}],
-      "outputs": [{"file": "ux-discover-films-page2.jpg", "size": "1920x1080"}]
-    },
-    {
-      "name": "discover-films-downup",
-      "state": "The same second page after Down into the second row and Up again: the page has not scrolled, the page line stands above the first row and every poster of it is drawn.",
-      "requests_link": true,
-      "triggers": {"focus": "", "heropin": "0"},
-      "timeout_s": 240,
-      "virtual": {"preroll": 950, "press": ["up", "right", "right", "right", "ok", "right", "ok", "down", "down", "down", "ok", "down", "ok", "down", "down", "down", "down", "ok", "right", "right", "right", "right", "right", "right", "right", "down", "up"]},
-      "expect_focus": {"route": "requests", "films": "true", "page": "2", "total": "23"},
-      "expect_http": [{"path": "/api/v1/request"},
-                      {"path": "/api/v1/discover/movies", "query": {"page": "2"}}],
-      "outputs": [{"file": "ux-discover-films-downup.jpg", "size": "1920x1080"}]
+                      {"path": "/api/v1/discover/movies"}],
+      "outputs": [{"file": "ux-discover-films-scrolled.jpg", "size": "1920x1080"}]
     },
     {
       "name": "discover-sort",
@@ -304,7 +292,7 @@
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "timeout_s": 150,
       "virtual": {"preroll": 535, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "down", "down", "ok"]},
-      "expect_focus": {"route": "requests", "films": "true", "page": "1", "total": "3", "layer": "None"},
+      "expect_focus": {"route": "requests", "films": "true", "total": "3", "layer": "None"},
       "expect_http": [{"path": "/api/v1/movie/700004"},
                       {"path": "/api/v1/discover/movies", "query": {"keywords": "4379|10854"}}],
       "outputs": [{"file": "ux-discover-themed.jpg", "size": "1920x1080"}]

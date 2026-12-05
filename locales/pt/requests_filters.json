@@ -29,8 +29,6 @@
   "requests.filter_retry": "Tentar de novo",
   "requests.filter_none": "Nenhum filme corresponde a estes filtros",
   "requests.filter_none_reason": "Remova um filtro ou alargue o intervalo de anos.",
-  "requests.matches_page": "Página {page} de {pages}",
-  "requests.matches_page_limit": "Página {page} de {pages} disponíveis",
   "requests.sort_popular": "Popularidade",
   "requests.sort_rated": "Mais bem avaliados",
   "requests.matches_previous": "Página anterior",

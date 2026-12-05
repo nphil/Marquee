@@ -324,11 +324,7 @@ fn back_closes_the_innermost_thing_first() {
     let (_, out) = h.press_key(Key::Back);
     assert!(h.screen.layer.is_none() && seats(&out, REFINE));
 
-    // A later page of films returns to the first, which leaves for the landing and drops the filter.
-    with_fx(&mut h, |s, fx| s.turn(2, (0, 0), fx));
-    let (_, out) = h.press_key(Key::Back);
-    assert_eq!(h.screen.films.page, 1);
-    assert!(seats(&out, h.film(0)));
+    // Back from the list leaves for the landing and drops the filter.
     with_fx(&mut h, |s, fx| s.set_sort(Sort::TopRated, fx));
     let (taken, out) = h.press_key(Key::Back);
     assert_eq!(taken, Handled::Yes);
@@ -338,14 +334,14 @@ fn back_closes_the_innermost_thing_first() {
 }
 
 #[test]
-fn the_probe_line_and_the_canon_follow_the_films_the_layers_and_the_page_turns() {
+fn the_probe_line_and_the_canon_follow_the_films_and_the_layers() {
     let line = Harness::new(vec![1]).screen.probe_line();
     assert!(line.starts_with("requests entry="), "{line}");
-    assert!(line.contains("films=false page=1 total=- layer=None keyword_results=0"), "{line}");
+    assert!(line.contains("films=false total=- layer=None keyword_results=0"), "{line}");
 
     let mut h = Harness::films_read(1);
     let line = h.screen.probe_line();
-    assert!(line.contains("films=true page=1 total=20 layer=None"), "{line}");
+    assert!(line.contains("films=true total=20 layer=None"), "{line}");
     let mut canon = LogicalState::hash(&h.screen);
     let mut moved = |h: &Harness, probe: &str| {
         let line = h.screen.probe_line();
@@ -368,6 +364,4 @@ fn the_probe_line_and_the_canon_follow_the_films_the_layers_and_the_page_turns()
     h.hold_on(poster);
     moved(&h, "layer=Hold");
     h.press_key(Key::Back);
-    with_fx(&mut h, |s, fx| s.turn(2, (0, 0), fx));
-    moved(&h, "page=2");
 }
