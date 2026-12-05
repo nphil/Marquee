@@ -64,7 +64,7 @@ fn every_sheet_page_fits_its_column_in_every_language() {
         for pane in every_page() {
             with_fx(&mut h, |s, fx| s.show_pane(pane, None, fx));
             let table = &h.screen.layer.as_ref().unwrap().table;
-            out.extend(table.app_fit_failures(layout::SHEET_W, &format!("{} {pane:?}", language.tag())));
+            out.extend(table.app_fit_failures(plx_ui::table::MENU_MAX_W, &format!("{} {pane:?}", language.tag())));
         }
     }
     plx_ui::table::assert_no_fit_failures(&out);
@@ -128,5 +128,20 @@ fn the_films_status_line_fits_beside_the_count_in_every_language() {
             let used = ShippedMeasure.width_str(&status, size::BODY, false) + space::LG + ShippedMeasure.width_str(&count, size::BODY, true);
             assert!(used <= room, "{}: the status line and the count need {used}px of {room}px", language.tag());
         }
+    }
+}
+
+#[test]
+fn refine_moods_and_sort_hang_under_their_controls_and_stay_on_screen() {
+    for elem in [REFINE, MOODS, SORT] {
+        let open = elem;
+        let mut h = if elem == SORT { Harness::films_read(1) } else { filtered() };
+        h.step_fx(ScreenEvent::Activate(open));
+        let measure = h.cx().measure;
+        let control = h.screen.head_rect(measure, elem, 0.0).unwrap();
+        let panel = h.screen.layer.as_ref().unwrap().panel(measure, false);
+        assert!(panel.y >= control.y + control.h, "{elem}: the panel starts under its control");
+        assert!(panel.x >= plx_ui::consts::MARGIN_X && panel.x + panel.w <= plx_ui::consts::SCR_W - plx_ui::consts::MARGIN_X, "{elem}: inside the side margins");
+        assert!(panel.y + panel.h <= plx_ui::consts::SCR_H, "{elem}: above the screen's foot");
     }
 }

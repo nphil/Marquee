@@ -1,18 +1,17 @@
 //! What opens over the page: the Refine sheet, the Sort menu and a poster's hold menu. One layer at a
 //! time, drawn above a dim and holding focus until it closes. Its rows are a `TableView`, so it reads
 //! like every other list in the app.
-use super::layout::{KEYBOARD_H, SHEET_BAND, SHEET_BOTTOM, SHEET_W, SHEET_X, SHEET_Y};
+use super::layout::KEYBOARD_H;
 use super::refine::{Bound, Genres, Pane, Years};
 use super::taste::Hold;
 use super::*;
 use plx_machine::machine::Measure;
 use plx_platform::i18n::msg;
 use plx_ui::consts::MARGIN_X;
-use plx_ui::label::{HAlign, Label};
 use plx_ui::screen::{Activate, Hover, Stop};
-use plx_ui::table::{Row as Line, Section, TableView, CONTENT_X, ROW_H};
+use plx_ui::table::{Row as Line, Section, TableView, ROW_H};
 use plx_ui::theme::{self, size, space};
-use plx_ui::widgets::{panel_ground, Ground, TOP_BAR_BOTTOM};
+use plx_ui::widgets::{focus_pill, panel_ground, Ground, TOP_BAR_BOTTOM};
 use plx_ui::Painter;
 
 pub(super) const GROUP: GroupId = GroupId(0x5251_0003);
@@ -141,10 +140,6 @@ impl Layer {
         Self { kind, base: Pane::Main, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, draft: (None, None), working: false, stamp: 0 }
     }
 
-    pub(super) fn is_sheet(&self) -> bool {
-        matches!(self.kind, LayerKind::Sheet(_))
-    }
-
     /// Install the rows. `sel` is the row to rest on (the table's opening row when `None`);
     /// `keep_scroll` leaves the list where it is, for a change to the rows under the viewer.
     pub(super) fn set(&mut self, built: Built, sel: Option<i32>, keep_scroll: bool) {
@@ -158,19 +153,18 @@ impl Layer {
         self.stamp = self.stamp.wrapping_add(1);
     }
 
-    /// Where the panel stands. `up` is the raised keyboard, which the sheet stays above.
+    /// Where the panel stands: a popover under the control it hangs from, as the Library's Sort & Filter
+    /// does, or beside the poster a hold opened on. `up` is the raised keyboard, which a panel stays above.
     pub(super) fn panel(&self, measure: &dyn Measure, up: bool) -> Rect {
-        let height = |top: f32| self.table.measured_height().min(SCR_H - FOOT - top);
+        let limit = if up { SCR_H - KEYBOARD_H - space::SM } else { SCR_H - FOOT };
+        let height = |top: f32| self.table.measured_height().min(limit - top);
         match self.kind {
-            LayerKind::Sheet(_) => {
-                let bottom = if up { SCR_H - KEYBOARD_H - space::SM } else { SHEET_BOTTOM };
-                Rect::new(SHEET_X, SHEET_Y, SHEET_W, (bottom - SHEET_Y).max(SHEET_BAND + 2.0 * ROW_H))
-            }
-            LayerKind::Sort => {
-                let w = self.table.menu_panel_width(measure);
+            LayerKind::Sheet(_) | LayerKind::Sort => {
+                let w = self.table.menu_panel_width_from(measure, focus_pill(self.anchor));
                 let top = self.anchor.y + self.anchor.h + space::SM;
-                let x = (self.anchor.x + self.anchor.w - w).max(MARGIN_X);
-                Rect::new(x, top, w, height(top))
+                // Hangs from the control's right edge when it is at the right margin, else from its left.
+                let x = if matches!(self.kind, LayerKind::Sort) { self.anchor.x + self.anchor.w - w } else { self.anchor.x };
+                Rect::new(x.clamp(MARGIN_X, (SCR_W - MARGIN_X - w).max(MARGIN_X)), top, w, height(top))
             }
             LayerKind::Hold(_) => {
                 let w = self.table.menu_panel_width(measure);
@@ -183,13 +177,9 @@ impl Layer {
         }
     }
 
-    /// Where the table draws: under the sheet's title band, or the whole of a menu.
+    /// Where the table draws: the whole panel.
     pub(super) fn frame(&self, panel: Rect) -> Rect {
-        if self.is_sheet() {
-            Rect::new(panel.x, panel.y + SHEET_BAND, panel.w, panel.h - SHEET_BAND)
-        } else {
-            panel
-        }
+        panel
     }
 
     /// The part of row `row` the panel shows, which is what the row answers pointers on.
@@ -208,8 +198,8 @@ impl RequestsScreen {
         self.editing && self.theme_editing()
     }
 
-    pub(super) fn open_sheet<H: ContentLike>(&mut self, pane: Pane, opener: u32, fx: &mut Effects<'_, H>) {
-        let mut layer = Layer::new(LayerKind::Sheet(pane), opener, Rect::default());
+    pub(super) fn open_sheet<H: ContentLike>(&mut self, pane: Pane, opener: u32, anchor: Rect, fx: &mut Effects<'_, H>) {
+        let mut layer = Layer::new(LayerKind::Sheet(pane), opener, anchor);
         layer.draft = (self.browse.from, self.browse.to);
         layer.base = pane;
         self.layer = Some(layer);
@@ -243,7 +233,7 @@ impl RequestsScreen {
         }
         let Some(layer) = &mut self.layer else { return };
         layer.kind = LayerKind::Sheet(pane);
-        layer.table.set_title((!matches!(pane, Pane::Main | Pane::Moods)).then(|| pane.title().to_owned()));
+        layer.table.set_title(Some(pane.title().to_owned()));
         // The Moods page is a picker of titles over a second line, which the table sets taller and bolder.
         layer.table.compact = pane != Pane::Moods;
         self.rebuild_layer(prefer, false);
@@ -377,7 +367,7 @@ impl RequestsScreen {
     /// The Sort menu's rows.
     pub(super) fn sort_rows(&self) -> Built {
         let mut out = Built::new();
-        out.section("");
+        out.section(msg::browse_library_sort_by());
         for sort in Sort::ALL {
             out.line(Line::new(refine::sort_label(sort)).checked(sort == self.films.sort), Value::Sort(sort));
         }
@@ -407,16 +397,8 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
             );
         }
     }
-    panel_ground(p, panel, PANEL_RAD, f.underlay, if layer.is_sheet() { Ground::Sheet } else { Ground::Menu });
+    panel_ground(p, panel, PANEL_RAD, f.underlay, Ground::Menu);
     layer.table.draw(p, frame, measure);
-    if layer.is_sheet() {
-        let band = Rect::new(panel.x + CONTENT_X, panel.y, panel.w - 2.0 * CONTENT_X, SHEET_BAND);
-        let title = if layer.base == Pane::Moods { msg::requests_moods_c() } else { msg::requests_refine_c() };
-        Label::new(title.as_ptr(), size::HEADLINE, theme::TEXT_PRIMARY).bold().draw(p, band);
-        if layer.base != Pane::Moods && screen.films.open && screen.films.read > 0 {
-            Label::new(screen.count_text.as_ptr(), size::BODY, theme::TEXT_SECONDARY).h(HAlign::Right).draw(p, band);
-        }
-    }
     if layer.working {
         plx_ui::placeholder::note(p, plx_ui::placeholder::Reason::WorkingReadout, "requests-refine-working");
     }

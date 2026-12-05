@@ -36,11 +36,6 @@ pub(super) const GRID_STYLE: RowStyle = RowStyle { w: GRID_W, h: GRID_H, gap: GR
 /// The first row of posters, which is also the line a focused row snaps to.
 pub(super) const GRID_TOP: f32 = FILMS_HEAD_H;
 
-/// The Refine sheet: a side panel at the right margin, shared with the Download details sheet.
-pub(super) use plx_appkit::download::{SHEET_BOTTOM, SHEET_W, SHEET_X, SHEET_Y};
-/// The sheet's title band above its table.
-pub(super) const SHEET_BAND: f32 = 72.0;
-
 /// Where a note's text and its Retry action stand: below the head, above the raised keyboard.
 pub(super) fn status_band(top: f32, editing: bool) -> Rect {
     let h = if editing { NOTE_H.min((SCR_H - KEYBOARD_H - top).max(StatusOverlay::CTRL_H)) } else { NOTE_H };
