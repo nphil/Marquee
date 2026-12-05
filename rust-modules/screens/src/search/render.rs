@@ -174,6 +174,14 @@ pub(super) fn draw<H: SearchLike>(screen: &SearchScreen, f: &mut DrawFrame<'_, '
             shelf.draw(f, p, &src, frame);
         }
     }
+    if let (Some(cards), Some((frame, shelf))) = (screen.more_cards(), screen.more_frame(f.cx)) {
+        let top = frame.y - layout::HEAD_TO_ROW;
+        if plx_ui::on_axis(top, layout::block_h(Kind::Movie, shelf.under_band()), SCR_H, 0.0) {
+            plx_ui::cards::draw_heading(p, &plx_platform::i18n::msg::find_more_to_download(), "", MARGIN_X,
+                top - shelf.heading_lift(), layout::FIELD.w, f.cx.measure);
+            shelf.draw(f, p, &cards, frame);
+        }
+    }
     // A standing note, never a target: the page paints through here, not `StackView::paint`, so it
     // ends the draw itself, over everything the page painted.
     screen.stack.draw_hold_hint(f.painter.alpha(f.page_alpha), f.measure);

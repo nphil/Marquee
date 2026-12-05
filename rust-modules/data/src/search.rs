@@ -133,6 +133,26 @@ pub const KINDS: [Kind; 5] = [
     Kind::Collection,
 ];
 
+/// Which shelves a Search page lists: the tab it was opened from narrows it. Movies lists films and
+/// Shows lists shows; Home lists every kind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SearchScope {
+    #[default]
+    All,
+    Movies,
+    Shows,
+}
+
+impl SearchScope {
+    pub fn keeps(self, kind: Kind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Movies => kind == Kind::Movie,
+            Self::Shows => kind == Kind::Show,
+        }
+    }
+}
+
 /// How many shelves there are — the index space every per-source projection is keyed by.
 const NKIND: usize = KINDS.len();
 
@@ -863,6 +883,8 @@ pub struct SearchState {
     pub(crate) jobs: Vec<crate::stores::StoreJob>,
     /// The address of the last recents write this step emitted ([`owe_recents_save`]).
     recents_seq: u32,
+    /// The tab the page was opened from; only the shelves it keeps are published.
+    scope: SearchScope,
 }
 
 impl Default for SearchState {
@@ -884,6 +906,7 @@ impl Default for SearchState {
             fanout: Default::default(),
             jobs: Vec::new(),
             recents_seq: 0,
+            scope: SearchScope::All,
         }
     }
 }
@@ -935,6 +958,7 @@ impl SearchState {
             self.gen,
             recents::snapshot(),
             scope,
+            self.scope,
         )
     }
 
@@ -1518,7 +1542,8 @@ fn rebuild(state: &mut SearchState) {
     let sources = live_sources(state, &live);
     let los: [usize; NKIND] = std::array::from_fn(|k| state.wins[k].lo);
     let epochs: [u32; NKIND] = std::array::from_fn(|k| state.wins[k].committed);
-    let shelves = merge_refs(&sources, &favs(state), &los, &epochs);
+    let mut shelves = merge_refs(&sources, &favs(state), &los, &epochs);
+    shelves.retain(|shelf| state.scope.keeps(shelf.kind));
     let items: usize = shelves.iter().map(|s| s.items.len()).sum();
     plx_base::eventlog::log(&format!(
         "search: q[{}ch] shelves={} items={}",
@@ -2170,6 +2195,12 @@ fn run_with_optional_directory(
         }
         SearchCmd::Reset => {
             reset(state, adapter);
+            true
+        }
+        SearchCmd::Scope(scope) => {
+            if state.scope == scope { return false; }
+            state.scope = scope;
+            if state.shelves.is_some() { rebuild(state); }
             true
         }
         SearchCmd::ApplyView { at, edit: crate::viewstate::ViewEdit::Deleted { watched } } => deleted(state, adapter, &at, watched),

@@ -43,6 +43,8 @@ pub struct FindMore {
     art_asked: bool,
     /// What is being read: the Seerr side of the filter, none while no filter is on.
     browse: Option<Browse>,
+    /// Or the typed words of a Search page: Seerr's own search, not browse.
+    search: Option<String>,
     gen: u32,
     lanes: Vec<Lane>,
     /// Every lane has landed at least once (or failed).
@@ -59,7 +61,7 @@ impl Default for FindMore {
 impl FindMore {
     pub fn new() -> Self {
         let (tx, inbox) = channel();
-        Self { tx, inbox, art: None, art_asked: false, browse: None, gen: 0, lanes: Vec::new(), settled: true, merged: Vec::new() }
+        Self { tx, inbox, art: None, art_asked: false, browse: None, search: None, gen: 0, lanes: Vec::new(), settled: true, merged: Vec::new() }
     }
 
     /// Start over for `filter` on a page of `scope`: a Home page reads films and shows, a Shows tab
@@ -93,8 +95,30 @@ impl FindMore {
         self.fill(fx);
     }
 
+    /// Start over for the typed `words` of a Search page, listing `tv` shows or films. Empty words
+    /// show nothing.
+    pub fn set_search<H: AppLike>(&mut self, words: &str, tv: bool, fx: &mut Effects<'_, H>) {
+        self.gen = self.gen.wrapping_add(1);
+        self.lanes.clear();
+        self.merged.clear();
+        self.browse = None;
+        if words.is_empty() {
+            self.search = None;
+            self.settled = true;
+            return;
+        }
+        self.search = Some(words.to_owned());
+        self.lanes = vec![Lane { tv, read: 0, more: true, asked: false, cards: Vec::new() }];
+        self.settled = false;
+        if !self.art_asked {
+            self.art_asked = true;
+            fx.push(Fx::App(AppFx::Requests(RequestsCmd::Art { reply: self.tx.clone() })));
+        }
+        self.fill(fx);
+    }
+
     pub fn active(&self) -> bool {
-        self.browse.is_some()
+        self.browse.is_some() || self.search.is_some()
     }
 
     /// Nothing is left to read and no card was found (or Seerr was not reachable).
@@ -103,7 +127,7 @@ impl FindMore {
     }
 
     pub fn loading(&self) -> bool {
-        self.browse.is_some() && !self.settled
+        self.active() && !self.settled
     }
 
     pub fn cards(&self) -> &[MoreCard] {
@@ -121,6 +145,16 @@ impl FindMore {
     }
 
     fn fill<H: AppLike>(&mut self, fx: &mut Effects<'_, H>) {
+        if let Some(words) = self.search.clone() {
+            for lane in &mut self.lanes {
+                if lane.asked || !lane.more || lane.read >= PAGES || lane.cards.len() >= WANT {
+                    continue;
+                }
+                lane.asked = true;
+                fx.push(Fx::App(AppFx::Requests(RequestsCmd::Search { query: words.clone(), page: lane.read + 1, reply: self.tx.clone() })));
+            }
+            return;
+        }
         let Some(base) = self.browse.clone() else { return };
         for lane in &mut self.lanes {
             if lane.asked || !lane.more || lane.read >= PAGES || lane.cards.len() >= WANT {
@@ -146,6 +180,7 @@ impl FindMore {
                     self.art = server;
                 }
                 RequestsReply::Browse { gen, page, result, .. } => changed |= self.land(gen, page, result),
+                RequestsReply::Search { query, page, result } => changed |= self.land_search(&query, page, result),
                 _ => {}
             }
         }
@@ -168,6 +203,29 @@ impl FindMore {
                 lane.read = page;
                 lane.more = found.titles.more();
                 for title in &found.titles.items {
+                    if let Some(card) = card_of(title) {
+                        if !lane.cards.iter().any(|held| (held.kind, held.tmdb) == (card.kind, card.tmdb)) {
+                            lane.cards.push(card);
+                        }
+                    }
+                }
+            }
+            Err(_) => lane.more = false,
+        }
+        true
+    }
+
+    fn land_search(&mut self, query: &str, page: u32, result: Result<seerr::Page<Title>, seerr::SeerrError>) -> bool {
+        if self.search.as_deref() != Some(query) {
+            return false;
+        }
+        let Some(lane) = self.lanes.iter_mut().find(|lane| lane.asked && page == lane.read + 1) else { return false };
+        lane.asked = false;
+        match result {
+            Ok(found) => {
+                lane.read = page;
+                lane.more = found.more();
+                for title in found.items.iter().filter(|title| (title.kind == Kind::Tv) == lane.tv) {
                     if let Some(card) = card_of(title) {
                         if !lane.cards.iter().any(|held| (held.kind, held.tmdb) == (card.kind, card.tmdb)) {
                             lane.cards.push(card);

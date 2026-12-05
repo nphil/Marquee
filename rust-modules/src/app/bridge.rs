@@ -4163,7 +4163,18 @@ pub(crate) fn nav_tab(
             }
             AppArg::Library
         }
-        HomeTab::Search => AppArg::Search,
+        HomeTab::Search => {
+            // The page Search is opened from narrows what it lists: a Movies or Shows tab to its
+            // own kind, any other page to everything.
+            use plx_data::search::SearchScope;
+            let scope = match (d.top_arg(), rig.mounter.library_kind) {
+                (Some(arg), Some(plx_data::browse::SecKind::Movie)) if arg.is_library_family() => SearchScope::Movies,
+                (Some(arg), Some(plx_data::browse::SecKind::Show)) if arg.is_library_family() => SearchScope::Shows,
+                _ => SearchScope::All,
+            };
+            rig.search_run(plx_data::stores::search::SearchCmd::Scope(scope));
+            AppArg::Search
+        }
         HomeTab::Requests => AppArg::Requests,
         HomeTab::Watchlist => AppArg::Watchlist,
     };

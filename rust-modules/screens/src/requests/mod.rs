@@ -619,7 +619,10 @@ impl RequestsScreen {
                     Ok(p) => {
                         let more = p.more();
                         for (lane, kind) in [(Lane::Results, Kind::Movie), (Lane::ResultsTv, Kind::Tv)] {
-                            let cards = p.items.iter().filter(|t| t.kind == kind).map(|t| (t, None)).collect();
+                            // Discover is where to get what the library lacks: a title it already holds is left out.
+                            let cards = p.items.iter().filter(|t| t.kind == kind
+                                && plx_plex::plex::owned::lift(t.kind, t.tmdb, t.state.badge()) != Some(Badge::Available))
+                                .map(|t| (t, None)).collect();
                             self.land(lane, page <= 1, cards, more, page, 0);
                         }
                     }

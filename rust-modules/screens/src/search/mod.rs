@@ -9,11 +9,13 @@ mod draft;
 pub mod layout;
 mod render;
 mod memory;
+mod more;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) mod cards_harness; // Tier 2 card conformance (cards_conformance_tests.rs)
 pub use memory::Memory;
+use more::{MORE_GROUP, SearchCards};
 
 use std::borrow::Cow;
 use plx_data::search::{Item, Kind};
@@ -68,7 +70,7 @@ struct Row { kind: Kind, group: GroupId, elems: Vec<u32> }
 /// The sections of the page, top to bottom. A result row's key carries the page's `rows_gen`: a
 /// row the page wiped and rebuilt is a new section with a new shelf, as a wiped row always was.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Sec { Head, Recents, Clear, Row(Kind, u32) }
+pub enum Sec { Head, Recents, Clear, Row(Kind, u32), More }
 
 pub struct SearchScreen {
     entry: EntryId,
@@ -98,6 +100,10 @@ pub struct SearchScreen {
     owner_alpha: Spring,
     restored: Option<Memory>,
     render: render::Resources,
+    /// "More to download": Seerr's titles for the typed words that the library lacks, and the
+    /// words and tab they were asked for. Not canon: a projection of Seerr's answer.
+    more: crate::find_more::FindMore,
+    more_key: Option<(String, plx_data::search::SearchScope)>,
     /// Diagnostic-only counter, not part of [`LogicalState::write`]/the state hash — how many
     /// `Search` `StoreChanged` deliveries this instance has seen. It carries the same name
     /// (`notices`) the retired route-word page kept its own count under, so `app::bridge`'s generic
@@ -119,6 +125,7 @@ impl SearchScreen {
             recent_clear_pending: false, publication: None, content_dirty: true,
             fade: plx_ui::xfade::Xfade::new(), ground: plx_ui::widgets::PageGround::new(),
             owner_row: None, owner: String::new(), owner_alpha: Spring::at(0.0), restored: None, render: Default::default(),
+            more: crate::find_more::FindMore::new(), more_key: None,
             notices: 0, page_sent: [None; 5] }
     }
     fn key(&self, elem: u32) -> FocusKey<u32> { FocusKey { entry: self.entry, elem } }
@@ -305,6 +312,7 @@ impl SearchScreen {
             }
             return Handled::Yes;
         }
+        if more::is_more(elem) { return self.open_more(elem, fx); }
         for (row_index, row) in self.rows.iter().enumerate() {
             let Some(col) = row.elems.iter().position(|key| *key == elem) else { continue };
             let view = H::search(cx);
@@ -566,7 +574,7 @@ impl SearchScreen {
     pub fn recents_shown(&self) -> usize { self.recents.len() }
 
     fn first_content(&self) -> Option<GroupId> {
-        if !self.recents.is_empty() { Some(RECENTS_GROUP) } else { self.rows.first().map(|row| row.group) }
+        if !self.recents.is_empty() { Some(RECENTS_GROUP) } else { self.rows.first().map(|row| row.group).or(self.more_shown().then_some(MORE_GROUP)) }
     }
     /// The stack's key of result row `row`.
     fn section(&self, row: usize) -> Sec { Sec::Row(self.rows[row].kind, self.rows_gen) }
@@ -586,6 +594,8 @@ impl SearchScreen {
         fx.push(Fx::App(AppFx::StoreWork(plx_data::stores::StoreWork::BrowseDiscovery)));
         fx.push(Fx::App(AppFx::StoreWork(plx_data::stores::StoreWork::Search { dt_us: tick.dt_us })));
         if self.step_blink(tick.dt_us) { fx.invalidate(Provenance::Input); }
+        self.sync_more(H::search(cx).kinds(), fx);
+        if self.more.tick(fx) { fx.invalidate(Provenance::Input); }
         self.fade.tick(tick.dt(), !self.draft.pending() && H::search(cx).state() != plx_data::search::State::Searching);
         let colours = cx.focus.current.and_then(|key| self.rows.iter().enumerate().find_map(|(row, model)|
             model.elems.iter().position(|elem| *elem == key.elem).and_then(|col|
@@ -647,7 +657,7 @@ fn new_stack(entry: EntryId) -> Stack<Sec> {
 
 impl<H: SearchLike> StackPage<H> for SearchScreen {
     type Key = Sec;
-    type Cards<'a> = RowCards<'a>;
+    type Cards<'a> = SearchCards<'a>;
 
     fn revision(&self, cx: &Cx<'_, H>) -> u64 {
         let view = H::search(cx);
@@ -657,7 +667,7 @@ impl<H: SearchLike> StackPage<H> for SearchScreen {
             let shown = view.shelves().get(i).map_or(0, |shelf| shelf.items.len()).min(row.elems.len());
             h = mix(mix(h, layout::ordinal(row.kind) as u64), shown as u64);
         }
-        h
+        mix(h, self.more_cards().map_or(0, |c| plx_ui::cards::CardSource::<H>::len(&c)) as u64)
     }
     fn sections(&self, _cx: &Cx<'_, H>, out: &mut Vec<SectionSpec<Sec>>) {
         out.push(SectionSpec::new(Sec::Head, plx_ui::cards::Kind::Custom { height: layout::CONTENT_TOP, focusable: true }, FIELD_GROUP));
@@ -677,20 +687,28 @@ impl<H: SearchLike> StackPage<H> for SearchScreen {
                 .edges([EdgeRule::Geometric, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop])
                 .of_kind(elem));
         }
+        if self.more_shown() {
+            out.push(SectionSpec::new(Sec::More,
+                plx_ui::cards::Kind::Shelf { style: layout::style(Kind::Movie), heading: layout::HEAD_TO_ROW }, MORE_GROUP)
+                .seated(Seat::Projected)
+                .edges([EdgeRule::Geometric, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop])
+                .of_kind(ElemKind::Card));
+        }
     }
     fn fallback(&self, _cx: &Cx<'_, H>, out: &mut Vec<Sec>) { out.push(Sec::Head); }
     /// The poster rows follow the Under posters setting; the Episode still row and the Person
     /// headshot row are not posters and keep the legacy band.
     fn caption_policy(&self, k: Sec) -> Option<plx_ui::caption_policy::CaptionPolicy> {
-        matches!(k, Sec::Row(kind, _) if layout::is_poster(kind)).then(crate::registry::captions::policy)
+        match k { Sec::Row(kind, _) => layout::is_poster(kind), Sec::More => true, _ => false }.then(crate::registry::captions::policy)
     }
-    fn cards<'a>(&'a self, cx: &'a Cx<'_, H>, k: Sec) -> Option<RowCards<'a>> {
-        let Sec::Row(kind, _) = k else { return None };
+    fn cards<'a>(&'a self, cx: &'a Cx<'_, H>, k: Sec) -> Option<SearchCards<'a>> {
+        let kind = match k { Sec::Row(kind, _) => kind, Sec::More => return self.more_cards(), _ => return None };
         let row = self.rows.iter().position(|row| row.kind == kind)?;
-        self.row_cards(H::search(cx), row)
+        self.row_cards(H::search(cx), row).map(SearchCards::Row)
     }
     /// Only a library item opens an item menu on a hold; a collection hit opens its page.
-    fn card_has_menu(&self, cx: &Cx<'_, H>, _k: Sec, elem: &u32) -> bool {
+    fn card_has_menu(&self, cx: &Cx<'_, H>, k: Sec, elem: &u32) -> bool {
+        if k == Sec::More { return false; }
         let key = FocusKey { entry: self.entry, elem: *elem };
         matches!(self.selected_item(Some(key), cx), Some(Item::Media(media)) if crate::registry::item_has_menu(media))
     }
@@ -698,7 +716,7 @@ impl<H: SearchLike> StackPage<H> for SearchScreen {
         match k { Sec::Head => Some(FIELD), Sec::Clear if !self.recents.is_empty() => Some(CLEAR), _ => None }
     }
     fn plain_len(&self, k: Sec) -> usize {
-        match k { Sec::Recents => self.recents.len(), Sec::Head => 1, Sec::Clear => (!self.recents.is_empty()) as usize, Sec::Row(..) => 0 }
+        match k { Sec::Recents => self.recents.len(), Sec::Head => 1, Sec::Clear => (!self.recents.is_empty()) as usize, Sec::Row(..) | Sec::More => 0 }
     }
     fn plain_elem(&self, k: Sec, n: usize) -> Option<u32> {
         match k { Sec::Recents => self.recents.get(n).copied(), _ => if n == 0 { StackPage::<H>::elem_of(self, k) } else { None } }
@@ -734,12 +752,14 @@ impl<H: SearchLike> StackPage<H> for SearchScreen {
     /// Entered from the field, a group takes the card focus last left on in it, else its first.
     fn seat_override(&self, cx: &Cx<'_, H>, k: Sec, _from: Placed) -> Option<u32> {
         if !cx.focus.current.is_some_and(|key| key.elem == FIELD) { return None; }
-        let group = match k { Sec::Recents => RECENTS_GROUP, Sec::Clear => CLEAR_GROUP, Sec::Head => FIELD_GROUP, Sec::Row(kind, _) => layout::group(kind) };
+        let group = match k { Sec::Recents => RECENTS_GROUP, Sec::Clear => CLEAR_GROUP, Sec::Head => FIELD_GROUP, Sec::Row(kind, _) => layout::group(kind), Sec::More => MORE_GROUP };
         let valid = |elem: &u32| match k {
+            Sec::More => more::is_more(*elem),
             Sec::Row(kind, _) => self.rows.iter().any(|row| row.kind == kind && row.elems.contains(elem)),
             _ => (0..StackPage::<H>::plain_len(self, k)).any(|n| StackPage::<H>::plain_elem(self, k, n) == Some(*elem)),
         };
         let first = match k {
+            Sec::More => Some(more::MORE_BASE),
             Sec::Row(kind, _) => self.rows.iter().find(|row| row.kind == kind).and_then(|row| row.elems.first().copied()),
             _ => StackPage::<H>::plain_elem(self, k, 0),
         };
@@ -753,6 +773,10 @@ impl<H: SearchLike> StackPage<H> for SearchScreen {
     /// A shown element that went away is replaced by the one now at its slot (the last of a
     /// shrunken group), else the field.
     fn recover(&self, _cx: &Cx<'_, H>, want: &u32) -> Option<u32> {
+        if more::is_more(*want) {
+            let last = self.more.len().checked_sub(1)?;
+            return Some(more::MORE_BASE + ((*want - more::MORE_BASE) as usize).min(last) as u32);
+        }
         let old = self.keys.iter().find(|key| key.elem == *want);
         let elems: &[u32] = match old {
             Some(old) if old.group == RECENTS_GROUP => &self.recents,
@@ -803,9 +827,11 @@ impl<H: SearchLike> Screen<H> for SearchScreen {
             out.push(Link { from: RECENTS_GROUP, dir: Dir::Down, to: CLEAR_GROUP });
             out.push(Link { from: CLEAR_GROUP, dir: Dir::Up, to: RECENTS_GROUP });
         }
-        for pair in self.rows.windows(2) {
-            out.push(Link { from: pair[0].group, dir: Dir::Down, to: pair[1].group });
-            out.push(Link { from: pair[1].group, dir: Dir::Up, to: pair[0].group });
+        let groups: Vec<GroupId> = self.rows.iter().map(|row| row.group)
+            .chain(self.more_shown().then_some(MORE_GROUP)).collect();
+        for pair in groups.windows(2) {
+            out.push(Link { from: pair[0], dir: Dir::Down, to: pair[1] });
+            out.push(Link { from: pair[1], dir: Dir::Up, to: pair[0] });
         }
     }
     fn as_any(&self) -> Option<&dyn std::any::Any> { Some(self) }

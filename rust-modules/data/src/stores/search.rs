@@ -24,6 +24,8 @@ pub enum SearchCmd {
     ClearRecents { profile_generation: u32 },
     /// Sign-out / profile switch: drop the query and every shelf.
     Reset,
+    /// The tab Search was opened from: only its kinds of shelf are published.
+    Scope(crate::search::SearchScope),
     /// The optimistic half of a view-state change, on the result shelves.
     ApplyView { at: crate::viewstate::ViewAt, edit: crate::viewstate::ViewEdit },
     /// Slide a row's window half a window on (`before` false) or back. Every hit of the row is

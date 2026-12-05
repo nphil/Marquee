@@ -9,6 +9,7 @@ pub struct SearchSnapshot {
     query_gen: u32,
     recents: super::recents::RecentsSnapshot,
     scope: super::scope::SourceScopeSnapshot,
+    kinds: super::SearchScope,
 }
 
 impl Default for SearchSnapshot {
@@ -20,6 +21,7 @@ impl Default for SearchSnapshot {
             query_gen: 0,
             recents: Default::default(),
             scope: Default::default(),
+            kinds: Default::default(),
         }
     }
 }
@@ -34,8 +36,9 @@ impl SearchSnapshot {
         query_gen: u32,
         recents: super::recents::RecentsSnapshot,
         scope: super::scope::SourceScopeSnapshot,
+        kinds: super::SearchScope,
     ) -> Self {
-        Self { query, shelves, state, query_gen, recents, scope }
+        Self { query, shelves, state, query_gen, recents, scope, kinds }
     }
 
     pub fn view(&self) -> SearchView<'_> { SearchView(self) }
@@ -51,7 +54,7 @@ impl SearchSnapshot {
                 _ => false,
             }
         }
-        self.state == other.state && self.query_gen == other.query_gen
+        self.state == other.state && self.query_gen == other.query_gen && self.kinds == other.kinds
             && same(&self.query, &other.query) && same(&self.shelves, &other.shelves)
             && self.recents.same_publication(&other.recents)
             && self.scope.same_publication(&other.scope)
@@ -72,6 +75,8 @@ impl<'a> SearchView<'a> {
     pub fn query_gen(self) -> u32 { self.0.query_gen }
     pub fn recents(self) -> &'a super::recents::RecentsSnapshot { &self.0.recents }
     pub fn scope(self) -> &'a super::scope::SourceScopeSnapshot { &self.0.scope }
+    /// Which kinds of shelf the page lists: the tab it was opened from.
+    pub fn kinds(self) -> super::SearchScope { self.0.kinds }
 }
 
 #[cfg(test)]
