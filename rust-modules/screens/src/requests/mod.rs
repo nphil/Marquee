@@ -112,8 +112,9 @@ impl Lane {
             Lane::Movies => msg::requests_movies_c(),
             Lane::Shows => msg::requests_shows_c(),
             Lane::Upcoming => msg::requests_upcoming_c(),
-            Lane::Results => msg::requests_movies_c(),
-            Lane::ResultsTv => msg::requests_shows_c(),
+            // headed as the library's search heads its sections
+            Lane::Results => msg::browse_kind_movies_c(),
+            Lane::ResultsTv => msg::browse_kind_tv_shows_c(),
             Lane::Films => msg::requests_results_c(),
             // a list row is headed by the list's own name: `Row::heading`
             Lane::List(_) => c"",
