@@ -55,13 +55,16 @@ pub(super) struct Layout {
     /// instead of 40 px, and the focused row opens [`plx_ui::cards::SORT_VALUE_BAND_H`]'s share. A pref
     /// and sort input, not motion: not in the canon.
     value_line: bool,
+    /// The height of the "More to download" block after the last row (0 when there is none): what
+    /// Seerr's answer adds to the document, so not canon.
+    more_h: f32,
 }
 
 impl Layout {
     pub(super) const SHAPE: &'static str = "LibraryLayout{libraries:bool,rows:u32,status:bool,episodes:bool,grid_bands:[(row:u32,expansion:f32)]}";
 
     pub(super) fn write(&self, c: &mut plx_machine::machine::Canon) {
-        let Self { libraries, rows, status, episodes, grid_bands, band_h: _, value_line: _ } = self;
+        let Self { libraries, rows, status, episodes, grid_bands, band_h: _, value_line: _, more_h: _ } = self;
         c.bool(*libraries).u32(*rows as u32).bool(*status).bool(*episodes);
         c.seq(grid_bands.iter().filter(|band| band.row != usize::MAX).count());
         for band in grid_bands.iter().filter(|band| band.row != usize::MAX) {
@@ -78,6 +81,7 @@ impl Layout {
             grid_bands: [GridBand::CLOSED; MAX_GRID_BANDS],
             band_h: plx_ui::cards::LEGACY_BAND_H,
             value_line: false,
+            more_h: 0.0,
         }
     }
 
@@ -90,6 +94,11 @@ impl Layout {
     pub(super) fn with_value_line(self, on: bool) -> Self { Self { value_line: on, ..self } }
 
     pub(super) fn value_line(&self) -> bool { self.value_line }
+
+    pub(super) fn with_more_h(self, more_h: f32) -> Self { Self { more_h, ..self } }
+
+    /// The document's y where the "More to download" block starts: right after the last row.
+    pub(super) fn more_top(&self) -> f32 { self.row_top(self.rows) }
 
     pub(super) fn with_band_h(self, band_h: f32) -> Self { Self { band_h, ..self } }
 
@@ -162,7 +171,7 @@ impl Layout {
 
     pub(super) fn doc_to_grid(&self, scroll: f32) -> f32 { scroll - self.grid_top() }
 
-    pub(super) fn doc_h(&self) -> f32 { self.row_top(self.rows) }
+    pub(super) fn doc_h(&self) -> f32 { self.row_top(self.rows) + self.more_h }
 
     pub(super) fn max_scroll(&self) -> f32 {
         (self.doc_h() - (SCR_H - CONTENT_TOP) + MARGIN_Y).max(0.0)

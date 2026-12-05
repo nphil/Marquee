@@ -8,8 +8,8 @@
     "description": "Library header control: opens the library's recommended page (the server's hubs for the library). One short word."
   },
   "library_header.sort_filter": {
-    "value": "Sort & Filter",
-    "description": "The name of the Library header's sort control (it opens the one menu holding the type to show, the sort order and the filters). Not drawn: the control reads as the sort icon, the chosen criterion and a down chevron, so there is no width to fit."
+    "value": "Sort",
+    "description": "The name of the Library header's sort control (it opens the one menu holding the type to show, the sort order and the library list; filters live in Refine). Not drawn: the control reads as the sort icon, the chosen criterion and a down chevron, so there is no width to fit."
   },
   "library_header.filtered_of": {
     "value": "{shown} of {total}",

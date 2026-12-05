@@ -375,7 +375,7 @@ fn filter_section(unwatched: bool, genre: Option<&GenreEntry>, genres_supported:
     section
 }
 
-/// **The one Sort & Filter menu** (redesign spec, "Header"): Show, Sort and Filter in one popover.
+/// **The one Sort menu** (redesign spec, "Header"): Show and Sort in one popover; the filters are Refine's.
 /// Show lists the types the library offers besides Collections (which has its own control) and is
 /// absent when only one remains; Sort is the server's declared list; Filter is the genre and the
 /// Unwatched toggle and nothing else. When two or more libraries of the kind are offered (a
@@ -390,8 +390,6 @@ fn sort_filter_draft(
     sorts: &[SortEntry],
     sort_index: usize,
     sort_desc: bool,
-    genre: Option<&GenreEntry>,
-    unwatched: bool,
     directory: DirectoryView<'_>,
 ) -> MenuDraft {
     let mut stamp = Stamp::default();
@@ -406,7 +404,6 @@ fn sort_filter_draft(
     }
     form = form.section(sort_section(plx_platform::i18n::msg::browse_library_sort(), sorts, sort_index,
         sort_desc, &mut stamp, &mut selected));
-    form = form.section(filter_section(unwatched, genre, current == LibraryType::Primary, &mut stamp));
     // The library switcher is the Sources list, whole: every library of the kind that is a
     // favourite, is on view (the header names it, so the list does) or sits on a server that can be
     // opened (`source_list::usable`, so a server nobody has dialled yet is offered and one that
@@ -599,8 +596,7 @@ impl LibraryMenu {
             }
             LibraryMenuKind::SortFilter => {
                 return sort_filter_draft(listing_kind(listing, directory), listing.library_type(), listing.sorts(),
-                    listing.sort_index(), listing.sort_desc(), listing.genre(),
-                    self.desired_unwatched.unwrap_or(listing.unwatched()), directory);
+                    listing.sort_index(), listing.sort_desc(), directory);
             }
             LibraryMenuKind::Genre => {
                 return genre_draft(listing.genres(), listing.genre());
@@ -1552,16 +1548,16 @@ mod tests {
         let sorts = vec![SortEntry { key: "titleSort".into(), desc_key: String::new(), title: "Title".into(), default_desc: false }];
         let titles = |draft: MenuDraft| -> Vec<String> { lay(draft).sections.iter().map(|s| s.header.clone()).collect() };
         let dir = DirectoryView::empty_for_test();
-        let show = titles(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, None, false, dir));
-        let movie = titles(sort_filter_draft(SecKind::Movie, LibraryType::Primary, &sorts, 0, false, None, false, dir));
-        assert_eq!(show.len(), 4, "TV libraries open Show, Sort and Filter, then the Favorite libraries block");
+        let show = titles(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, dir));
+        let movie = titles(sort_filter_draft(SecKind::Movie, LibraryType::Primary, &sorts, 0, false, dir));
+        assert_eq!(show.len(), 3, "TV libraries open Show and Sort, then the Favorite libraries block");
         assert_eq!(show[0], plx_platform::i18n::msg::library_header_show());
-        assert_eq!(movie.len(), 3, "a Movies library has one type to show, so no Show section");
+        assert_eq!(movie.len(), 2, "a Movies library has one type to show, so no Show section");
         assert_eq!(movie[0], plx_platform::i18n::msg::browse_library_sort());
-        let laid = lay(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, None, false, dir));
+        let laid = lay(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, dir));
         assert!(!laid.rows.iter().any(|(id, ..)| id == &format!("type:{}", LibraryType::Collections.code())), "Collections has its own control");
-        assert_ne!(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, None, false, dir).stamp,
-            sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, None, true, dir).stamp);
+        assert_ne!(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, false, dir).stamp,
+            sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 0, true, dir).stamp);
     }
 
     /// The two-server fixture of the Sources tests plus a third library, the friend's "Anime
@@ -1591,7 +1587,7 @@ mod tests {
             title: "Title".into(),
             default_desc: false,
         }];
-        lay(sort_filter_draft(SecKind::Movie, LibraryType::Primary, &sorts, 0, false, None, false, directory.view()))
+        lay(sort_filter_draft(SecKind::Movie, LibraryType::Primary, &sorts, 0, false, directory.view()))
     }
 
     /// **The Sort & Filter menu's library switcher is the Sources list** (`source_list::form`): every
@@ -1611,15 +1607,15 @@ mod tests {
         let directory = switcher_directory(SourceState::Reachable);
         let laid = switcher_menu(&directory);
         let headers: Vec<&str> = laid.sections.iter().map(|section| section.header.as_str()).collect();
-        assert_eq!(headers, ["Sort", "Filter", "Own NAS", "Shared with you", ""]);
-        let listed: Vec<(&str, bool)> = laid.sections[2..4].iter().flat_map(|section| &section.rows)
+        assert_eq!(headers, ["Sort", "Own NAS", "Shared with you", ""]);
+        let listed: Vec<(&str, bool)> = laid.sections[1..3].iter().flat_map(|section| &section.rows)
             .filter(|row| !row.sep).map(|row| (row.label.as_str(), row.checked)).collect();
         assert_eq!(
             listed,
             [("Movies", true), ("Shared Movies", false), ("Anime Movies", false), ("Check for shared libraries", false)],
             "the library on view is ticked; the friend's non-favourite is offered with the rest"
         );
-        assert_eq!(laid.sections[3].rows[0].value.as_deref(), Some("friend"), "its owner stands on the row, dimmed");
+        assert_eq!(laid.sections[2].rows[0].value.as_deref(), Some("friend"), "its owner stands on the row, dimmed");
         let action = |id: &str| laid.rows.iter().find(|(row, ..)| row == id).map(|(_, action, _)| action.clone());
         assert!(
             matches!(action("section:2:8"),
@@ -1635,7 +1631,7 @@ mod tests {
 
         let mut menu = LibraryMenu::new(EntryId(7), menu_arg(LibraryMenuKind::SortFilter, [0; 4]));
         menu.apply_draft(sort_filter_draft(
-            SecKind::Movie, LibraryType::Primary, &sorts, 0, false, None, false, directory.view(),
+            SecKind::Movie, LibraryType::Primary, &sorts, 0, false, directory.view(),
         ));
         let fav_idx = menu.form.index_of(&"favourites".to_string()).expect("favourites row");
         let fav_key = menu.form.key_at(fav_idx).expect("favourites key").0;
@@ -1753,7 +1749,7 @@ mod tests {
             sections,
         );
         let draft = |directory: &plx_data::stores::browse::DirectorySnapshot| sort_filter_draft(
-            SecKind::Movie, LibraryType::Primary, &sorts, 0, false, None, false, directory.view());
+            SecKind::Movie, LibraryType::Primary, &sorts, 0, false, directory.view());
         let mut menu = LibraryMenu::new(EntryId(7), menu_arg(LibraryMenuKind::SortFilter, [0; 4]));
         menu.apply_draft(draft(&before));
         assert!(menu.form.index_of(&"section:2:7".to_string()).is_none(), "one library: nothing to switch to yet");
@@ -1789,8 +1785,8 @@ mod tests {
                 ("filter no genres", lay(filter_draft(false, None, false))),
                 ("genre all", lay(genre_draft(&genres, None))),
                 ("genre one", lay(genre_draft(&genres, Some(&genres[0])))),
-                ("sort & filter show", lay(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 1, false, Some(&genres[0]), true, DirectoryView::empty_for_test()))),
-                ("sort & filter movie", lay(sort_filter_draft(SecKind::Movie, LibraryType::Primary, &sorts, 0, true, None, false, DirectoryView::empty_for_test()))),
+                ("sort & filter show", lay(sort_filter_draft(SecKind::Show, LibraryType::Primary, &sorts, 1, false, DirectoryView::empty_for_test()))),
+                ("sort & filter movie", lay(sort_filter_draft(SecKind::Movie, LibraryType::Primary, &sorts, 0, true, DirectoryView::empty_for_test()))),
                 ("sort & filter libraries", switcher_menu(&switcher_directory(SourceState::Reachable))),
                 ("sort & filter unauthorized", switcher_menu(&switcher_directory(SourceState::Unauthorized))),
                 ("sort & filter unreachable", switcher_menu(&switcher_directory(SourceState::Unreachable))),

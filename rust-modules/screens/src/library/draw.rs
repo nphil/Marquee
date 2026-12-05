@@ -149,12 +149,13 @@ impl LibraryScreen {
             plx_ui::placeholder::note(f.painter, plx_ui::placeholder::Reason::LibrarySpinner, "");
             plx_ui::widgets::Spinner::new(SCR_W * 0.5, SCR_H * 0.52, 26.0)
                 .phase(f.cx.tick.ms).draw(&env, f.painter.alpha(f.page_alpha));
-        } else if self.readout != Readout::Grid {
+        } else if self.readout != Readout::Grid && !(self.readout == Readout::Empty && self.more_shown()) {
             let (text, reason) = self.status_text(f.cx);
             let status = self.status_overlay(f.cx, &text, reason.as_deref());
             let alpha = if self.readout == Readout::Empty { self.page_fade.alpha() * self.grid_fade.alpha() } else { 1.0 };
             status.draw_measured(&env, f.painter.alpha(f.page_alpha * alpha), f.cx.measure);
         }
+        if self.readout == Readout::Grid || self.more_shown() { self.draw_more(f); }
         if !self.plaintext_alert.visible() {
             // the question owns the pointer while it is up; nothing under it is a target
             self.record_document_stops(f);

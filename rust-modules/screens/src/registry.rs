@@ -3070,7 +3070,7 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // Marquee's media deletion: `item_menu::SHAPE` gains `pending_delete:Option<str>` and the
 // confirmation alert's `alert_open`, `alert_choice` and `alert_scroll` before `table`. One bump; the
 // three replay fixtures were re-recorded against it; the previous pin was 0x666e_0534_47ea_a2de.
-const SCREEN_SHAPES_PIN: u64 = 0x65ec_5925_5061_f579;
+const SCREEN_SHAPES_PIN: u64 = 0xe4b9_841c_d215_efdc;
 
 #[cfg(test)]
 mod arg_tests {

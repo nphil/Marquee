@@ -18,6 +18,7 @@ mod header;
 mod toolbar;
 mod status;
 mod find;
+mod more;
 pub mod menu;
 #[cfg(test)]
 mod tests;
@@ -343,6 +344,7 @@ pub struct LibraryScreen {
     /// store's, and the "More to download" cards are a projection of Seerr's answer.
     find: crate::registry::find::FindFilter,
     more: crate::find_more::FindMore,
+    more_shelf: plx_ui::cards::Shelf,
     /// The library's Unwatched switch as the last sync saw it: Hide watched, on the Refine dot.
     hiding: bool,
 }
@@ -383,6 +385,7 @@ impl LibraryScreen {
             plaintext_alert: super::plaintext_question::PlaintextAlert::new(PLAINTEXT_GROUP, PLAINTEXT_CANCEL, PLAINTEXT_CONNECT),
             hold_hint: plx_ui::hold_hint::HoldHint::new(),
             find: Default::default(), more: Default::default(), hiding: false,
+            more_shelf: plx_ui::cards::Shelf::new(entry, more::STYLE),
         }
     }
 
@@ -720,12 +723,13 @@ impl LibraryScreen {
         let values = self.values;
         let band_h = if values { plx_ui::cards::SORT_VALUE_BAND_H }
             else { self.grid_policy().as_ref().map_or(plx_ui::cards::LEGACY_BAND_H, plx_ui::caption_policy::band_h) };
+        let more_h = self.more_h_for(rows);
         self.layout = if self.readout == Readout::Failed {
             Layout::failed(true)
         } else { Layout::new(true, rows) }.with_episodes(episodes).with_band_h(band_h).with_value_line(values)
-            .with_grid_bands(self.pair.detail.band_geometry());
+            .with_more_h(more_h).with_grid_bands(self.pair.detail.band_geometry());
         self.target_layout = Layout::new(true, rows).with_episodes(episodes).with_band_h(band_h).with_value_line(values)
-            .with_grid_focus(grid_focus.map(|index| index / self.layout.cols()));
+            .with_more_h(more_h).with_grid_focus(grid_focus.map(|index| index / self.layout.cols()));
         if self.grid_reset_pending {
             self.scroll_target = self.target_layout.row_reveal(0);
             self.scroll.jump(self.scroll_target);
@@ -763,9 +767,10 @@ impl LibraryScreen {
     /// pops to the page that opened it). One declaration: the links, BACK, the first seat and the
     /// region of a focused key all read it.
     fn with_regions<R>(&self, then: impl FnOnce(&PageRegions<'_>) -> R) -> R {
-        let mut content = Vec::with_capacity(2);
+        let mut content = Vec::with_capacity(3);
         if self.readout == Readout::Failed { content.push(STATUS_GROUP); }
         if self.pair.detail.total() > 0 { content.push(self.pair.groups_config().detail); }
+        if self.more_shown() { content.push(more::MORE_GROUP); }
         then(&PageRegions {
             header: Some(LIBRARY_GROUP),
             content: &content,
@@ -841,6 +846,8 @@ impl LibraryScreen {
             Some(self.target_layout.row_reveal(index / self.layout.cols()) - self.pair.detail.pending_shift(cx))
         } else if let Some(top) = self.header_focus().and_then(|focus| focus.reveal(key.elem)) {
             Some(top)
+        } else if more::is_more(key.elem) {
+            Some(self.target_layout.max_scroll())
         } else if key.elem == RETRY {
             Some(0.0)
         } else { None };
@@ -1038,6 +1045,10 @@ impl LibraryScreen {
         // and none of them moves focus, so no `FocusMoved` will release it.
         self.provisional = None;
         self.placed.retain(|(_, placed)| *placed != elem);
+        if more::is_more(elem) {
+            if let Some(req) = self.open_more(elem) { fx.push(Fx::App(AppFx::Content(req))); }
+            return Handled::Yes;
+        }
         // A singleton selector never exists (`refresh_header` names 2+ libraries or none), so
         // `MORE` is the only way into the Sources menu: an ordinary library name below always
         // requests a section transition, never a menu.
@@ -1507,6 +1518,7 @@ impl LibraryScreen {
                     // spring has nothing to chase. `refresh` ran in `sync` above and shifts nothing.
                     // A shift the document cannot honour (a tile near either end) clamps, each of
                     // the two on its own, so a clamp that does not bite adds no spring.
+                    if self.more_shown() { self.more_shelf.on(ev, cx, &self.more.source(more::MORE_BASE), fx); }
                     let shift = self.pair.detail.on(ev, cx, fx, self.scroll.pos);
                     if shift != 0.0 {
                         let max = self.target_layout.max_scroll();
@@ -1635,6 +1647,7 @@ impl<H: LibraryLike> Focusable<H> for LibraryScreen {
         } else {
             self.pair.detail.groups(cx, out);
         }
+        if self.more_shown() { out.push(self.more_group()); }
         self.with_regions(|regions| regions.seat_content_head(&mut out[content..]));
         // A grid with no cells declares no group; the pending one is declared empty so a fresh enter
         // naming it seats nothing (`PageRegions::unseat`) rather than falling back to the header.
@@ -1649,11 +1662,13 @@ impl<H: LibraryLike> Focusable<H> for LibraryScreen {
     fn group_of(&self, elem: &u32, cx: &Cx<'_, H>) -> Option<GroupId> {
         if let Some(answer) = self.plaintext_alert.group_of(*elem) { return answer; }
         if self.is_header_elem(*elem) { return Some(LIBRARY_GROUP); }
+        if more::is_more(*elem) { return self.more_shown().then_some(more::MORE_GROUP); }
         if self.readout == Readout::Failed && *elem == RETRY { return Some(STATUS_GROUP); }
         self.pair.group_of(elem, cx)
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, H>) -> Step<u32> {
         if let Some(step) = self.plaintext_alert.neighbour(key, dir) { return step; }
+        if more::is_more(key.elem) { return self.more_neighbour::<H>(key, dir); }
         if matches!(region_of_elem(key.elem), Some(KeyRegion::Grid | KeyRegion::Rail)) {
             return self.pair.neighbour(key, dir, cx);
         }
@@ -1662,6 +1677,7 @@ impl<H: LibraryLike> Focusable<H> for LibraryScreen {
     }
     fn place(&self, elem: &u32, cx: &Cx<'_, H>, at: At) -> Option<Placed> {
         if let Some(placed) = self.plaintext_alert.place(*elem) { return placed; }
+        if more::is_more(*elem) { return self.more_place(*elem, cx, at); }
         if matches!(region_of_elem(*elem), Some(KeyRegion::Grid | KeyRegion::Rail)) {
             return self.pair.place(elem, cx, at);
         }
@@ -1672,6 +1688,7 @@ impl<H: LibraryLike> Focusable<H> for LibraryScreen {
     }
     fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, H>) -> FocusKey<u32> {
         if let Some(key) = self.plaintext_alert.reconcile(want) { return key; }
+        if more::is_more(want.elem) && self.more_shown() { return self.more_reconcile(want); }
         if matches!(self.keys.region(want.elem).or_else(|| region_of_elem(want.elem)), Some(KeyRegion::Grid | KeyRegion::Rail)) {
             // Ownership is a typed identity query, even when group_of no longer places the key.
             let next = self.pair.reconcile(want, cx);
@@ -1690,6 +1707,7 @@ impl<H: LibraryLike> Focusable<H> for LibraryScreen {
     }
     fn seat(&self, group: GroupId, from: Placed, cx: &Cx<'_, H>) -> FocusKey<u32> {
         if let Some(key) = self.plaintext_alert.seat(group, self.entry) { return key; }
+        if group == more::MORE_GROUP { return self.more_seat::<H>(from); }
         if group == self.pair.groups_config().detail || group == self.pair.groups_config().master { return self.pair.seat(group, from, cx); }
         // The first way into the header from below lands on the library on view (else the stop
         // nearest the key); once the reader has been on the row, the engine's remembered seat (the

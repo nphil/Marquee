@@ -21,6 +21,13 @@ impl LibraryScreen {
         if self.kind == SecKind::Show { FindScope::Shows } else { FindScope::Movies }
     }
 
+    /// The document height the "More to download" block adds for a grid of `rows`: the block is
+    /// measured against the grid it follows, so an empty grid keeps room for its one-line note.
+    pub(super) fn more_h_for(&self, rows: usize) -> f32 {
+        let _ = rows;
+        self.more_h()
+    }
+
     /// What the panel opens with: the choices made here, the library's Unwatched switch as "Hide
     /// watched", and a genre saved before Refine named its own.
     fn find_filter<H: LibraryLike>(&self, cx: &Cx<'_, H>) -> FindFilter {
@@ -74,6 +81,7 @@ impl LibraryScreen {
             self.find = FindFilter::default();
             self.more.set(&self.find, self.find_scope(), fx);
         }
+        if self.find.is_empty() { return; }
         let target = GridTarget { epoch: target.epoch, sid: target.identity.sid, section: target.identity.key, query: 0 };
         self.pending.request_grid(target, GridAction::Refine { refine: self.find.refine(), unwatched: None });
     }
