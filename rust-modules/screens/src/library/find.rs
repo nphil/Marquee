@@ -81,7 +81,7 @@ impl LibraryScreen {
             self.find = FindFilter::default();
             self.more.set(&self.find, self.find_scope(), fx);
         }
-        if self.find.is_empty() { return; }
+        // Sent even when empty: a library that kept an earlier filter is cleared on arrival.
         let target = GridTarget { epoch: target.epoch, sid: target.identity.sid, section: target.identity.key, query: 0 };
         self.pending.request_grid(target, GridAction::Refine { refine: self.find.refine(), unwatched: None });
     }
