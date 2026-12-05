@@ -1,5 +1,5 @@
 //! A title the library does not hold, on the library's own page: routing, the Download pill and its sheets.
-use super::tests::{apply_metadata_effects, clear, step, step_at, test_store, TestHost};
+use super::tests::{apply_metadata_effects, clear, cx, step, step_at, test_store, TestHost};
 use super::*;
 use crate::registry::{RequestsCmd, RequestsReply, TitlePage};
 use plx_machine::machine::{InputEvent, Stamped, Tick};
@@ -29,7 +29,10 @@ fn page(kind: Kind, have: Have, seasons: Vec<seerr::Season>, rules: Rules, plex:
         tv_movie: false,
     };
     let info = seerr::Info {
-        people: vec![seerr::Person { id: 7, name: "Ada".into(), role: seerr::Role::Director, photo: String::new() }],
+        people: vec![
+            seerr::Person { id: 7, name: "Ada".into(), role: seerr::Role::Director, photo: String::new() },
+            seerr::Person { id: 8, name: "Bo".into(), role: seerr::Role::Character("Cass".into()), photo: String::new() },
+        ],
         ..Default::default()
     };
     TitlePage {
@@ -168,6 +171,21 @@ fn a_title_the_library_lacks_reads_as_a_library_page_without_library_rows() {
     clear();
 }
 
+/// The hero's Starring line is `Detail::cast`, actors by TMDB order. A director or creator is crew:
+/// it stands in `crew` (the Cast row still lists it after the actors) and on the Directed by line.
+#[test]
+fn crew_never_appears_in_the_starring_line() {
+    let _guard = plx_base::testlock::serial();
+    let (screen, _) = opened(movie(Have::Nothing));
+    let meta = test_store().view();
+    let d = screen.detail(meta).expect("the page's detail is installed");
+    assert_eq!(d.cast.iter().map(|c| c.tag.as_str()).collect::<Vec<_>>(), ["Bo"]);
+    assert_eq!(d.crew.iter().map(|c| (c.tag.as_str(), c.role.as_str())).collect::<Vec<_>>(), [("Ada", "Director")]);
+    assert_eq!(hero::hero_credit(d), Some((plx_platform::i18n::msg::browse_detail_directed_by(), vec!["Ada"])));
+    assert_eq!(d.credits_len(), 2, "the Cast row lists the actor, then the director");
+    clear();
+}
+
 #[test]
 fn the_download_pill_asks_once_and_follows_the_title_into_the_library() {
     let _guard = plx_base::testlock::serial();
@@ -253,9 +271,67 @@ fn cast_opens_the_person_page_and_a_theme_chip_the_themed_list() {
     let _guard = plx_base::testlock::serial();
     let (mut screen, _) = opened(movie(Have::Nothing));
     let fx = press(&mut screen, cast::elem(0).unwrap(), 400);
-    assert!(matches!(content(&fx).as_slice(), [ContentReq::Push(ContentArg::RequestPerson { tmdb: 7 })]));
+    assert!(matches!(content(&fx).as_slice(), [ContentReq::Push(ContentArg::RequestPerson { tmdb: 8 })]));
     let fx = press(&mut screen, about::THEME_ELEM_START, 410);
     assert!(matches!(content(&fx).as_slice(), [ContentReq::Push(ContentArg::RequestTheme { id: 100, name })] if name == "Heist"));
+    clear();
+}
+
+/// A title with `n` themes, as a long list of keywords is.
+fn crowd(n: u32) -> TitlePage {
+    let mut page = movie(Have::Nothing);
+    page.detail.keywords = (0..n).map(|i| seerr::Keyword { id: 100 + i, name: format!("Theme number {i}") }).collect();
+    page
+}
+
+#[test]
+fn themes_wrap_into_three_lines_ending_in_more_and_every_focused_chip_is_on_screen() {
+    use plx_ui::consts::{SCR_H, SCR_W};
+    let _guard = plx_base::testlock::serial();
+    let (mut screen, _) = opened(crowd(60));
+    let meta = test_store().view();
+    let measure = plx_ui::fixture::FixtureMeasure;
+    let context = cx(&measure, None);
+    let (shown, count) = (screen.about_rows.theme_shown(), screen.about_rows.theme_count());
+    assert!(shown > 3 && shown < 60 && count == shown + 1, "the chips that fit, then one \"+N more\"");
+    let mut lines = Vec::new();
+    for i in 0..count {
+        let elem = about::THEME_ELEM_START + i as u32;
+        screen.reveal_focus(Some(FocusKey { entry: EntryId(7), elem }), &measure, meta);
+        screen.scroll.jump(screen.scroll_target);
+        let at = Focusable::<TestHost>::place(&screen, &elem, &context, At::Drawn).expect("the chip places").rect;
+        assert!(at.x >= 0.0 && at.y >= 0.0 && at.x + at.w <= SCR_W && at.y + at.h <= SCR_H, "chip {i} is on screen: {at:?}");
+        if !lines.contains(&at.y.to_bits()) {
+            lines.push(at.y.to_bits());
+        }
+    }
+    assert!(lines.len() > 1 && lines.len() <= about::THEME_LINES, "the chips wrap into {} lines", lines.len());
+    use plx_ui::screen::Dir;
+    let rows = &screen.about_rows;
+    let below = rows.chip_step(0, Dir::Down).expect("a second line is under the first");
+    assert!(rows.theme_rect(below, 0.0).y > rows.theme_rect(0, 0.0).y);
+    assert_eq!(rows.chip_step(below, Dir::Up).map(|j| rows.theme_rect(j, 0.0).y), Some(rows.theme_rect(0, 0.0).y));
+    assert_eq!(rows.chip_step(0, Dir::Right), Some(1));
+    assert_eq!(rows.chip_step(0, Dir::Left), None);
+    assert_eq!(rows.chip_step(0, Dir::Up), None, "UP from the first line leaves the flow");
+    clear();
+}
+
+#[test]
+fn the_more_chip_opens_every_theme_and_a_row_opens_that_theme() {
+    let _guard = plx_base::testlock::serial();
+    let (mut screen, _) = opened(crowd(60));
+    let more = about::THEME_ELEM_START + screen.about_rows.theme_shown() as u32;
+    assert!(content(&press(&mut screen, more, 400)).is_empty(), "the chip opens a list, not a page");
+    assert!(foreign(&screen).themes().is_some());
+    key(&mut screen, Key::Down, 450);
+    key(&mut screen, Key::Down, 460);
+    let fx = key(&mut screen, Key::Ok, 900);
+    assert!(matches!(content(&fx).as_slice(), [ContentReq::Push(ContentArg::RequestTheme { id: 102, name })] if name == "Theme number 2"));
+    assert!(foreign(&screen).themes().is_none(), "the list closes on a pick");
+    press(&mut screen, more, 1000);
+    key(&mut screen, Key::Back, 1500);
+    assert!(foreign(&screen).themes().is_none(), "BACK closes it");
     clear();
 }
 

@@ -25,6 +25,12 @@ pub const LANGUAGES_ELEM: u32 = ABOUT_ELEM_RANGE_START + 1;
 /// The Themes column's chips, in order, from here.
 pub const THEME_ELEM_START: u32 = ABOUT_ELEM_RANGE_START + 2;
 const CHIP_H: f32 = StatusOverlay::CTRL_H;
+/// The Themes chips wrap into a flow, this many lines at most; a title with more themes ends it
+/// with a "+N more" chip that opens the whole list. Three lines keep the column inside the screen
+/// at the rest scroll of the About section, which is the last on the page.
+pub const THEME_LINES: usize = 3;
+/// The flow's width: from the Themes column's left edge to the right margin.
+const FLOW_W: f32 = plx_ui::consts::SCR_W - plx_ui::consts::MARGIN_X - LANG_X;
 
 /// How many audio tracks the Languages column names. A summary, not the whole list: the column is
 /// a control (see [`locate`]) whose MORE opens the tracks panel, which lists EVERY audio track in
@@ -96,11 +102,67 @@ pub fn locate(key: u32, tracks_available: bool) -> Option<usize> {
     }
 }
 
+/// The Themes chips as laid out: frames relative to the column's first row (x from [`LANG_X`]), one
+/// label per frame. The "+N more" chip, when there is one, follows the `shown` theme chips.
+#[derive(Default)]
+struct Chips {
+    rects: Vec<Rect>,
+    labels: Vec<std::rc::Rc<std::ffi::CStr>>,
+    shown: usize,
+}
+
+impl Chips {
+    /// The greedy flow of `themes` in [`THEME_LINES`] lines, left to right, wrapping at [`FLOW_W`].
+    /// When they do not all fit, as many as leave room for the "+N more" chip on the last line.
+    fn flow(themes: &[String], measure: &dyn Measure) -> Self {
+        let chip = |text: &str| {
+            let label = measure.fit_line(text, LANG_W - BTN_PILL_AIR, theme::size::BODY, true);
+            let w = Button::pill_w_measured(&label, theme::size::BODY, false, None, measure);
+            (label, w)
+        };
+        let items: Vec<_> = themes.iter().map(|t| chip(t)).collect();
+        let n = items.len();
+        let widths = |items: &[(std::rc::Rc<std::ffi::CStr>, f32)]| items.iter().map(|(_, w)| *w).collect::<Vec<_>>();
+        if let Some(rects) = wrap(&widths(&items)) {
+            return Self { rects, labels: items.into_iter().map(|(l, _)| l).collect(), shown: n };
+        }
+        for shown in (0..n).rev() {
+            let mut with_more: Vec<_> = items[..shown].to_vec();
+            with_more.push(chip(&plx_platform::i18n::msg::requests_themes_more((n - shown) as i64)));
+            if let Some(rects) = wrap(&widths(&with_more)) {
+                return Self { rects, labels: with_more.into_iter().map(|(l, _)| l).collect(), shown };
+            }
+        }
+        Self::default()
+    }
+}
+
+/// Chips of these widths in lines of [`FLOW_W`], [`theme::space::SM`] apart each way; `None` when
+/// they need more than [`THEME_LINES`] lines.
+fn wrap(widths: &[f32]) -> Option<Vec<Rect>> {
+    let gap = theme::space::SM;
+    let (mut x, mut line) = (0.0, 0);
+    let mut out = Vec::with_capacity(widths.len());
+    for &w in widths {
+        if x > 0.0 && x + w > FLOW_W {
+            line += 1;
+            x = 0.0;
+        }
+        if line >= THEME_LINES {
+            return None;
+        }
+        out.push(Rect::new(LANG_X + x, line as f32 * (CHIP_H + gap), w, CHIP_H));
+        x += w + gap;
+    }
+    Some(out)
+}
+
 pub struct Rows {
     dirty: bool,
     identity: Option<(plx_plex::plex::ServerId, String)>,
     info: Vec<(String, String)>,
     themes: Vec<String>,
+    chips: Chips,
     orig_audio: Option<String>,
     audio_list: String,
     access: Vec<(&'static str, &'static str)>,
@@ -113,13 +175,14 @@ impl Rows {
             identity: None,
             info: Vec::new(),
             themes: Vec::new(),
+            chips: Chips::default(),
             orig_audio: None,
             audio_list: String::new(),
             access: Vec::new(),
         }
     }
 
-    pub fn update(&mut self, d: &Detail) {
+    pub fn update(&mut self, d: &Detail, measure: &dyn Measure) {
         if !self.dirty
             && self
                 .identity
@@ -160,6 +223,7 @@ impl Rows {
             self.info.extend(external.facts.iter().cloned());
             self.themes.extend(external.themes.iter().map(|(_, name)| name.clone()));
         }
+        self.chips = Chips::flow(&self.themes, measure);
         self.orig_audio = d.audio.first().map(|a| {
             if a.lang.is_empty() {
                 plx_platform::i18n::msg::browse_detail_unknown().into()
@@ -213,21 +277,42 @@ impl Rows {
         )
     }
 
-    /// How many theme chips the page shows.
+    /// How many chips the Themes column takes focus on: the themes that show, and the "+N more" chip
+    /// after them when there are more.
     pub fn theme_count(&self) -> usize {
-        self.themes.len()
+        self.chips.rects.len()
     }
 
-    /// Chip `i`'s frame, for an About section starting at `top`: a stack under the Themes heading, in
-    /// the column the Languages one holds on a library title.
-    pub fn theme_rect(&self, i: usize, top: f32, measure: &dyn Measure) -> Rect {
-        let label = self.theme_label(i, measure);
-        let w = Button::pill_w_measured(&label, theme::size::BODY, false, None, measure);
-        Rect::new(LANG_X, top + COL_Y + HEAD_TO_ROWS + i as f32 * (CHIP_H + theme::space::SM), w, CHIP_H)
+    /// How many themes show as chips of their own; chip `theme_shown()` is the "+N more" chip.
+    pub fn theme_shown(&self) -> usize {
+        self.chips.shown
     }
 
-    fn theme_label(&self, i: usize, measure: &dyn Measure) -> std::rc::Rc<std::ffi::CStr> {
-        measure.fit_line(&self.themes[i], LANG_W - BTN_PILL_AIR, theme::size::BODY, true)
+    /// Chip `i`'s frame, for an About section starting at `top`: a wrapping flow under the Themes
+    /// heading, in the column the Languages one holds on a library title.
+    pub fn theme_rect(&self, i: usize, top: f32) -> Rect {
+        let r = self.chips.rects[i];
+        Rect::new(r.x, r.y + top + COL_Y + HEAD_TO_ROWS, r.w, r.h)
+    }
+
+    /// The chip focus goes to from chip `i` in `dir`: along its line, or to the chip of the next
+    /// line whose centre is nearest its own. `None` at the flow's edge.
+    pub fn chip_step(&self, i: usize, dir: plx_ui::screen::Dir) -> Option<usize> {
+        use plx_ui::screen::Dir;
+        let rects = &self.chips.rects;
+        let at = *rects.get(i)?;
+        let same_line = |j: usize| rects[j].y == at.y;
+        match dir {
+            Dir::Left => i.checked_sub(1).filter(|&j| same_line(j)),
+            Dir::Right => Some(i + 1).filter(|&j| j < rects.len() && same_line(j)),
+            Dir::Up | Dir::Down => {
+                let step = if dir == Dir::Up { -(CHIP_H + theme::space::SM) } else { CHIP_H + theme::space::SM };
+                let line = at.y + step;
+                (0..rects.len())
+                    .filter(|&j| rects[j].y == line)
+                    .min_by(|&a, &b| (rects[a].cx() - at.cx()).abs().total_cmp(&(rects[b].cx() - at.cx()).abs()))
+            }
+        }
     }
 
     pub fn languages_rect(&self, top: f32, measure: &dyn Measure) -> Rect {
@@ -345,21 +430,20 @@ impl Rows {
 
         self.draw_information(p, x, top + COL_Y, measure);
         if d.external.is_some() {
-            self.draw_themes(p, top, theme_hot, measure);
+            self.draw_themes(p, top, theme_hot);
         } else {
             self.draw_languages(p, top + COL_Y, tracks, lang_lift, measure);
             self.draw_accessibility(p, 1360.0, top + COL_Y, measure);
         }
     }
 
-    fn draw_themes(&self, p: Painter, top: f32, hot: Option<(usize, f32)>, measure: &dyn Measure) {
+    fn draw_themes(&self, p: Painter, top: f32, hot: Option<(usize, f32)>) {
         if self.themes.is_empty() {
             return;
         }
         text_at(p, LANG_X, top + COL_Y, theme::size::HEADLINE, theme::TEXT_PRIMARY, 1, plx_platform::i18n::msg::requests_filter_themes());
-        for i in 0..self.themes.len() {
-            let label = self.theme_label(i, measure);
-            let r = self.theme_rect(i, top, measure);
+        for (i, label) in self.chips.labels.iter().enumerate() {
+            let r = self.theme_rect(i, top);
             let (focused, scale) = match hot {
                 Some((h, scale)) if h == i => (true, scale),
                 _ => (false, 1.0),
@@ -558,7 +642,7 @@ mod tests {
             .collect();
         let d = Detail { part: "/library/parts/1/file.mkv".into(), audio, ..Default::default() };
         let mut rows = Rows::new();
-        rows.update(&d);
+        rows.update(&d, &plx_ui::fixture::FixtureMeasure);
         assert_eq!(rows.audio_list.split(", ").count(), AUDIO_SUMMARY);
         assert!(rows.audio_list.contains("Lang7") && !rows.audio_list.contains("Lang8"));
         assert_eq!(locate(LANGUAGES_ELEM, d.has_own_file()), Some(1), "the column opens the tracks panel");
@@ -642,7 +726,7 @@ mod tests {
             dur_ms: 60_000,
             ..Default::default()
         };
-        rows.update(&first);
+        rows.update(&first, &plx_ui::fixture::FixtureMeasure);
         assert!(rows
             .info
             .iter()
@@ -653,7 +737,7 @@ mod tests {
             dur_ms: 120_000,
             ..first
         };
-        rows.update(&second);
+        rows.update(&second, &plx_ui::fixture::FixtureMeasure);
         assert!(
             rows.info
                 .iter()
@@ -661,7 +745,7 @@ mod tests {
             "without a landing invalidation, repeated reads remain O(1)"
         );
         rows.invalidate();
-        rows.update(&second);
+        rows.update(&second, &plx_ui::fixture::FixtureMeasure);
         assert!(rows
             .info
             .iter()
@@ -708,7 +792,7 @@ mod tests {
         let _g = plx_base::testlock::serial();
         let mut rows = Rows::new();
         let d = movie_with_audio();
-        rows.update(&d);
+        rows.update(&d, &plx_ui::fixture::FixtureMeasure);
         let at_rest = census(&rows, &d, &TextLift::new(), &TextLift::new());
         let (card, lang) = focused(true);
         assert!(card.scale() > 1.0, "precondition: the card is lifted");
@@ -733,7 +817,7 @@ mod tests {
         let _g = plx_base::testlock::serial();
         let mut rows = Rows::new();
         let d = movie_with_audio();
-        rows.update(&d);
+        rows.update(&d, &plx_ui::fixture::FixtureMeasure);
         let at_rest = census(&rows, &d, &TextLift::new(), &TextLift::new());
 
         for on_card in [true, false] {
@@ -754,7 +838,7 @@ mod tests {
         let runtime = plx_platform::i18n::msg::browse_detail_runtime();
         let has = |d: &Detail| {
             let mut rows = Rows::new();
-            rows.update(d);
+            rows.update(d, &plx_ui::fixture::FixtureMeasure);
             rows.info.iter().any(|(label, _)| *label == runtime)
         };
         let episode = plx_data::metadata::Episode { dur_ms: 45 * 60_000, ..Default::default() };

@@ -8,6 +8,7 @@
 use std::sync::mpsc::Sender;
 
 use plx_appkit::download::{self, Fill, Flight, Line, Sheet};
+use plx_appkit::list_pop::{ListPop, PopRow, PopSection};
 use plx_appkit::progress_words;
 use plx_appkit::season_pick::{Pressed, SeasonPick};
 use plx_data::metadata::{Cast, Detail, Episode, EpisodeList, Extra, External, Rating, RatingArt, Season};
@@ -22,7 +23,10 @@ use plx_data::stores::{StoreCmd, StoreId};
 use plx_machine::machine::{Canon, Edge, Handled, InputKind};
 use plx_machine::present::Provenance;
 use plx_plex::plex::discover_titles::Clip;
+use plx_ui::form::RowKind;
 use plx_ui::screen::ScreenEvent;
+use plx_ui::table::Row;
+use plx_ui::Rect;
 
 use super::hero::Get;
 use super::DetailScreen;
@@ -71,6 +75,8 @@ pub(super) struct Foreign {
     sheet_lines: Vec<Line>,
     /// The season choice a show's Download opens, while it is up.
     picker: Option<SeasonPick>,
+    /// The whole list of themes, while the "+N more" chip's panel is up: each row is a theme.
+    themes: Option<ListPop<(u32, String)>>,
     visible: bool,
     /// The installed `Detail` is behind what this holds.
     dirty: bool,
@@ -130,6 +136,7 @@ impl Foreign {
             sheet: Sheet::default(),
             sheet_lines: Vec::new(),
             picker: None,
+            themes: None,
             visible: true,
             dirty: false,
             asked: false,
@@ -189,6 +196,23 @@ impl Foreign {
     pub(super) fn picker(&self) -> Option<&SeasonPick> {
         self.picker.as_ref()
     }
+    pub(super) fn themes(&self) -> Option<&ListPop<(u32, String)>> {
+        self.themes.as_ref()
+    }
+
+    /// The "+N more" chip's list: every theme of the title, hung off the chip at `anchor`.
+    pub(super) fn open_themes(&mut self, themes: &[(u32, String)], anchor: Rect, now: u32) {
+        let mut section = PopSection::new(plx_platform::i18n::msg::requests_filter_themes());
+        for (n, theme) in themes.iter().enumerate() {
+            section = section.item(PopRow(n as u16), RowKind::Button, theme.clone(), Row::new(theme.1.clone()));
+        }
+        self.themes = Some(ListPop::new(section, anchor, now));
+    }
+
+    /// One frame of the themes list's motion. Whether it is up.
+    pub(super) fn step_themes(&mut self, dt: f32, measure: &dyn plx_machine::machine::Measure) -> bool {
+        self.themes.as_mut().map(|list| list.step_motion(dt, measure)).is_some()
+    }
 
     /// The probe fields the screenshot scenes assert on.
     pub(super) fn probe(&self, out: &mut String) {
@@ -197,13 +221,14 @@ impl Foreign {
         let percent = self.snapshot.as_ref().and_then(|snap| snap.percent).map_or(-1, i16::from);
         let _ = write!(
             out,
-            " tmdb={} ready={} percent={percent} themes={themes} flight={:?} fill={:.3} sheet={} picker={}",
+            " tmdb={} ready={} percent={percent} themes={themes} flight={:?} fill={:.3} sheet={} picker={} themes_list={}",
             self.tmdb,
             u8::from(self.page.is_some()),
             self.flight,
             self.fill.shown(),
             u8::from(self.sheet.is_open()),
             u8::from(self.picker.is_some()),
+            u8::from(self.themes.is_some()),
         );
     }
 
@@ -214,6 +239,7 @@ impl Foreign {
         c.u32(self.kind as u32).u32(self.tmdb).bool(self.page.is_some()).bool(self.failure.is_some());
         c.u32(self.flight as u32).u32((self.fill.shown() * 1000.0) as u32).u32(u32::from(open)).u32(scrolled).u32(self.sent as u32);
         c.bool(self.picker.is_some()).u32(cursor as u32).u32(checked);
+        c.bool(self.themes.is_some()).u32(self.themes.as_ref().map_or(0, |list| list.cursor() as u32));
     }
 
     fn ask<H: ContentLike>(&self, cmd: RequestsCmd, fx: &mut Effects<'_, H>) {
@@ -309,6 +335,13 @@ impl Foreign {
         }
     }
 
+    /// OK on the themes list: close it and name the theme under focus.
+    fn press_themes(&mut self, now: u32) -> Option<(u32, String)> {
+        let (_, theme) = self.themes.as_ref()?.press(now)?;
+        self.themes = None;
+        Some(theme)
+    }
+
     pub(super) fn close_picker(&mut self) {
         self.picker = None;
     }
@@ -343,6 +376,7 @@ impl Foreign {
         self.tracker.hide();
         self.close_sheet();
         self.close_picker();
+        self.themes = None;
     }
 
     pub(super) fn show(&mut self, now: u32) {
@@ -498,7 +532,9 @@ impl Foreign {
             dur_ms: i64::from(page.detail.minutes) * 60_000,
             art: tmdb_image(&title.backdrop, "w1280"),
             genres: page.detail.genres.clone(),
-            cast: info.people.iter().map(cast_of).collect(),
+            cast: info.people.iter().filter(|p| matches!(p.role, Role::Character(_))).map(cast_of).collect(),
+            crew: info.people.iter().filter(|p| !matches!(p.role, Role::Character(_))).map(cast_of).collect(),
+            directors: info.people.iter().filter(|p| p.role == Role::Director).map(|p| p.name.clone()).collect(),
             extras: info.videos.iter().map(extra_of).collect(),
             ratings: ratings(&self.scores),
             episodes: self.episodes(seasons.get(season)),
@@ -545,8 +581,10 @@ pub(super) fn announced(page: &TitlePage) -> impl Iterator<Item = &plx_plex::ple
     page.detail.seasons.iter().filter(move |s| (s.number > 0 || specials) && s.episodes > 0)
 }
 
+/// An actor (the part played) or a crew credit. The library keeps the two apart: only `Detail::cast`
+/// feeds the hero's Starring line, and a crew credit's role is the job key the shelf translates.
 fn cast_of(person: &plx_plex::plex::seerr::Person) -> Cast {
-    Cast { tag: person.name.clone(), role: role_word(&person.role).to_string(), thumb: person.photo.clone(), id: i64::from(person.id), tag_key: String::new() }
+    Cast { tag: person.name.clone(), role: role_key(&person.role).to_string(), thumb: person.photo.clone(), id: i64::from(person.id), tag_key: String::new() }
 }
 
 fn extra_of(video: &plx_plex::plex::seerr::Video) -> Extra {
@@ -600,11 +638,13 @@ fn stage_word(stage: Stage) -> &'static str {
     }
 }
 
-/// What a person did on the title, as the line under their name.
-fn role_word(role: &Role) -> &str {
+/// What a person did on the title: the part played, or the library's job key for a crew credit
+/// (`Detail::credit_role` translates it; a show's creator is its "Writer", which is what the
+/// hero's Created by line reads).
+fn role_key(role: &Role) -> &str {
     match role {
-        Role::Director => msg::requests_director(),
-        Role::Creator => msg::requests_creator(),
+        Role::Director => "Director",
+        Role::Creator => "Writer",
         Role::Character(part) => part,
     }
 }
@@ -768,9 +808,11 @@ impl DetailScreen {
     /// nothing reaches the page underneath. `None` for what the page should still see (EXIT).
     pub(super) fn sheet_input<H: ContentLike>(&mut self, ev: &ScreenEvent<H>, now: u32, fx: &mut Effects<'_, H>) -> Option<Handled> {
         use plx_ui::consts::{classify_input, Key as K};
-        let f = self.foreign.as_mut().filter(|f| f.sheet().is_open() || f.picker().is_some())?;
+        let f = self.foreign.as_mut().filter(|f| f.sheet().is_open() || f.picker().is_some() || f.themes().is_some())?;
         let choosing = f.picker().is_some();
-        match ev {
+        let listing = f.themes().is_some();
+        let mut picked = None;
+        let handled = match ev {
             ScreenEvent::Input(input) => match &input.kind {
                 InputKind::Key { key, sym, wcode, edge, .. } => {
                     let key = classify_input(*key, *sym, *wcode);
@@ -778,6 +820,10 @@ impl DetailScreen {
                         return None;
                     }
                     match (key, *edge) {
+                        (K::Up, Edge::Down | Edge::Repeat) if listing => f.themes.as_mut().map_or((), |list| list.step(false)),
+                        (K::Down, Edge::Down | Edge::Repeat) if listing => f.themes.as_mut().map_or((), |list| list.step(true)),
+                        (K::Back, Edge::Down) if listing => f.themes = None,
+                        (K::Ok, Edge::Down) if listing => picked = f.press_themes(now),
                         (K::Up, Edge::Down | Edge::Repeat) if choosing => f.step_picker(false),
                         (K::Down, Edge::Down | Edge::Repeat) if choosing => f.step_picker(true),
                         (K::Back, Edge::Down) if choosing => f.close_picker(),
@@ -800,7 +846,10 @@ impl DetailScreen {
                 _ => Some(Handled::Yes),
             },
             ScreenEvent::Activate(_) | ScreenEvent::PressCommit(_) => {
-                if choosing {
+                if listing {
+                    picked = f.press_themes(now);
+                    fx.invalidate(Provenance::Input);
+                } else if choosing {
                     f.press_picker(now, fx);
                     fx.invalidate(Provenance::Input);
                 } else if f.sheet().press_closes(now) {
@@ -810,7 +859,11 @@ impl DetailScreen {
                 Some(Handled::Yes)
             }
             _ => None,
+        };
+        if let Some((id, name)) = picked {
+            self.content(fx, ContentReq::Push(ContentArg::RequestTheme { id, name }));
         }
+        handled
     }
 
     /// OK on a control of a Discover title's page. True when the page answered it; what the library
@@ -818,6 +871,7 @@ impl DetailScreen {
     pub(super) fn activate_foreign<H: ContentLike>(
         &mut self,
         located: Option<super::Located>,
+        anchor: Option<Rect>,
         now: u32,
         meta: plx_data::metadata::MetadataView<'_>,
         fx: &mut Effects<'_, H>,
@@ -847,20 +901,20 @@ impl DetailScreen {
                 true
             }
             Some(Located::Cast(i)) => {
-                let person = self.detail(meta).and_then(|d| d.cast.get(i)).map(|c| c.id).filter(|&id| id > 0);
+                let person = self.detail(meta).and_then(|d| d.credit(i)).map(|c| c.id).filter(|&id| id > 0);
                 if let Some(id) = person.and_then(|id| u32::try_from(id).ok()) {
                     self.content(fx, ContentReq::Push(ContentArg::RequestPerson { tmdb: id }));
                 }
                 true
             }
             Some(Located::About(n)) if n >= 2 => {
-                let theme = self
-                    .detail(meta)
-                    .and_then(|d| d.external.as_ref())
-                    .and_then(|e| e.themes.get(n - 2))
-                    .cloned();
-                if let Some((id, name)) = theme {
-                    self.content(fx, ContentReq::Push(ContentArg::RequestTheme { id, name }));
+                let themes = self.detail(meta).and_then(|d| d.external.as_ref()).map(|e| e.themes.as_slice()).unwrap_or_default();
+                if n - 2 < self.about_rows.theme_shown() {
+                    if let Some((id, name)) = themes.get(n - 2).cloned() {
+                        self.content(fx, ContentReq::Push(ContentArg::RequestTheme { id, name }));
+                    }
+                } else if let (Some(anchor), Some(f)) = (anchor, self.foreign.as_mut()) {
+                    f.open_themes(themes, anchor, now);
                 }
                 true
             }

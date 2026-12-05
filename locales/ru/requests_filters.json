@@ -61,5 +61,6 @@
   "requests.mood_haunted_house": "Дом с привидениями",
   "requests.mood_alien_invasion": "Вторжение пришельцев",
   "requests.mood_christmas": "Рождество",
-  "requests.mood_found_footage": "Найденная плёнка"
+  "requests.mood_found_footage": "Найденная плёнка",
+  "requests.themes_more": "ещё {n}"
 }
