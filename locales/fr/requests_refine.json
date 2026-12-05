@@ -10,8 +10,6 @@
   "requests.filter_watched": "Masquer les vus",
   "requests.moods": "Ambiances",
   "requests.moods_all": "Tous les thèmes",
-  "requests.moods_all_sub": "{count} au choix",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Coups futés",
   "requests.moodcard_heist": "Braquage",
   "requests.moodcard_noir": "Noir",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Île",
   "requests.theme_high_school": "Lycée",
   "requests.theme_wild_west": "Far West",
-  "requests.narrow": "Ajoutez un thème ou une note pour affiner la liste",
   "requests.sort_voted": "Plus de votes",
   "requests.open_title": "Ouvrir",
   "requests.mark_watched": "Marquer comme vu",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "Historique indisponible",
   "requests.theme_rom_com": "Comédie romantique",
   "requests.real_films_note": "Sans titres de moins de 200 votes, films de moins de 70 minutes ni téléfilms.",
-  "requests.refine_count": "Affiner · {count}",
   "requests.sort_newest": "Plus récents",
   "requests.filter_length": "Durée"
 }

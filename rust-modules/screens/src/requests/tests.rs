@@ -263,7 +263,7 @@ fn focusing_the_search_button_does_not_open_it_and_right_goes_to_the_next_pill()
 }
 
 #[test]
-fn the_typing_field_opens_beside_the_pills_and_closes_again_when_focus_leaves_it_empty() {
+fn the_typing_field_opens_leftward_of_the_pills_and_closes_again_when_focus_leaves_it_empty() {
     let mut h = Harness::new(vec![1]);
     let at_rest = h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, REFINE, 0.0).unwrap();
     h.step_fx(ScreenEvent::Activate(FIELD));
@@ -271,7 +271,7 @@ fn the_typing_field_opens_beside_the_pills_and_closes_again_when_focus_leaves_it
     let field = h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, FIELD, 0.0).unwrap();
     let (refine, moods) = (h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, REFINE, 0.0).unwrap(), h.screen.head_rect(&plx_ui::fixture::FixtureMeasure, MOODS, 0.0).unwrap());
     assert!(refine.x >= field.x + field.w && moods.x >= refine.x + refine.w, "the pills stand clear of the open field");
-    assert!(at_rest.x < refine.x);
+    assert_eq!(at_rest.x, refine.x, "the cluster keeps its right edge; the field grows leftward");
     h.focus_elem(REFINE, plx_ui::screen::By::Dir);
     assert!(!h.screen.editing && !h.screen.field_open(), "an empty field closes when focus leaves it");
 }
@@ -279,10 +279,10 @@ fn the_typing_field_opens_beside_the_pills_and_closes_again_when_focus_leaves_it
 #[test]
 fn a_page_pushed_over_a_title_raises_its_header_to_the_top_margin() {
     let h = Harness::new(vec![1]);
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::page_header::TOP));
+    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::page_header::TOP + plx_ui::page_header::NAMELESS_DY));
 
     let h = Harness::themed(Keyword { id: 10051, name: "Heist".into() });
-    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y));
+    assert_eq!(h.screen.head_rect(h.cx().measure, FIELD, 0.0).map(|r| r.y), Some(plx_ui::consts::MARGIN_Y + plx_ui::page_header::NAMELESS_DY));
     assert_eq!(h.screen.head_height(), layout::FILMS_HEAD_H - layout::PUSHED_LIFT);
 }
 

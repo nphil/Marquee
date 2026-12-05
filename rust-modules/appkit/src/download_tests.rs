@@ -129,3 +129,25 @@ fn the_sheet_opens_steps_through_its_rows_and_ignores_the_opening_press() {
     sheet.close();
     assert!(!sheet.is_open() && !sheet.step(0.016), "a closed sheet asks for no frames");
 }
+
+/// Over a title page's hero the sheet covers the text column whole, so no synopsis line runs out
+/// from under its edge, and keeps clear of the people column and the control that opened it.
+#[test]
+fn the_sheet_covers_the_hero_text_column_and_clears_the_people_and_its_opener() {
+    use plx_ui::detail_layout::{hero_chain, people_top, HERO_TEXT_W, PEOPLE_MAX_LINES, TITLE_BOTTOM};
+    let chain = hero_chain(102.0, true, &plx_ui::fixture::FixtureMeasure);
+    let opener = Rect::new(MARGIN_X, chain.btn_y, 300.0, 56.0);
+    let rows = lines(&snap(Stage::Downloading, Some(40), Some((1_000, 4_000))), Kind::Movie);
+    let mut sheet = Sheet::default();
+    sheet.open(1_000, opener, &rows);
+    let f = sheet.frame();
+    let top = TITLE_BOTTOM - plx_ui::theme::logo::HERO_BAND_H;
+    let column = Rect::new(MARGIN_X, top, HERO_TEXT_W, chain.facts_y - top);
+    assert!(f.x <= column.x && f.x + f.w >= column.x + column.w, "the panel spans the text column: {f:?}");
+    assert!(f.y <= column.y && f.y + f.h >= column.y + column.h, "the panel covers the title to the facts: {f:?}");
+    assert!(f.y + f.h <= opener.y, "the opener stays in view");
+    assert!(f.y >= SAFE.y, "inside the safe frame");
+    let people_x = SCR_W - MARGIN_X - PEOPLE_W;
+    let people_y = people_top(chain.btn_y, PEOPLE_MAX_LINES, size::CAPTION as f32);
+    assert!(f.x + f.w < people_x || f.y + f.h < people_y, "the people column stays clear");
+}

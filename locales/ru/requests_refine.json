@@ -10,8 +10,6 @@
   "requests.filter_watched": "Скрыть просмотренные",
   "requests.moods": "Настроения",
   "requests.moods_all": "Все темы",
-  "requests.moods_all_sub": "{count} на выбор",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Авантюры",
   "requests.moodcard_heist": "Ограбление",
   "requests.moodcard_noir": "Нуар",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Остров",
   "requests.theme_high_school": "Старшая школа",
   "requests.theme_wild_west": "Дикий Запад",
-  "requests.narrow": "Добавьте тему или рейтинг, чтобы сузить список",
   "requests.sort_voted": "Больше голосов",
   "requests.open_title": "Открыть",
   "requests.mark_watched": "Отметить просмотренным",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "История недоступна",
   "requests.theme_rom_com": "Романтическая комедия",
   "requests.real_films_note": "Без фильмов с менее чем 200 голосами, короче 70 минут и телефильмов.",
-  "requests.refine_count": "Фильтры · {count}",
   "requests.sort_newest": "Новинки",
   "requests.filter_length": "Длительность"
 }

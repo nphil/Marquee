@@ -5,9 +5,6 @@ use super::layout::{COLS, FIRST_FILL};
 use super::*;
 use plx_plex::plex::seerr::{BrowsePage, SeerrError};
 
-/// Beyond this many films the page suggests narrowing the list.
-pub(super) const NARROW_AT: usize = 280;
-
 /// What the page says in place of its posters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Note {

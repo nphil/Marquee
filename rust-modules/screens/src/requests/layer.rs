@@ -1,17 +1,20 @@
-//! What opens over the page: the Refine sheet, the Sort menu and a poster's hold menu. One layer at a
-//! time, drawn above a dim and holding focus until it closes. Its rows are a `TableView`, so it reads
-//! like every other list in the app.
+//! What opens over the page: the Refine and Moods menus, the Sort menu and a poster's hold menu. One
+//! layer at a time, drawn above a dim and holding focus until it closes. The header's menus are the
+//! Library's Sort & Filter: a glass panel that grows out of its control and covers it
+//! (`popover::cover_opener`), the control lifted above the dim while the morph consumes it. The hold
+//! menu is the item menu's: beside the poster (`item_menu::panel_at`), fading in. Its rows are a
+//! `TableView`, so it reads like every other list in the app.
 use super::layout::KEYBOARD_H;
 use super::refine::{Bound, Genres, Pane, Years};
 use super::taste::Hold;
 use super::*;
 use plx_machine::machine::Measure;
 use plx_platform::i18n::msg;
-use plx_ui::consts::MARGIN_X;
+use plx_ui::popover::Popover;
 use plx_ui::screen::{Activate, Hover, Stop};
 use plx_ui::table::{Row as Line, Section, TableView, ROW_H};
 use plx_ui::theme::{self, size, space};
-use plx_ui::widgets::{focus_pill, panel_ground, Ground, TOP_BAR_BOTTOM};
+use plx_ui::widgets::{focus_pill, Ground};
 use plx_ui::Painter;
 
 pub(super) const GROUP: GroupId = GroupId(0x5251_0003);
@@ -19,8 +22,9 @@ pub(super) const GROUP: GroupId = GroupId(0x5251_0003);
 const BASE: u32 = 0x2000_0000;
 const SPAN: u32 = 0x1000_0000;
 const PANEL_RAD: f32 = 20.0;
-/// The room under the menus' anchors that the screen's lower margin keeps.
-const FOOT: f32 = 64.0;
+/// The Library menu's height range (`library::menu`'s frame).
+const MIN_H: f32 = 120.0;
+const MAX_H: f32 = 740.0;
 const SCREEN: Rect = Rect { x: 0.0, y: 0.0, w: SCR_W, h: SCR_H };
 
 pub(super) fn elem(row: usize) -> u32 {
@@ -130,6 +134,8 @@ pub(super) struct Layer {
     pub(super) working: bool,
     /// Moves whenever the rows change, for the page's revision.
     pub(super) stamp: u64,
+    /// The arrival and the leaving: the header menus morph out of their control, the hold menu fades.
+    pub(super) popover: Popover,
 }
 
 impl Layer {
@@ -137,7 +143,15 @@ impl Layer {
         let mut table = TableView::new();
         table.compact = true;
         table.list_focused = true;
-        Self { kind, base: Pane::Main, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, draft: (None, None), working: false, stamp: 0 }
+        let morph = !matches!(kind, LayerKind::Hold(_));
+        let mut popover = if morph { Popover::new().morphing().opener_fill(plx_ui::page_header::OPENER_FILL) } else { Popover::new() };
+        popover.open_from(morph.then(|| focus_pill(anchor)));
+        Self { kind, base: Pane::Main, table, acts: Vec::new(), rows: Vec::new(), opener, anchor, draft: (None, None), working: false, stamp: 0, popover }
+    }
+
+    /// The header control the panel grew out of, which the page lifts above the dim; none for a hold.
+    pub(super) fn lifts(&self) -> Option<u32> {
+        (!matches!(self.kind, LayerKind::Hold(_))).then_some(self.opener)
     }
 
     /// Install the rows. `sel` is the row to rest on (the table's opening row when `None`);
@@ -153,27 +167,20 @@ impl Layer {
         self.stamp = self.stamp.wrapping_add(1);
     }
 
-    /// Where the panel stands: a popover under the control it hangs from, as the Library's Sort & Filter
-    /// does, or beside the poster a hold opened on. `up` is the raised keyboard, which a panel stays above.
+    /// Where the panel stands: over the control it grew out of, as the Library's Sort & Filter does,
+    /// or beside the poster a hold opened on, as the item menu does. `up` is the raised keyboard,
+    /// which a panel stays above.
     pub(super) fn panel(&self, measure: &dyn Measure, up: bool) -> Rect {
-        let limit = if up { SCR_H - KEYBOARD_H - space::SM } else { SCR_H - FOOT };
-        let height = |top: f32| self.table.measured_height().min(limit - top);
         match self.kind {
             LayerKind::Sheet(_) | LayerKind::Sort => {
-                let w = self.table.menu_panel_width_from(measure, focus_pill(self.anchor));
-                let top = self.anchor.y + self.anchor.h + space::SM;
-                // Hangs from the control's right edge when it is at the right margin, else from its left.
-                let x = if matches!(self.kind, LayerKind::Sort) { self.anchor.x + self.anchor.w - w } else { self.anchor.x };
-                Rect::new(x.clamp(MARGIN_X, (SCR_W - MARGIN_X - w).max(MARGIN_X)), top, w, height(top))
+                let pill = focus_pill(self.anchor);
+                let safe = plx_ui::consts::SAFE;
+                let bottom = if up { SCR_H - KEYBOARD_H - space::SM } else { safe.y + safe.h };
+                let keep = Rect::new(safe.x, safe.y, safe.w, bottom - safe.y);
+                let h = self.table.measured_height().clamp(MIN_H, MAX_H).min(keep.h);
+                plx_ui::popover::cover_opener(pill, (self.table.menu_panel_width_from(measure, pill), h), keep)
             }
-            LayerKind::Hold(_) => {
-                let w = self.table.menu_panel_width(measure);
-                let right = self.anchor.x + self.anchor.w + space::MD;
-                let x = if right + w <= SCR_W - MARGIN_X { right } else { (self.anchor.x - space::MD - w).max(MARGIN_X) };
-                let h = height(TOP_BAR_BOTTOM);
-                let y = self.anchor.y.clamp(TOP_BAR_BOTTOM, (SCR_H - FOOT - h).max(TOP_BAR_BOTTOM));
-                Rect::new(x, y, w, h)
-            }
+            LayerKind::Hold(_) => crate::item_menu::panel_at(self.anchor, self.table.menu_panel_width(measure), self.table.measured_height()),
         }
     }
 
@@ -228,14 +235,14 @@ impl RequestsScreen {
             self.keyword_search = None;
             self.theme_input = TextBuffer::new(String::new(), 0);
         }
-        if matches!(pane, Pane::Genre | Pane::Moods) && matches!(self.genres, Genres::Unknown) {
+        if pane == Pane::Genre && matches!(self.genres, Genres::Unknown) {
             self.want_genres(fx);
         }
         let Some(layer) = &mut self.layer else { return };
         layer.kind = LayerKind::Sheet(pane);
-        layer.table.set_title(Some(pane.title().to_owned()));
-        // The Moods page is a picker of titles over a second line, which the table sets taller and bolder.
-        layer.table.compact = pane != Pane::Moods;
+        // A page drilled into names itself over a way back, as the player's menus do; the page the
+        // menu opened on is the Library menu's root, which has none.
+        layer.table.set_title((pane != layer.base).then(|| pane.title().to_owned()));
         self.rebuild_layer(prefer, false);
         if pane == Pane::Find && !self.editing {
             self.keyboard(true, false, fx);
@@ -276,17 +283,17 @@ impl RequestsScreen {
         self.reseat(FocusTarget::Elem(self.key(elem(row))), fx);
     }
 
-    /// Remove the layer and leave focus where it is, for a caller that seats it itself.
+    /// Remove the layer and leave focus where it is, for a caller that seats it itself. Input is the
+    /// page's at once; the panel plays its arrival backwards over it until it is gone.
     pub(super) fn drop_layer<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
-        if self.layer.is_none() {
-            return;
-        }
+        let Some(mut layer) = self.layer.take() else { return };
+        layer.popover.dismiss();
+        self.leaving = Some(layer);
         if self.editing && self.theme_editing() {
             self.keyboard(false, false, fx);
         }
         self.keyword_search = None;
         self.theme_input = TextBuffer::new(String::new(), 0);
-        self.layer = None;
         self.rev = self.rev.wrapping_add(1);
         fx.invalidate(Provenance::Input);
     }
@@ -358,10 +365,22 @@ impl RequestsScreen {
     /// Let the table's springs run. The page redraws on its own while they move: their state is
     /// part of what it reports.
     pub(super) fn layer_tick<H: ContentLike>(&mut self, dt: f32, cx: &Cx<'_, H>) {
+        if let Some(leaving) = &mut self.leaving {
+            leaving.popover.update(dt);
+            if !leaving.popover.visible() {
+                self.leaving = None;
+            }
+        }
         let up = self.keyboard_up();
         let Some(layer) = &mut self.layer else { return };
+        layer.popover.update(dt);
         let frame = layer.frame(layer.panel(cx.measure, up));
         layer.table.update(dt, frame.h);
+    }
+
+    /// The header control a menu over the page has lifted out of the row, open or leaving.
+    pub(super) fn lifted(&self) -> Option<u32> {
+        self.layer.as_ref().or(self.leaving.as_ref()).and_then(Layer::lifts)
     }
 
     /// The Sort menu's rows.
@@ -380,15 +399,17 @@ impl RequestsScreen {
     }
 }
 
-/// Paint the layer over the page: a dim, then the panel and its rows. Each stop is recorded where it
-/// is drawn, the dim and the panel under the rows so that a press on either never reaches the page.
+/// Paint the layer over the page: a dim, then the panel and its rows, then the control it grew out
+/// of, lifted above the dim while the morph consumes it. Each stop is recorded where it is drawn, the
+/// dim and the panel under the rows so that a press on either never reaches the page. A leaving
+/// layer is drawn the same way, without stops, until its panel has gone.
 pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
+    if let Some(leaving) = &screen.leaving {
+        paint(screen, leaving, f, p);
+    }
     let Some(layer) = &screen.layer else { return };
+    let (panel, frame) = paint(screen, layer, f, p);
     let measure = f.cx.measure;
-    let panel = layer.panel(measure, screen.keyboard_up());
-    let frame = layer.frame(panel);
-    let dim = theme::scrim_black(theme::underlay::DIM_COMPACT);
-    p.rect(SCREEN, 0.0, dim, dim, 0.0);
     if f.records_stops() {
         for (elem, rect) in [(SCRIM, SCREEN), (PANEL, panel)] {
             f.stop(
@@ -397,8 +418,6 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
             );
         }
     }
-    panel_ground(p, panel, PANEL_RAD, f.underlay, Ground::Menu);
-    layer.table.draw(p, frame, measure);
     if layer.working {
         plx_ui::placeholder::note(p, plx_ui::placeholder::Reason::WorkingReadout, "requests-refine-working");
     }
@@ -415,4 +434,22 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
     for &row in &layer.rows {
         render::stop(screen, f, p, elem(row));
     }
+}
+
+/// One layer's dim, panel, rows and lifted opener; answers the panel and the table's frame.
+fn paint<H: ContentLike>(screen: &RequestsScreen, layer: &Layer, f: &mut DrawFrame<'_, '_, H>, p: Painter) -> (Rect, Rect) {
+    let measure = f.cx.measure;
+    let panel = layer.panel(measure, screen.keyboard_up());
+    let frame = layer.frame(panel);
+    let pop = &layer.popover;
+    let ramp = pop.dim(1.0).ramp.unwrap_or_else(|| pop.appear());
+    let dim = theme::scrim_black(theme::underlay::DIM_COMPACT * ramp * f.page_alpha);
+    p.rect(SCREEN, 0.0, dim, dim, 0.0);
+    let m = pop.content_painter_on(f.painter, 0.0);
+    pop.panel(m, panel, PANEL_RAD, f.underlay, Ground::Menu);
+    pop.morph_rows(m, panel, PANEL_RAD, |m| layer.table.draw(m, frame, measure));
+    if let Some(elem) = layer.lifts() {
+        render::lift_opener(screen, f, p.alpha(pop.opener_alpha()), elem);
+    }
+    (panel, frame)
 }

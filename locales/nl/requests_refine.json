@@ -10,8 +10,6 @@
   "requests.filter_watched": "Bekeken verbergen",
   "requests.moods": "Stemmingen",
   "requests.moods_all": "Alle thema’s",
-  "requests.moods_all_sub": "{count} om uit te kiezen",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Listige streken",
   "requests.moodcard_heist": "Overval",
   "requests.moodcard_noir": "Noir",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Eiland",
   "requests.theme_high_school": "Middelbare school",
   "requests.theme_wild_west": "Wilde Westen",
-  "requests.narrow": "Voeg een thema of beoordeling toe om te verfijnen",
   "requests.sort_voted": "Meeste stemmen",
   "requests.open_title": "Openen",
   "requests.mark_watched": "Markeren als bekeken",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "Geschiedenis niet beschikbaar",
   "requests.theme_rom_com": "Romcom",
   "requests.real_films_note": "Zonder titels met minder dan 200 stemmen, films korter dan 70 minuten en tv-films.",
-  "requests.refine_count": "Verfijnen · {count}",
   "requests.sort_newest": "Nieuwste",
   "requests.filter_length": "Speelduur"
 }

@@ -654,7 +654,7 @@ fn build_versions(rk: &str, versions: &[MediaVersion]) -> ItemForm {
 /// past the screen's keep-out. Vertically it hangs off the card's top edge, pulled back inside the
 /// safe band so a bottom shelf still gets a whole panel. Pure (anchor + measured height in, rect
 /// out), which is what makes the placement rules host-testable.
-fn panel_at(a: Rect, content_w: f32, content_h: f32) -> Rect {
+pub(crate) fn panel_at(a: Rect, content_w: f32, content_h: f32) -> Rect {
     let width = content_w.clamp(MENU_MIN_W, MENU_MAX_W);
     let h = content_h.clamp(120.0, SCR_H - 2.0 * EDGE); // same floor the profile popover uses
     let right = a.x + a.w + CARD_GAP;

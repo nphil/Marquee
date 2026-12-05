@@ -88,7 +88,7 @@ impl<A: Clone> ListPop<A> {
 
     /// The dim over the page and the panel with its rows.
     pub fn draw(&self, p: Painter, field: Option<&UnderlayField>, measure: &dyn Measure) {
-        crate::download::dim_page(p);
+        crate::download::dim_page(p, plx_ui::theme::underlay::DIM_COMPACT);
         let frame = self.frame(measure);
         panel_ground(p, frame, PANEL_RAD, field, Ground::Sheet);
         self.form.table.draw(p, frame, measure);

@@ -10,8 +10,6 @@
   "requests.filter_watched": "Megnézettek elrejtése",
   "requests.moods": "Hangulatok",
   "requests.moods_all": "Minden téma",
-  "requests.moods_all_sub": "{count} közül választhatsz",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Ravasz svindlik",
   "requests.moodcard_heist": "Rablás",
   "requests.moodcard_noir": "Noir",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Sziget",
   "requests.theme_high_school": "Középiskola",
   "requests.theme_wild_west": "Vadnyugat",
-  "requests.narrow": "Szűkítsd a listát témával vagy értékeléssel",
   "requests.sort_voted": "Legtöbb szavazat",
   "requests.open_title": "Megnyitás",
   "requests.mark_watched": "Megnézettnek jelöl",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "Előzmények nem elérhetők",
   "requests.theme_rom_com": "Romkom",
   "requests.real_films_note": "Nincsenek benne a 200 szavazat alatti címek, a 70 percnél rövidebb filmek és a tévéfilmek.",
-  "requests.refine_count": "Szűrés · {count}",
   "requests.sort_newest": "Legújabb",
   "requests.filter_length": "Játékidő"
 }
