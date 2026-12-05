@@ -1,18 +1,22 @@
 //! The page's header: the library's one row (`plx_ui::page_header`, text edges x 96 and x 1771, 56
-//! tall at y 148) wearing the Discover controls. Search, Refine and Moods stand at the left, Undo and
-//! the library's own sort control at the right; the focus capsule that travels, the press pop and
-//! the paint are the row's, the same ones the Library, Collections and Watchlist wear. An open
-//! search field is the Search item grown to [`FIELD_W`], so the typed words stand on the same
-//! plate the control had.
+//! tall at y 148) wearing the Discover controls as the library wears its own: one cluster at the
+//! right edge, the count read-out first, then Search, Refine and Moods, then (on the Films page) the
+//! divider and the library's sort control. With no names at its left the row stands where a
+//! one-library page's does ([`HeaderLayout::lower_nameless`]). The focus capsule that travels, the
+//! press pop and the paint are the row's, the same ones the Library, Collections and Watchlist wear.
+//! An open search field is the Search item grown to [`FIELD_W`], so the typed words stand on the
+//! same plate the control had; the cluster is anchored at the right, so the field grows leftward.
+//!
+//! [`HeaderLayout::lower_nameless`]: plx_ui::page_header::HeaderLayout::lower_nameless
 use super::*;
 use plx_platform::i18n::msg;
 use plx_ui::icons::Icon;
-use plx_ui::page_header::{HeaderItem, HeaderRow, PageHeader, PageHeaderSpec, Slot, GLYPH_GAP, GLYPH_SIZE};
+use plx_ui::page_header::{HeaderItem, HeaderRow, PageHeader, PageHeaderSpec, GLYPH_GAP, GLYPH_SIZE, TEXT_X0};
 use plx_ui::theme::size;
 
 /// The open search field's width, glyph to the air after the words.
 pub(super) const FIELD_W: f32 = 560.0;
-/// The least the open field is left when the controls beside it need the room.
+/// The least the open field is left when the cluster would otherwise run past the row's left edge.
 const FIELD_MIN_W: f32 = 240.0;
 /// The gap before the caret.
 const CARET_GAP: f32 = 6.0;
@@ -25,8 +29,10 @@ pub(super) struct Spec<'a> {
     pub(super) pills: bool,
     pub(super) query: &'a str,
     pub(super) caret: usize,
-    pub(super) refine: &'a str,
-    pub(super) filtered: bool,
+    /// How many kinds of filter are on: Refine's value ("Refine · 2"), none at 0.
+    pub(super) filters: usize,
+    /// The Films page's count ("48 films"), the library's read-out.
+    pub(super) readout: Option<&'a str>,
     pub(super) undo: Option<&'a str>,
     pub(super) sort: Option<&'a str>,
 }
@@ -38,15 +44,17 @@ pub(super) struct Head {
     caret_dx: f32,
 }
 
+/// A control that opens a menu: its name and the library's quiet fold, as the sort control wears it.
+fn menu(label: &str, value: Option<String>) -> HeaderItem {
+    HeaderItem { label: label.to_owned(), value, fold_glyph: true, fold_quiet: true, focusable: true, ..Default::default() }
+}
+
 impl Head {
     pub(super) fn new(measure: &dyn Measure, spec: &Spec<'_>) -> Self {
-        // The open field gives up width, down to a floor, before it would run into the controls at the right.
+        // The open field gives up width, down to a floor, before the cluster would run past the row's left edge.
         let first = Self::lay(measure, spec, FIELD_W);
-        let gap = first.row.layout.items.windows(2).filter(|w| matches!((w[0].slot, w[1].slot), (Slot::Left(_), Slot::Right(_)))).map(|w| w[1].plate.x - w[0].plate.x - w[0].plate.w).next();
-        match gap {
-            Some(gap) if spec.open && gap < 0.0 => Self::lay(measure, spec, (FIELD_W + gap).max(FIELD_MIN_W)),
-            _ => first,
-        }
+        let over = first.row.layout.items.first().map_or(0.0, |item| TEXT_X0 - item.text.x);
+        if spec.open && over > 0.0 { Self::lay(measure, spec, (FIELD_W - over).max(FIELD_MIN_W)) } else { first }
     }
 
     fn lay(measure: &dyn Measure, spec: &Spec<'_>, field_w: f32) -> Self {
@@ -62,25 +70,32 @@ impl Head {
         } else {
             HeaderItem { label: msg::requests_placeholder().to_owned(), glyph: Some(Icon::Search), focusable: true, ..Default::default() }
         };
+        let mut right = Vec::new();
+        if let Some(readout) = spec.readout {
+            right.push(HeaderItem { label: readout.to_owned(), readout: true, ..Default::default() });
+        }
+        right.push(search);
         let mut stops = vec![FIELD];
-        let mut left = vec![search];
         if spec.pills {
-            left.push(HeaderItem { label: spec.refine.to_owned(), selected_plate: spec.filtered, focusable: true, ..Default::default() });
-            left.push(HeaderItem { label: msg::requests_moods().to_owned(), focusable: true, ..Default::default() });
+            let filters = (spec.filters > 0).then(|| plx_platform::i18n::current().number(spec.filters as i64));
+            right.push(menu(msg::requests_refine(), filters));
+            right.push(menu(msg::requests_moods(), None));
             stops.extend([REFINE, MOODS]);
         }
-        let mut right = Vec::new();
         if let Some(undo) = spec.undo {
             right.push(HeaderItem { label: undo.to_owned(), focusable: true, ..Default::default() });
             stops.push(UNDO);
         }
         if let Some(sort) = spec.sort {
+            right.push(HeaderItem { divider: true, ..Default::default() });
             right.push(HeaderItem::sort_control(msg::browse_library_sort(), sort));
             stops.push(SORT);
         }
-        let page = PageHeader::new(PageHeaderSpec { left, right, ..Default::default() }, &[], measure);
-        let layout = page.layout(SCR_W, measure);
-        let stops = stops.into_iter().enumerate().map(|(i, elem)| (elem, i)).collect();
+        let page = PageHeader::new(PageHeaderSpec { right, ..Default::default() }, &[], measure);
+        let mut layout = page.layout(SCR_W, measure);
+        layout.lower_nameless();
+        // The n-th focusable item is the n-th control: the read-out and the divider are no stops.
+        let stops = layout.items.iter().enumerate().filter(|(_, item)| item.focusable).map(|(i, _)| i).zip(stops).map(|(i, elem)| (elem, i)).collect();
         Self { row: HeaderRow::new(page, layout, stops), caret_dx }
     }
 
@@ -104,33 +119,38 @@ impl Head {
 mod tests {
     use super::*;
     use plx_ui::fixture::FixtureMeasure;
-    use plx_ui::page_header::{HEIGHT, TEXT_X0, TEXT_X1, TOP};
+    use plx_ui::page_header::{HEIGHT, NAMELESS_DY, TEXT_X1, TOP};
 
     fn head(open: bool, pills: bool) -> Head {
-        let spec = Spec { open, pills, query: "heist", caret: 5, refine: "Refine \u{b7} 6", filtered: true, undo: Some("Undo watched"), sort: Some("Most voted") };
+        let spec = Spec { open, pills, query: "heist", caret: 5, filters: 6, readout: Some("48 films"), undo: Some("Undo watched"), sort: Some("Most voted") };
         Head::new(&FixtureMeasure, &spec)
     }
 
+    /// The library's row: one cluster ending at the right text edge, in reading order, on the
+    /// one-library row's line.
     #[test]
-    fn the_controls_stand_on_the_librarys_row_in_reading_order_inside_its_edges() {
+    fn the_controls_stand_in_the_librarys_right_cluster_in_reading_order() {
         for (open, pills) in [(false, true), (true, true), (true, false)] {
             let head = head(open, pills);
             let plates: Vec<Rect> = [FIELD, REFINE, MOODS, UNDO, SORT].into_iter().filter_map(|e| head.plate(e)).collect();
             assert_eq!(plates.len(), if pills { 5 } else { 3 });
-            assert!(plates.iter().all(|r| r.y == TOP && r.h == HEIGHT));
+            assert!(plates.iter().all(|r| r.y == TOP + NAMELESS_DY && r.h == HEIGHT));
             assert!(plates.windows(2).all(|w| w[0].x + w[0].w <= w[1].x), "no two controls overlap (open {open}): {plates:?}");
-            assert!(plates[0].x + plx_ui::page_header::OVERHANG >= TEXT_X0 - 0.5);
-            assert!(plates.last().map(|r| r.x + r.w - plx_ui::page_header::OVERHANG).unwrap() <= TEXT_X1 + 0.5);
+            let last = plates.last().unwrap();
+            assert!((last.x + last.w - plx_ui::page_header::OVERHANG - TEXT_X1).abs() < 0.5, "the cluster ends at the row's right edge");
+            let first = head.row.layout.items.first().unwrap();
+            assert!(first.text.x >= TEXT_X0 - 0.5, "the cluster stays inside the row (open {open})");
+            assert!(!first.focusable && first.text.x + first.text.w <= plates[0].x, "the read-out leads the cluster and takes no focus");
         }
     }
 
     #[test]
-    fn the_open_field_holds_its_words_and_the_caret_stands_inside_it() {
+    fn the_open_field_grows_leftward_and_the_caret_stands_inside_it() {
         let (rest, open) = (head(false, true), head(true, true));
         assert!(open.plate(FIELD).unwrap().w >= FIELD_W);
         assert!(rest.plate(FIELD).unwrap().w < FIELD_W);
+        assert_eq!(open.plate(SORT), rest.plate(SORT), "opening the field moves nothing at its right");
         let (plate, caret) = (open.plate(FIELD).unwrap(), open.caret_x().unwrap());
         assert!(caret > plate.x && caret < plate.x + plate.w);
-        assert!(open.plate(REFINE).unwrap().x >= plate.x + plate.w, "Refine stands clear of the open field");
     }
 }

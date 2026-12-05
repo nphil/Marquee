@@ -7,8 +7,8 @@ use plx_plex::plex::nzbget::{Post, PostStage};
 use plx_plex::plex::progress::{Snapshot, Stage};
 use plx_plex::plex::seerr::Kind;
 use plx_ui::icons::{self, Icon};
-use plx_ui::consts::SCR_H;
-use plx_ui::popover::{under_or_above, PANEL_EDGE};
+use plx_ui::consts::{MARGIN_X, SAFE, SCR_W};
+use plx_ui::detail_layout::{PEOPLE_W, TITLE_BOTTOM};
 use plx_ui::table::{Row, Section, TableView};
 use plx_ui::theme::{self, size};
 use plx_ui::underlay::UnderlayField;
@@ -286,8 +286,9 @@ pub(crate) const OPEN_GUARD_MS: u32 = 300;
 /// The corner radius every popover panel of the app wears.
 pub(crate) const PANEL_RAD: f32 = 20.0;
 
-/// The details sheet: the library's menu rows (`TableView`) in a popover under the control that
-/// opened it. UP and DOWN move the focus pill, which scrolls the rows.
+/// The details sheet: the library's menu rows (`TableView`) in a read-only panel that stands over
+/// the title page's text column, above the control that opened it. UP and DOWN move the focus pill,
+/// which scrolls the rows.
 pub struct Sheet {
     open: bool,
     opened_ms: u32,
@@ -306,6 +307,8 @@ impl Sheet {
 
     pub fn open(&mut self, now: u32, anchor: Rect, lines: &[Line]) {
         *self = Self { open: true, opened_ms: now, anchor, table: TableView::new() };
+        // Label-and-figure rows, not a picker of titles over details: the menus' one-line rows.
+        self.table.compact = true;
         self.table.list_focused = true;
         self.table.set_sections(sections(lines), 0, false);
         if self.table.next_selectable(0, 0).is_none() {
@@ -332,7 +335,7 @@ impl Sheet {
     }
 
     fn frame_h(&self) -> f32 {
-        self.table.measured_height().clamp(120.0, SCR_H - 2.0 * PANEL_EDGE)
+        self.frame().h
     }
 
     /// One frame of the focus pill's and the scroll's motion. True while the sheet is up.
@@ -345,8 +348,16 @@ impl Sheet {
 
     pub fn state(&self) -> (bool, u32) { (self.open, self.table.sel.max(0) as u32) }
 
-    fn frame(&self, measure: &dyn Measure) -> Rect {
-        under_or_above(self.anchor, self.table.measured_width(measure), self.table.measured_height())
+    /// The panel takes the place of the hero's text column (the title down to the facts, which it
+    /// covers whole, so no line runs out from under an edge) and stops short of the people column
+    /// at the right. Its foot is the opener's top, so the lit control stays in view; the rows scroll
+    /// when the room above it is short.
+    pub(crate) fn frame(&self) -> Rect {
+        let right = SCR_W - MARGIN_X - PEOPLE_W - theme::space::MD;
+        let bottom = self.anchor.y - theme::space::MD;
+        let column_top = TITLE_BOTTOM - theme::logo::HERO_BAND_H;
+        let top = (bottom - self.table.measured_height()).min(column_top).max(SAFE.y);
+        Rect::new(MARGIN_X, top, right - MARGIN_X, bottom - top)
     }
 }
 
@@ -386,16 +397,17 @@ fn sections(lines: &[Line]) -> Vec<Section> {
     out
 }
 
-/// The dim a sheet lays over the page.
-pub(crate) fn dim_page(p: Painter) {
-    let dim = theme::scrim_black(theme::underlay::DIM_COMPACT);
+/// The dim a panel lays over the page: `level` is one of the library's `theme::underlay` dims.
+pub(crate) fn dim_page(p: Painter, level: f32) {
+    let dim = theme::scrim_black(level);
     p.rect(Rect::new(0.0, 0.0, plx_ui::consts::SCR_W, plx_ui::consts::SCR_H), 0.0, dim, dim, 0.0);
 }
 
 /// Paint the sheet: a dim over the page, the panel and its rows.
 pub fn draw(p: Painter, sheet: &Sheet, field: Option<&UnderlayField>, measure: &dyn Measure) {
-    dim_page(p);
-    let frame = sheet.frame(measure);
+    // A read-only panel over the hero's text dims the page as *Also available* does.
+    dim_page(p, theme::underlay::DIM_PANEL);
+    let frame = sheet.frame();
     panel_ground(p, frame, PANEL_RAD, field, Ground::Sheet);
     sheet.table.draw(p, frame, measure);
 }

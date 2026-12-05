@@ -184,7 +184,7 @@ impl RequestsScreen {
         let dt = tick.dt();
         let head = self.head(cx.measure);
         head.row().step(self.entry, cx.focus.current, &mut self.capsules, &mut self.pop, dt);
-        if self.layer.is_some() {
+        if self.layer.is_some() || self.leaving.is_some() {
             self.layer_tick(dt, cx);
         }
         if changed {

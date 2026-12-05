@@ -46,21 +46,6 @@
     "value": "All themes",
     "description": "Requests area, Moods sheet. Last row; opens the full list of themes."
   },
-  "requests.moods_all_sub": {
-    "value": "{count} to choose from",
-    "description": "Requests area, Moods sheet. Second line of the All themes row.",
-    "args": {
-      "count": "str"
-    }
-  },
-  "requests.mood_sub": {
-    "value": "{genre} + {theme}",
-    "description": "Requests area, Moods sheet. Second line of a mood: the genre and the theme it searches for, such as Comedy + Caper.",
-    "args": {
-      "genre": "str",
-      "theme": "str"
-    }
-  },
   "requests.moodcard_caper": {
     "value": "Capers",
     "description": "Requests area, Moods sheet. Name of a ready-made search: a light crime story about a clever scheme. Short."
@@ -229,10 +214,6 @@
     "value": "Wild West",
     "description": "Requests area, Refine panel. Name of a movie theme: the American frontier. Short."
   },
-  "requests.narrow": {
-    "value": "Add a theme or a rating to narrow the list",
-    "description": "Requests area, results. Shown at the end of a very long list of matches, as a hint to filter further."
-  },
   "requests.sort_voted": {
     "value": "Most voted",
     "description": "Requests area, sort choices. Orders movies by how many people rated them."
@@ -283,13 +264,6 @@
   "requests.real_films_note": {
     "value": "Leaves out titles with under 200 votes, films under 70 minutes and TV movies.",
     "description": "Requests area, Refine panel, Rating. Quiet note under the Real films only switch."
-  },
-  "requests.refine_count": {
-    "value": "Refine · {count}",
-    "description": "Requests area, header pill that opens the Refine panel while some filters are on. {count} is how many kinds of filter are on.",
-    "args": {
-      "count": "str"
-    }
   },
   "requests.sort_newest": {
     "value": "Newest",

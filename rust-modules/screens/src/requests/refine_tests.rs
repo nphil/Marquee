@@ -27,10 +27,6 @@ fn comedy() -> RequestsReply {
     RequestsReply::Genres(Ok(vec![Genre { id: 35, name: "Comedy".into() }]))
 }
 
-fn refine_text(h: &Harness) -> &str {
-    h.screen.refine_label.to_str().unwrap()
-}
-
 /// The themes picked, as (id, name) in the order the filter holds them.
 fn names(h: &Harness) -> Vec<(u32, &str)> {
     h.screen.selected_themes.iter().map(|k| (k.id, k.name.as_str())).collect()
@@ -75,7 +71,7 @@ fn the_moods_sheet_groups_the_moods_under_their_families_and_a_pick_returns_to_t
 fn themes_picked_in_the_sheet_read_the_films_behind_it_and_keep_their_names_in_id_order() {
     let mut h = sheet();
     assert_eq!(sheet_pane(&h), Pane::Main);
-    assert_eq!(refine_text(&h), msg::requests_refine());
+    assert_eq!(h.screen.filter_count(), 0);
     h.choose(Value::Open(Pane::Themes));
     h.choose(Value::Open(Pane::Family(0)));
     let out = h.choose(Value::Theme(10051));
@@ -83,7 +79,7 @@ fn themes_picked_in_the_sheet_read_the_films_behind_it_and_keep_their_names_in_i
     assert!(h.screen.films.open && h.screen.films.opener == REFINE);
     assert_eq!(sheet_pane(&h), Pane::Family(0), "the sheet stays for the next theme");
     assert_eq!(names(&h), [(10051, msg::requests_mood_heist())]);
-    assert_eq!(refine_text(&h), msg::requests_refine_count("1"));
+    assert_eq!(h.screen.filter_count(), 1);
     assert_eq!(h.screen.pane_rows(Pane::Family(0), (None, None)).checked(), Some(0));
 
     h.choose(Value::Theme(9728));
@@ -97,7 +93,7 @@ fn themes_picked_in_the_sheet_read_the_films_behind_it_and_keep_their_names_in_i
     let out = h.choose(Value::ClearThemes);
     reads(&h, &out, Browse::default());
     assert!(h.screen.selected_themes.is_empty());
-    assert_eq!(refine_text(&h), msg::requests_refine());
+    assert_eq!(h.screen.filter_count(), 0);
 }
 
 #[test]
@@ -117,7 +113,7 @@ fn a_single_choice_sets_the_filter_reads_the_films_and_returns_to_the_main_list(
         let out = h.choose(value);
         reads(&h, &out, filter);
         assert_eq!(sheet_pane(&h), Pane::Main, "{pane:?}");
-        assert_eq!(refine_text(&h), msg::requests_refine_count("1"), "{pane:?}");
+        assert_eq!(h.screen.filter_count(), 1, "{pane:?}");
     }
 }
 
@@ -152,7 +148,7 @@ fn the_real_films_switch_flips_in_place_and_is_no_kind_of_filter() {
     assert_eq!(sheet_pane(&h), Pane::Rating, "the sheet stays on its page");
     reads(&h, &out, Browse { all_films: true, ..Browse::default() });
     assert!(h.screen.is_filtered() && h.screen.filter_count() == 0);
-    assert_eq!(refine_text(&h), msg::requests_refine());
+    assert_eq!(h.screen.filter_count(), 0);
     let out = h.choose(Value::RealFilms);
     reads(&h, &out, Browse::default());
     assert!(!h.screen.is_filtered());
@@ -177,7 +173,7 @@ fn clear_all_drops_every_filter_and_does_nothing_when_none_is_set() {
     let out = h.choose(Value::ClearAll);
     reads(&h, &out, Browse::default());
     assert!(h.screen.selected_themes.is_empty() && !h.screen.is_filtered());
-    assert_eq!(refine_text(&h), msg::requests_refine());
+    assert_eq!(h.screen.filter_count(), 0);
     assert!(!h.screen.receive(browse_reply(old, Sort::Popular, 1, 1, 1, &[2])), "the answer for the old filter is dropped");
     assert!(h.choose(Value::ClearAll).is_empty());
 }
@@ -210,7 +206,7 @@ fn every_filter_set_goes_into_each_read() {
         ..Browse::default()
     };
     reads(&h, &out, filter);
-    assert_eq!(refine_text(&h), msg::requests_refine_count("5"));
+    assert_eq!(h.screen.filter_count(), 5);
 }
 
 #[test]
@@ -323,6 +319,13 @@ fn back_closes_the_innermost_thing_first() {
     }
     let (_, out) = h.press_key(Key::Back);
     assert!(h.screen.layer.is_none() && seats(&out, REFINE));
+    // The page has its keys back at once; the panel morphs back into the pill over it, then goes.
+    assert_eq!(h.screen.lifted(), Some(REFINE), "the pill stays lifted while the panel merges into it");
+    for _ in 0..90 {
+        let ms = h.ms + 16;
+        h.tick_at(ms);
+    }
+    assert!(h.screen.leaving.is_none() && h.screen.lifted().is_none(), "the leaving panel is gone");
 
     // Back from the list leaves for the landing and drops the filter.
     with_fx(&mut h, |s, fx| s.set_sort(Sort::TopRated, fx));

@@ -327,18 +327,17 @@ pub struct RequestsScreen {
     score_wait: Option<(u32, u32)>,
     films: films::Films,
     layer: Option<Layer>,
-    refine_label: CString,
+    /// A closed layer still playing its leaving, drawn over the page and taking no input.
+    leaving: Option<Layer>,
     sort_label: CString,
     undo_label: Option<CString>,
-    /// The words of the set filters, for the header.
-    words: CString,
     /// Moves whenever a header word changes, which is when its layout is stale.
     head_stamp: u64,
     head_cache: RefCell<Option<HeadKey>>,
     /// The header row's focus capsule and press pop, the library header's own motion.
     capsules: plx_ui::widgets::TabStrip,
     pop: plx_ui::widgets::CtlPop<1>,
-    /// "N films" and the page read-out of the Films page.
+    /// "N films", the Films page's header read-out.
     count_text: CString,
     status_key: (bool, usize, bool),
 }
@@ -388,10 +387,9 @@ impl RequestsScreen {
             score_wait: None,
             films: films::Films::new(Sort::Popular),
             layer: None,
-            refine_label: CString::default(),
+            leaving: None,
             sort_label: CString::default(),
             undo_label: None,
-            words: CString::default(),
             head_stamp: 0,
             head_cache: RefCell::new(None),
             capsules: plx_ui::widgets::TabStrip::new(),
@@ -534,8 +532,10 @@ impl RequestsScreen {
         self.status_key = key;
         let (_, count, capped) = key;
         // A list Seerr will not page further says so with a plus: there are more than it lets through.
-        let shown = if capped { format!("{count}+") } else { count.to_string() };
+        let count = plx_platform::i18n::current().number(count as i64);
+        let shown = if capped { format!("{count}+") } else { count };
         self.count_text = CString::new(msg::requests_films_count(&shown)).unwrap_or_default();
+        self.head_stamp = self.head_stamp.wrapping_add(1);
         self.rev = self.rev.wrapping_add(1);
     }
 

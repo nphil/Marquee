@@ -10,8 +10,6 @@
   "requests.filter_watched": "Gesehene ausblenden",
   "requests.moods": "Stimmungen",
   "requests.moods_all": "Alle Themen",
-  "requests.moods_all_sub": "{count} zur Auswahl",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Gaunerkomödien",
   "requests.moodcard_heist": "Raubüberfall",
   "requests.moodcard_noir": "Noir",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Insel",
   "requests.theme_high_school": "Highschool",
   "requests.theme_wild_west": "Wilder Westen",
-  "requests.narrow": "Mit Thema oder Bewertung weiter eingrenzen",
   "requests.sort_voted": "Meiste Stimmen",
   "requests.open_title": "Öffnen",
   "requests.mark_watched": "Als gesehen markieren",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "Verlauf nicht verfügbar",
   "requests.theme_rom_com": "Romcom",
   "requests.real_films_note": "Ohne Titel mit unter 200 Stimmen, Filme unter 70 Minuten und Fernsehfilme.",
-  "requests.refine_count": "Filter · {count}",
   "requests.sort_newest": "Neueste",
   "requests.filter_length": "Laufzeit"
 }

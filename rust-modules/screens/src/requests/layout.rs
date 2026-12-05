@@ -1,6 +1,6 @@
 //! The Requests page's geometry; the engine's placement and the paint read the same expressions.
 use plx_ui::cards::RowStyle;
-use plx_ui::consts::{CARD_H, CARD_W, MARGIN_X, MARGIN_Y, SCR_H, SCR_W};
+use plx_ui::consts::{CARD_H, CARD_W, MARGIN_Y, SCR_H, SCR_W};
 use plx_ui::theme::space;
 use plx_ui::widgets::StatusOverlay;
 use plx_ui::Rect;
@@ -10,13 +10,11 @@ use plx_ui::Rect;
 pub(super) const PUSHED_LIFT: f32 = plx_ui::page_header::TOP - MARGIN_Y;
 /// The head: the search row's band.
 pub(super) const HEAD_H: f32 = plx_ui::page_header::GRID_TOP;
-/// The Films page's status line, under the search row.
-/// Tall enough that the focused first-row poster's pop (about 12 px) stays under the line.
-pub(super) const STATUS_H: f32 = 64.0;
 /// The landing's head: the search row and the air that keeps the first shelf's heading clear of the
 /// pills now that nothing stands between them.
 pub(super) const LANDING_HEAD_H: f32 = HEAD_H + space::LG;
-pub(super) const FILMS_HEAD_H: f32 = HEAD_H + STATUS_H;
+/// The Films page's head is the library's: its grid stands at the library grid's line.
+pub(super) const FILMS_HEAD_H: f32 = HEAD_H;
 /// A typed search keeps only the pill and its results row.
 pub(super) const SEARCH_HEAD_H: f32 = HEAD_H + StatusOverlay::CTRL_H + space::MD;
 pub(super) const HEAD_TO_ROW: f32 = 60.0;
@@ -40,12 +38,6 @@ pub(super) const GRID_TOP: f32 = FILMS_HEAD_H;
 pub(super) fn status_band(top: f32, editing: bool) -> Rect {
     let h = if editing { NOTE_H.min((SCR_H - KEYBOARD_H - top).max(StatusOverlay::CTRL_H)) } else { NOTE_H };
     Rect::new(0.0, top, SCR_W, h)
-}
-
-/// The Films page's status line, in the band between the head and the first row, with the page
-/// moved up by `shift` (the lift and the scroll).
-pub(super) fn status_line(shift: f32) -> Rect {
-    Rect::new(MARGIN_X, HEAD_H - shift, SCR_W - 2.0 * MARGIN_X, STATUS_H)
 }
 
 /// A shelf's block: its heading, the posters, the caption band and the air under it.

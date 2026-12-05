@@ -10,8 +10,6 @@
   "requests.filter_watched": "Ocultar vistos",
   "requests.moods": "Ambientes",
   "requests.moods_all": "Todos os temas",
-  "requests.moods_all_sub": "{count} para escolher",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Golpes astutos",
   "requests.moodcard_heist": "Assalto",
   "requests.moodcard_noir": "Noir",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Ilha",
   "requests.theme_high_school": "Escola secundária",
   "requests.theme_wild_west": "Faroeste",
-  "requests.narrow": "Adicione um tema ou avaliação para filtrar a lista",
   "requests.sort_voted": "Mais votados",
   "requests.open_title": "Abrir",
   "requests.mark_watched": "Marcar como visto",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "Histórico indisponível",
   "requests.theme_rom_com": "Comédia romântica",
   "requests.real_films_note": "Sem títulos com menos de 200 votos, filmes com menos de 70 minutos nem filmes para TV.",
-  "requests.refine_count": "Filtros · {count}",
   "requests.sort_newest": "Mais recentes",
   "requests.filter_length": "Duração"
 }

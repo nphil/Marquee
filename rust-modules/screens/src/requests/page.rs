@@ -67,8 +67,8 @@ impl RequestsScreen {
             pills: mode != Mode::Search,
             query,
             caret,
-            refine: self.refine_label.to_str().unwrap_or_default(),
-            filtered: self.is_filtered(),
+            filters: self.filter_count(),
+            readout: (mode == Mode::Films && !self.films.row.cards.is_empty()).then(|| self.count_text.to_str().unwrap_or_default()),
             undo: self.undo_label.as_deref().and_then(|u| u.to_str().ok()),
             sort,
         };

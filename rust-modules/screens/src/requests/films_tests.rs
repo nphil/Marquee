@@ -26,8 +26,7 @@ fn a_mood_press_reads_its_films_and_opens_the_page() {
         assert_eq!(h.screen.films.opener, MOODS, "mood {n}");
         let themes: Vec<_> = h.screen.selected_themes.iter().map(|k| (k.id, k.name.as_str())).collect();
         assert_eq!(themes, [(mood.theme, (mood.theme_name)())], "mood {n}");
-        let kinds = if mood.genre.is_some() { "2" } else { "1" };
-        assert_eq!(h.screen.refine_label.to_str().unwrap(), msg::requests_refine_count(kinds), "mood {n}");
+        assert_eq!(h.screen.filter_count(), if mood.genre.is_some() { 2 } else { 1 }, "mood {n}");
     }
 }
 
@@ -229,9 +228,9 @@ fn a_theme_chip_opens_the_films_page_of_that_theme_and_back_leaves_for_the_title
 }
 
 #[test]
-fn the_grid_scrolls_a_row_at_a_time_like_the_librarys_and_stays_clear_of_the_status_line() {
+fn the_grid_scrolls_a_row_at_a_time_like_the_librarys_and_stays_clear_of_the_header() {
     let mut h = Harness::films_read(2);
-    let line = layout::status_line(0.0);
+    let row = plx_ui::page_header::TOP + plx_ui::page_header::NAMELESS_DY + plx_ui::page_header::HEIGHT;
     // (poster focus rests on, whether the page has scrolled to bring its row to the top).
     for (poster, scrolled) in [(0, false), (7, true), (13, true), (3, false)] {
         h.rest_on(h.film(poster));
@@ -242,7 +241,7 @@ fn the_grid_scrolls_a_row_at_a_time_like_the_librarys_and_stays_clear_of_the_sta
         assert_eq!(stack.target() > 0.0, scrolled, "poster {poster}");
         assert!((stack.scroll() - stack.target()).abs() < 0.5, "poster {poster}: the scroll has settled");
         let at = Focusable::<ReqHost>::place(&h.screen, &h.film(poster), &h.cx(), At::Drawn).unwrap().rect;
-        assert!(at.y >= line.cy() + plx_ui::theme::size::CAPTION as f32 / 2.0, "poster {poster} covers the status line");
+        assert!(at.y >= row, "poster {poster} covers the header row");
     }
 }
 

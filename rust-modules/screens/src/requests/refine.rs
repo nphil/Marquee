@@ -446,42 +446,14 @@ impl RequestsScreen {
         })
     }
 
-    /// The set filters as a line of words, for the header.
-    fn filter_words(&self) -> String {
-        let b = &self.browse;
-        let mut words: Vec<String> = Vec::new();
-        words.extend(self.genre_name().map(str::to_owned));
-        words.extend(year_label((b.from, b.to)));
-        words.extend(self.selected_themes.iter().map(|t| t.name.clone()));
-        words.extend(b.language.and_then(language_name).map(str::to_owned));
-        words.extend(self.runtime_label().map(str::to_owned));
-        words.extend(self.rating_label());
-        words.join(" · ")
-    }
-
     /// Rebuild every word the header carries, and what the sheet shows of the filter.
     pub(super) fn relabel(&mut self) {
         let c = |text: &str| CString::new(text).unwrap_or_default();
-        let n = self.filter_count();
-        self.refine_label = c(&if n == 0 { msg::requests_refine().to_owned() } else { msg::requests_refine_count(&n.to_string()) });
         self.sort_label = c(sort_label(self.films.sort));
         self.undo_label = self.undo.as_ref().map(|u| c(u.label()));
-        self.words = c(&self.filter_words());
         self.head_stamp = self.head_stamp.wrapping_add(1);
         self.rev = self.rev.wrapping_add(1);
         self.rebuild_layer(None, true);
-    }
-
-    /// A mood's second line: the genre and the theme it searches for, the theme alone while the
-    /// genres are not known.
-    fn mood_sub(&self, n: usize) -> String {
-        let mood = &moods::MOODS[n];
-        let theme = (mood.theme_name)();
-        let genre = mood.genre.and_then(|id| match &self.genres {
-            Genres::Loaded(list) => list.iter().find(|g| g.id == id).map(|g| g.name.as_str()),
-            _ => None,
-        });
-        genre.map_or_else(|| theme.to_owned(), |genre| msg::requests_mood_sub(genre, theme))
     }
 
     pub(super) fn want_genres<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
@@ -602,12 +574,12 @@ impl RequestsScreen {
                             out.section((family.name)());
                             named = true;
                         }
-                        out.line(Line::new((moods::MOODS[n].title)()).detail(self.mood_sub(n)), Value::Mood(n));
+                        out.line(Line::new((moods::MOODS[n].title)()), Value::Mood(n));
                     }
                 }
                 out.section("");
                 out.line(
-                    Line::new(msg::requests_moods_all()).detail(msg::requests_moods_all_sub(&theme_count().to_string())).chevron(true),
+                    Line::new(msg::requests_moods_all()).value(plx_platform::i18n::current().number(theme_count() as i64)).chevron(true),
                     Value::Open(Pane::Themes),
                 );
             }

@@ -68,6 +68,9 @@ pub const OVERHANG: f32 = 20.0;
 /// Top of the header row, and its height.
 pub const TOP: f32 = 148.0;
 pub const HEIGHT: f32 = 56.0;
+/// How much lower a row with no names at its left stands (a one-library page, Discover): its
+/// controls sit centred between the nav and the grid, the board's row top being y 158.
+pub const NAMELESS_DY: f32 = 10.0;
 /// The header block: the row and the air under it. The first row of posters under a header stands
 /// this far below the row's top, at [`GRID_TOP`].
 pub const BLOCK_H: f32 = 96.0;
@@ -223,6 +226,15 @@ impl HeaderLayout {
     /// all, so this is the one place the capsules' `top` is read from.
     pub fn top(&self) -> f32 {
         self.items.first().map_or(TOP, |item| item.plate.y)
+    }
+
+    /// Stand a row with no names at its left [`NAMELESS_DY`] lower: every item moves, so the
+    /// capsules' [`Self::top`] follows.
+    pub fn lower_nameless(&mut self) {
+        for it in &mut self.items {
+            it.text.y += NAMELESS_DY;
+            it.plate.y += NAMELESS_DY;
+        }
     }
 }
 

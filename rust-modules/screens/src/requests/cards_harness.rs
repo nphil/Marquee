@@ -149,7 +149,7 @@ pub(crate) struct Harness {
     ids: Vec<u32>,
     pub(crate) focus: Option<FocusKey<u32>>,
     press: f32,
-    ms: u32,
+    pub(crate) ms: u32,
 }
 
 pub(crate) fn mount(n: usize) -> Box<dyn CardHarness> {

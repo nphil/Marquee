@@ -10,8 +10,6 @@
   "requests.filter_watched": "Схаваць прагледжанае",
   "requests.moods": "Настроі",
   "requests.moods_all": "Усе тэмы",
-  "requests.moods_all_sub": "{count} на выбар",
-  "requests.mood_sub": "{genre} + {theme}",
   "requests.moodcard_caper": "Аферы",
   "requests.moodcard_heist": "Рабаванне",
   "requests.moodcard_noir": "Нуар",
@@ -54,7 +52,6 @@
   "requests.theme_island": "Востраў",
   "requests.theme_high_school": "Сярэдняя школа",
   "requests.theme_wild_west": "Дзікі Захад",
-  "requests.narrow": "Дадайце тэму або рэйтынг, каб звузіць спіс",
   "requests.sort_voted": "Больш галасоў",
   "requests.open_title": "Адкрыць",
   "requests.mark_watched": "Пазначыць прагледжаным",
@@ -67,7 +64,6 @@
   "requests.watched_unavailable": "Гісторыя недаступная",
   "requests.theme_rom_com": "Рамантычная камедыя",
   "requests.real_films_note": "Без назваў з менш чым 200 галасамі, фільмаў карацей за 70 хвілін і тэлефільмаў.",
-  "requests.refine_count": "Фільтры · {count}",
   "requests.sort_newest": "Найноўшыя",
   "requests.filter_length": "Працягласць"
 }

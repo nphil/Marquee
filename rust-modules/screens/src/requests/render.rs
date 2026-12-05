@@ -3,11 +3,8 @@
 use super::*;
 use plx_platform::i18n::msg;
 use plx_ui::consts::MARGIN_X;
-use plx_ui::label::{HAlign, Label};
 use plx_ui::widgets::{StatusKind, StatusOverlay};
 use plx_ui::{theme, Env, Painter, View};
-use std::ffi::CStr;
-use std::rc::Rc;
 
 const CARET_W: f32 = 4.0;
 
@@ -34,19 +31,11 @@ pub(super) fn draw<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_
     layer::draw(screen, f, p);
 }
 
-/// `text` if it fits `room`, else as much of it as does.
-fn fit_in<'a>(measure: &dyn Measure, text: &'a CStr, room: f32, size: i32, bold: bool, slot: &'a mut Option<Rc<CStr>>) -> &'a CStr {
-    if measure.width(text, size, bold) <= room {
-        return text;
-    }
-    &**slot.insert(measure.fit_line(text.to_str().unwrap_or_default(), room, size, bold))
-}
-
 fn focus_elem<H: ContentLike>(screen: &RequestsScreen, f: &DrawFrame<'_, '_, H>) -> Option<u32> {
     f.cx.focus.current.filter(|k| k.entry == screen.entry).map(|k| k.elem)
 }
 
-/// The header row, and the words of the filter under it on the Films page.
+/// The header row and the open field's caret.
 fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
     let top = -screen.stack.scroll();
     let at = top - screen.lift();
@@ -55,7 +44,7 @@ fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
     }
     let head = screen.head(f.cx.measure);
     let pop = screen.pop.scale_with(0, f.press.scale);
-    head.row().draw(p, -at, &screen.capsules, pop, None);
+    head.row().draw(p, -at, &screen.capsules, pop, screen.lifted());
     if screen.editing && !screen.theme_editing() && screen.blink_us < BLINK_US {
         if let (Some(x), Some(plate)) = (head.caret_x(), head.plate(FIELD)) {
             let ink = if f.cx.focus.current == Some(screen.key(FIELD)) { plx_ui::ACCENT_INK } else { theme::TEXT_PRIMARY };
@@ -67,6 +56,14 @@ fn head<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
             stop(screen, f, p, elem);
         }
     }
+}
+
+/// Header control `elem` as the focused control a menu grew out of, above the menu's dim: the page's
+/// pass leaves it out ([`RequestsScreen::lifted`]).
+pub(super) fn lift_opener<H: ContentLike>(screen: &RequestsScreen, f: &DrawFrame<'_, '_, H>, p: Painter, elem: u32) {
+    let at = -screen.stack.scroll() - screen.lift();
+    let pop = screen.pop.scale_with(0, f.press.scale);
+    screen.head(f.cx.measure).row().draw_opener(p, -at, pop, elem);
 }
 
 pub(super) fn caret(p: Painter, rect: Rect, dx: f32, ink: [f32; 4]) {
@@ -90,38 +87,13 @@ fn rows<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p
     }
 }
 
-/// The Films page: how many films and which page, then the grid or what stands in its place.
+/// The Films page: the grid, or what stands in its place.
 fn films<H: ContentLike>(screen: &RequestsScreen, f: &mut DrawFrame<'_, '_, H>, p: Painter) {
-    let scroll = screen.stack.scroll();
     let key = Sec::Grid(screen.grid_gen);
     let (Some(grid), Some(src)) = (screen.stack.grid(key), screen.cards_of(key)) else {
         note(screen, f, p);
         return;
     };
-    let line = layout::status_line(screen.lift() + scroll);
-    if plx_ui::on_axis(line.y, line.h, SCR_H, 0.0) {
-        let measure = f.cx.measure;
-        let size = theme::size::CAPTION;
-        // One quiet line at the left margin: the count, then the filter in words. A long list asks
-        // to be narrowed at the right margin.
-        let count = screen.count_text.as_c_str();
-        let ink = theme::TEXT_TERTIARY;
-        Label::new(count.as_ptr(), size, ink).draw(p, line);
-        let mut reach = measure.width(count, size, false) + theme::space::LG;
-        if !screen.words.as_bytes().is_empty() {
-            let words = Rect::new(line.x + reach, line.y, (line.w - reach).max(0.0), line.h);
-            let mut slot = None;
-            let text = fit_in(measure, &screen.words, words.w, size, false, &mut slot);
-            Label::new(text.as_ptr(), size, ink).draw(p, words);
-            reach += measure.width(text, size, false) + theme::space::LG;
-        }
-        let room = line.w - reach;
-        if screen.films.count() > films::NARROW_AT && room > 0.0 {
-            let mut slot = None;
-            let nudge = fit_in(measure, msg::requests_narrow_c(), room, size, false, &mut slot);
-            Label::new(nudge.as_ptr(), size, ink).h(HAlign::Right).draw(p, line);
-        }
-    }
     grid.draw(f, p, &src);
 }
 
