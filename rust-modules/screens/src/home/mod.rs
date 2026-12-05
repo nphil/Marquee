@@ -259,6 +259,39 @@ struct Backdrop {
     /// released. While it is fresh a key is being HELD along the page, and the wash keeps the
     /// colours it has instead of re-keying to every card the focus crosses ([`Self::held`]).
     repeat_ms: Option<u32>,
+    /// Where the glass under the chrome sees a hero slide (see [`GlassSlide`]).
+    glass_slide: GlassSlide,
+}
+
+/// **How often the chrome's glass follows a hero slide: every third frame.** The art that slides
+/// under the header is part of every glass source's key, so a slide that moves it on every frame
+/// re-took the blur source on every frame of its second (a replay of the page prefix and both blur
+/// taps; the simulator's slide frames spent about a quarter of their time there). Source walks (the
+/// discovery walk and each replay) draw the slide at the position held here, refreshed on every
+/// third frame; the visible walk draws the live one. The blurred bar trails the picture by at most
+/// two frames of motion, which a blur this wide does not show, and the exact rest follows the
+/// slide's end.
+#[derive(Clone, Copy, Default)]
+struct GlassSlide {
+    held: f32,
+    age: u8,
+}
+
+impl GlassSlide {
+    const EVERY: u8 = 3;
+
+    /// A slide begins at `pos`: the first frame is exact.
+    fn restart(&mut self, pos: f32) {
+        *self = Self { held: pos, age: 0 };
+    }
+
+    /// One frame of a slide now at `pos`: every third frame the held position catches up.
+    fn follow(&mut self, pos: f32) {
+        self.age += 1;
+        if self.age >= Self::EVERY {
+            *self = Self { held: pos, age: 0 };
+        }
+    }
 }
 
 /// How long after the last direction-key `Repeat` the wash still counts the key as held, for the
@@ -280,6 +313,7 @@ impl Backdrop {
             held: None,
             pending_art: String::new(),
             repeat_ms: None,
+            glass_slide: GlassSlide::default(),
         }
     }
 
@@ -1501,6 +1535,7 @@ impl HomeScreen {
         self.carousel = Some(incoming);
         self.hero_dir = dir as f32;
         self.hero_slide.jump(0.0);
+        self.backdrop.glass_slide.restart(0.0);
         self.hero_flip_cd = HERO_FLIP_CD;
         self.hero_auto = HERO_AUTO_S;
         // One line per page TURN (a key press or the 8 s advance, never a frame): the demo film
@@ -1512,10 +1547,14 @@ impl HomeScreen {
     }
 
     fn slide_offsets(&self) -> Option<(f32, f32)> {
+        self.slide_offsets_at(self.hero_slide.pos)
+    }
+
+    fn slide_offsets_at(&self, pos: f32) -> Option<(f32, f32)> {
         self.outgoing.as_ref()?;
         Some((
-            -self.hero_dir * self.hero_slide.pos * SCR_W,
-            self.hero_dir * (1.0 - self.hero_slide.pos) * SCR_W,
+            -self.hero_dir * pos * SCR_W,
+            self.hero_dir * (1.0 - pos) * SCR_W,
         ))
     }
 
@@ -1799,6 +1838,7 @@ impl HomeScreen {
         self.hero_flip_cd = (self.hero_flip_cd - dt).max(0.0);
         if self.outgoing.is_some() {
             self.hero_slide.step(1.0, K_SLIDE, dt);
+            self.backdrop.glass_slide.follow(self.hero_slide.pos);
             if (1.0 - self.hero_slide.pos).abs() * SCR_W < HERO_SLIDE_REST_PX {
                 self.hero_slide.jump(1.0);
                 self.outgoing = None;
@@ -2247,7 +2287,14 @@ impl HomeScreen {
             self.carousel.as_ref(),
             self.snap.pos,
         );
-        plx_ui::profile::phase("hm.backdrop", || self.backdrop.draw(p, &env, slide, self.dive_rests()));
+        // Source walks (the discovery walk and each glass replay) see the slide at the position the
+        // chrome's glass last followed it to; the visible walk draws the live one.
+        let backdrop_slide = if plx_ui::frame::backdrop::source_walk() {
+            self.slide_offsets_at(self.backdrop.glass_slide.held)
+        } else {
+            slide
+        };
+        plx_ui::profile::phase("hm.backdrop", || self.backdrop.draw(p, &env, backdrop_slide, self.dive_rests()));
         if env.hero_a > 0.01 {
             plx_ui::profile::phase("hm.hero", || {
                 self.draw_hero(

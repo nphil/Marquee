@@ -859,6 +859,29 @@ fn the_grid_end_of_the_dive_is_the_focused_tiles_ground() {
 }
 
 #[test]
+fn the_glass_follows_a_hero_slide_every_third_frame_and_never_lags_more_than_two() {
+    let mut glass = GlassSlide::default();
+    glass.restart(0.0);
+    assert_eq!(glass.held, 0.0, "the first frame of a slide is exact");
+    let mut refreshed = 0;
+    let mut last = glass.held;
+    for frame in 1..=30 {
+        let pos = frame as f32 / 30.0;
+        glass.follow(pos);
+        if glass.held != last {
+            refreshed += 1;
+            assert_eq!(glass.held, pos, "a refresh lands on the live position");
+            last = glass.held;
+        }
+        assert!(pos - glass.held <= 2.0 / 30.0 + f32::EPSILON, "frame {frame}: held {} vs live {pos}", glass.held);
+    }
+    assert_eq!(refreshed, 10, "30 slide frames re-key the glass 10 times");
+    glass.restart(0.0);
+    glass.follow(0.5);
+    assert_eq!(glass.held, 0.0, "a new slide starts from its own first frame, not the last one's rest");
+}
+
+#[test]
 fn prefetch_order_wraps_and_never_warms_the_page_on_screen() {
     let mut out = [0 as i32; 2 * HERO_PREFETCH];
     assert_eq!(

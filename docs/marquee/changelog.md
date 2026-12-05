@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- Home: turning the hero page no longer slows every frame of its slide. The blurred header re-took its picture on every frame while the art slid under it (nine in ten frames in the simulator); it now follows the slide every third frame, which a blur that wide does not show. Not yet checked on the TV.
+
 ## 0.15.0
 
 - The library updates itself as soon as Plex has an item: a film or episode that finishes importing appears in Home, Movies, TV Shows and the library grids within a few seconds, a Discover poster turns Available, and an open Discover title page becomes the library page with Play, all without reopening anything. After the app was in the background, what was added meanwhile appears on return. A "Ready to watch" launch from LumaTV opens the title over whatever was open (Back returns to it): the library item for its key, otherwise the title's library or Discover page. Not yet checked on the TV.
