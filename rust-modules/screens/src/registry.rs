@@ -563,6 +563,8 @@ pub enum HomeReq {
     FoldToHero,
     Account,
     Tab(HomeTab),
+    /// The Refine or Moods panel's choice on Home: the app opens the libraries narrowed by it.
+    Find(find::FindFilter),
 }
 
 /// Stable top-strip destinations; availability changes presentation, never identity.
@@ -1709,6 +1711,9 @@ pub enum AppMsg {
     LibrarySelect(plx_data::stores::browse::SectionAddress),
     /// The Refine or Moods panel changed what the page behind it filters by.
     FindApply(find::FindFilter),
+    /// Home's panel choice, delivered to the library page it opened: the filter follows the
+    /// Movies and Shows tabs and "More to download" lists films and shows.
+    FindHome(find::FindFilter),
     DetailRestore {
         spot: plx_data::metadata::Spot,
         episode: Option<String>,

@@ -347,6 +347,8 @@ pub struct LibraryScreen {
     more_shelf: plx_ui::cards::Shelf,
     /// The library's Unwatched switch as the last sync saw it: Hide watched, on the Refine dot.
     hiding: bool,
+    /// The filter came from Home: it follows the page across the Movies and Shows tabs.
+    home_find: bool,
 }
 
 impl LibraryScreen {
@@ -384,7 +386,7 @@ impl LibraryScreen {
             clock: Default::default(),
             plaintext_alert: super::plaintext_question::PlaintextAlert::new(PLAINTEXT_GROUP, PLAINTEXT_CANCEL, PLAINTEXT_CONNECT),
             hold_hint: plx_ui::hold_hint::HoldHint::new(),
-            find: Default::default(), more: Default::default(), hiding: false,
+            find: Default::default(), more: Default::default(), hiding: false, home_find: false,
             more_shelf: plx_ui::cards::Shelf::new(entry, more::STYLE),
         }
     }
@@ -1385,6 +1387,7 @@ impl LibraryScreen {
             }
             ScreenEvent::App(AppMsg::Library(command)) => return self.command(*command, cx, fx),
             ScreenEvent::App(AppMsg::FindApply(filter)) => self.apply_find(filter.clone(), cx, fx),
+            ScreenEvent::App(AppMsg::FindHome(filter)) => self.apply_find_home(filter.clone(), cx, fx),
             ScreenEvent::App(AppMsg::LibraryEdit { target, edit }) => {
                 use plx_data::stores::browse::QueryEdit;
                 if Some(target.epoch) != self.epoch { return Handled::No; }

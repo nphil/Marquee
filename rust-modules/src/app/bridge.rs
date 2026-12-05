@@ -464,6 +464,8 @@ pub(crate) struct Bridge {
     strip: plx_ui::widgets::StripRender,
     home_commands: std::collections::VecDeque<HomeCmd>,
     library_commands: std::collections::VecDeque<plx_screens::registry::LibraryCmd>,
+    /// Home's Refine or Moods choice, handed to the library page it opened once that page mounts.
+    pub(crate) find_home: Option<plx_screens::registry::find::FindFilter>,
     library_pages: Option<(u32, LibraryViews)>,
     library_page_visit: Option<LibraryPageVisit>,
     consent: ConsentMachine,
@@ -714,6 +716,7 @@ impl Bridge {
             strip: plx_ui::widgets::StripRender::new(),
             home_commands: std::collections::VecDeque::new(),
             library_commands: std::collections::VecDeque::new(),
+            find_home: None,
             library_pages: None,
             library_page_visit: None,
             consent: ConsentMachine::from_initial(consent),
@@ -938,6 +941,10 @@ impl Bridge {
     fn deliver_library_commands(&mut self, d: &mut Dispatcher<AppHost>) {
         if d.nav.top_page().is_none_or(|page| page.arg != AppArg::Library || page.inst.is_none()) { return; }
         while let Some(command) = self.library_commands.pop_front() { Self::library_command(d, command); }
+        if let (Some(filter), Some(instance)) = (self.find_home.take(), d.nav.top_page().and_then(|page| page.inst.as_ref().map(|i| i.id))) {
+            d.emit(MachineId::Nav, Fx::Deliver(MachineId::Instance(instance),
+                Delivery::Screen(ScreenEvent::App(AppMsg::FindHome(filter)))));
+        }
     }
 
     fn library_identity(section: &plx_data::stores::browse::SectionView) -> Option<(&'static str, i64)> {

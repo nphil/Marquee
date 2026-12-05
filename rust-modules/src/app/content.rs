@@ -714,6 +714,15 @@ fn home_requests(app: &mut App, now: u32) {
         match request {
             HomeReq::FoldToHero => fold_to_hero(&mut app.pages, source, entry),
             HomeReq::Account => chip_activate(&mut app.pages),
+            HomeReq::Find(filter) => {
+                // Movies first, Shows when the profile has no Movies tab; the filter follows the
+                // other tab once the page is up.
+                let tab = [HomeTab::Movies, HomeTab::Shows].into_iter()
+                    .find(|tab| home_tab_available(app.bridge.browse_directory(), *tab));
+                let Some(tab) = tab else { continue };
+                bridge::nav_tab(&mut app.pages, &mut app.bridge, tab, None, Some(ret));
+                app.bridge.find_home = Some(filter);
+            }
             HomeReq::Tab(tab) => {
                 // A pointer may name the last presented map after favourites changed. The
                 // stable key must not resurrect a destination the current strip withdrew.

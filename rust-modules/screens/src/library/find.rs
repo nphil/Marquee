@@ -18,7 +18,7 @@ impl LibraryScreen {
     }
 
     fn find_scope(&self) -> FindScope {
-        if self.kind == SecKind::Show { FindScope::Shows } else { FindScope::Movies }
+        if self.home_find { FindScope::Home } else if self.kind == SecKind::Show { FindScope::Shows } else { FindScope::Movies }
     }
 
     /// The document height the "More to download" block adds for a grid of `rows`: the block is
@@ -56,8 +56,15 @@ impl LibraryScreen {
         filter.hide_watched = false;
         let refine = filter.refine();
         self.find = filter;
+        self.home_find &= !self.find.is_empty();
         self.send_refine(refine, Some(unwatched), cx);
         self.more.set(&self.find, self.find_scope(), fx);
+    }
+
+    /// Home's choice: it follows the page to the other tab and "More to download" reads both kinds.
+    pub(super) fn apply_find_home<H: LibraryLike>(&mut self, filter: FindFilter, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        self.home_find = !filter.is_empty();
+        self.apply_find(filter, cx, fx);
     }
 
     /// Queue `refine` for the library on view, the way a Sort pick is: one reload under the fade.
@@ -77,7 +84,7 @@ impl LibraryScreen {
 
     /// Another library of the same tab takes the filter with it; another tab starts clean.
     pub(super) fn carry_find<H: LibraryLike>(&mut self, target: &SectionTarget, fx: &mut Effects<'_, H>) {
-        if target.kind != self.kind && !self.find.is_empty() {
+        if target.kind != self.kind && !self.find.is_empty() && !self.home_find {
             self.find = FindFilter::default();
             self.more.set(&self.find, self.find_scope(), fx);
         }
