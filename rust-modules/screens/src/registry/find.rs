@@ -2,6 +2,7 @@
 //! that sets it: the filter itself, the themes it lists without typing, and the ready-made moods.
 use plx_machine::machine::InstanceId;
 use plx_platform::i18n::msg;
+use plx_plex::plex::refine::Refine;
 use plx_plex::plex::seerr::{Browse, Keyword};
 
 /// Which tab's list a filter narrows; the panel words its genres and moods after it.
@@ -44,7 +45,7 @@ impl FindFilter {
     pub fn count(&self) -> usize {
         let b = &self.browse;
         [
-            b.genre.is_some(),
+            b.genre.is_some() || self.genre_name.is_some(),
             b.from.is_some() || b.to.is_some(),
             !b.keywords.is_empty(),
             b.language.is_some(),
@@ -69,8 +70,52 @@ impl FindFilter {
     pub fn of_mood(n: usize, tv: bool) -> Option<Self> {
         let mood = MOODS.get(n)?;
         let browse = Browse { genre: mood.genre.filter(|_| !tv), keywords: vec![mood.theme], ..Browse::default() };
-        Some(Self { browse, themes: vec![Keyword { id: mood.theme, name: (mood.theme_name)().to_owned() }], ..Self::default() })
+        let genre_name = mood.genre.and_then(genre_english).map(str::to_owned);
+        Some(Self { browse, genre_name, themes: vec![Keyword { id: mood.theme, name: (mood.theme_name)().to_owned() }], ..Self::default() })
     }
+
+    /// What a library listing can follow of this filter: the library matches by genre name, years,
+    /// score, length and audio language. A theme matches nothing there, so a filter whose only
+    /// subject is a theme lists no owned title (`Refine::unmatched`) instead of every one.
+    pub fn refine(&self) -> Refine {
+        let b = &self.browse;
+        Refine {
+            genre: self.genre_name.clone(),
+            from: b.from,
+            to: b.to,
+            rating_tenths: b.min_score,
+            runtime_min: b.runtime_min,
+            runtime_max: b.runtime_max,
+            language: b.language.filter(|code| *code != "all").map(str::to_owned),
+            unmatched: !b.keywords.is_empty() && self.genre_name.is_none(),
+        }
+    }
+}
+
+/// TMDB's film genre names, which the library's own genres share (the server's metadata agent
+/// takes them from TMDB), for the genre of a mood.
+pub fn genre_english(id: u32) -> Option<&'static str> {
+    Some(match id {
+        28 => "Action",
+        12 => "Adventure",
+        16 => "Animation",
+        35 => "Comedy",
+        80 => "Crime",
+        99 => "Documentary",
+        18 => "Drama",
+        10751 => "Family",
+        14 => "Fantasy",
+        36 => "History",
+        27 => "Horror",
+        10402 => "Music",
+        9648 => "Mystery",
+        10749 => "Romance",
+        878 => "Science Fiction",
+        53 => "Thriller",
+        10752 => "War",
+        37 => "Western",
+        _ => return None,
+    })
 }
 
 /// What opens the panel: the page it filters, which glyph, what is set now.
@@ -97,7 +142,7 @@ impl plx_machine::machine::LogicalState for FindMenuArg {
             .u32(u32::from(b.min_score.unwrap_or(0))).bool(b.all_films).bool(b.tv)
             .u32(u32::from(b.floors.imdb.unwrap_or(0))).u32(u32::from(b.floors.tomatoes.unwrap_or(0)))
             .u32(u32::from(b.floors.metacritic.unwrap_or(0)))
-            .str(b.language.unwrap_or(""))
+            .str(b.language.unwrap_or("")).str(self.filter.genre_name.as_deref().unwrap_or(""))
             .bool(self.filter.hide_watched).bool(self.history_unavailable);
     }
     fn probe(&self, out: &mut String) {

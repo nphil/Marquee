@@ -687,6 +687,8 @@ pub enum QueryEdit {
     Sort { key: String, desc: bool },
     Unwatched(bool),
     Genre(Option<String>),
+    /// The Refine panel's genre-by-name, years, rating, length and language, with its Unwatched switch (`None`: leave the switch and a saved genre as they are).
+    Refine { refine: plx_plex::plex::refine::Refine, unwatched: Option<bool> },
     LibraryType(LibraryType),
 }
 

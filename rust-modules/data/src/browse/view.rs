@@ -38,6 +38,7 @@ struct ListingData {
     sort_idx: usize,
     sort_desc: bool,
     genre: Option<Arc<GenreEntry>>,
+    refine: Arc<plx_plex::plex::refine::Refine>,
     unwatched: bool,
     membership_stale: bool,
     relist: bool,
@@ -218,6 +219,7 @@ impl ListingSnapshot {
                 sort_idx: 0,
                 sort_desc: false,
                 genre: None,
+                refine: Arc::default(),
                 unwatched: false,
                 membership_stale: false,
                 relist: false,
@@ -320,6 +322,11 @@ impl<'a> ListingView<'a> {
     /// section keeps the switch for when its own type is listed again.
     pub fn unwatched(self) -> bool {
         self.0.data.as_ref().is_some_and(|s| s.unwatched && s.library_type.filters())
+    }
+    /// The Refine panel's narrowing AS APPLIED: `None` while a type the filters do not apply to is listed.
+    pub fn refine(self) -> Option<&'a plx_plex::plex::refine::Refine> {
+        let data = self.0.data.as_ref()?;
+        data.library_type.filters().then_some(&*data.refine)
     }
     /// A read-back changed a row this listing's query depends on, so the server would now list
     /// something else. Cleared by the re-query ([`crate::stores::browse::LibraryWork::Requery`]).
@@ -427,6 +434,7 @@ impl super::BrowseState {
                     sort_idx: state.sort_idx,
                     sort_desc: state.sort_desc,
                     genre: state.genre.clone(),
+                    refine: state.refine.clone(),
                     unwatched: state.unwatched,
                     membership_stale: state.membership_stale,
                     relist: state.relist,

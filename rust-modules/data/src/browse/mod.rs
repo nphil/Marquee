@@ -609,6 +609,9 @@ struct SecState {
     sort_desc: bool,
     unwatched: bool,
     genre: Option<Arc<GenreEntry>>,
+    /// The Refine panel's narrowing, session-only: it follows the view's own genre and Unwatched
+    /// terms into every read of the listing, and is part of what a letters count describes.
+    refine: Arc<plx_plex::plex::refine::Refine>,
     // menus (kept across re-queries)
     sorts: Arc<Vec<SortEntry>>,
     genres: Arc<Vec<GenreEntry>>,
@@ -958,6 +961,7 @@ impl Default for SecState {
             sort_desc: false,
             unwatched: false,
             genre: None,
+            refine: Arc::default(),
             sorts: Arc::default(),
             genres: Arc::default(),
             genres_done: false,
@@ -1037,6 +1041,8 @@ impl SecState {
         if let Some(genre) = &self.genre {
             filters.push(("genre".into(), genre.id.clone()));
         }
+        let show = section_kind == SecKind::Show;
+        filters.extend(self.refine.terms(show));
         filters
     }
 }
@@ -1526,6 +1532,26 @@ impl BrowseState {
         state.unwatched = on;
         self.requery();
         true
+    }
+    /// The Refine panel's whole narrowing: one re-query. An explicit apply (`unwatched` is `Some`) also
+    /// sets the Unwatched switch and drops a genre saved from an earlier view, which Refine now names
+    /// itself; `None` carries a filter into another library and touches nothing else. Returns whether
+    /// the view's own Unwatched switch and its saved genre changed, for the saved view.
+    fn set_refine(&mut self, refine: plx_plex::plex::refine::Refine, unwatched: Option<bool>) -> Option<(bool, bool)> {
+        let current = self.cur();
+        let state = self.states.get_mut(current)?;
+        let explicit = unwatched.is_some();
+        let unwatched = unwatched.unwrap_or(state.unwatched);
+        let moved = (state.unwatched != unwatched, explicit && state.genre.is_some());
+        if *state.refine != refine || moved != (false, false) {
+            state.refine = Arc::new(refine);
+            state.unwatched = unwatched;
+            if explicit {
+                state.genre = None;
+            }
+            self.requery();
+        }
+        Some(moved)
     }
     fn set_library_type(&mut self, library_type: LibraryType) -> bool {
         let current = self.cur();
@@ -2119,6 +2145,18 @@ impl BrowseState {
                         }
                         landed
                     }
+                    Some(QueryEdit::Refine { refine, unwatched }) => match self.set_refine(refine, unwatched) {
+                        Some((switched, cleared)) => {
+                            if switched {
+                                self.note_view_choice(index, ViewField::Unwatched);
+                            }
+                            if cleared {
+                                self.note_view_choice(index, ViewField::Genre);
+                            }
+                            true
+                        }
+                        None => false,
+                    },
                     Some(QueryEdit::LibraryType(library_type)) => {
                         let before = self.cur_state().map(|state| state.library_type);
                         let landed = self.set_library_type(library_type);

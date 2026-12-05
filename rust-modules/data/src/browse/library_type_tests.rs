@@ -154,6 +154,26 @@ mod tests {
         assert_eq!(state.states[0].query_filters(SecKind::Movie), vec![("unwatched".into(), "1".into())]);
     }
 
+    /// Refine's terms reach the listing's query and the letters key, replace a saved genre, and are
+    /// not applied to a type the filters do not cover.
+    #[test]
+    fn refine_narrows_the_query_and_moves_the_letters_key() {
+        let _guard = plx_base::testlock::serial();
+        let mut state = BrowseState::default();
+        seed_two_source_table_for_owner_test(&mut state);
+        state.set_cur(0);
+        let before = state.states[0].letters_key();
+        state.states[0].genre = Some(Arc::new(GenreEntry { id: "7".into(), title: "Drama".into() }));
+        let refine = plx_plex::plex::refine::Refine { genre: Some("Comedy".into()), from: Some(2000), ..Default::default() };
+        assert_eq!(state.set_refine(refine, Some(true)), Some((true, true)));
+        assert_eq!(state.states[0].query_filters(SecKind::Movie), vec![
+            ("unwatched".into(), "1".into()), ("genre".into(), "Comedy".into()), ("year>".into(), "2000".into())]);
+        assert_ne!(state.states[0].letters_key(), before, "the rail's counts are of the refined listing");
+        assert_eq!(state.listing_snapshot().view().refine().map(|r| r.count()), Some(2));
+        assert_eq!(state.set_refine(plx_plex::plex::refine::Refine::default(), Some(false)), Some((true, false)));
+        assert_eq!(state.states[0].letters_key().genre, None);
+    }
+
     /// **Design A: a movie library lists its collections from the TYPE menu.** The listing asks
     /// for `type=18` (and `firstCharacter?type=18` for its letters, via `plex_type`), sends neither
     /// filter — a collection has no watch state or genre — and shows neither as applied. Unwatched

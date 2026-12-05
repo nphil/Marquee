@@ -1,4 +1,6 @@
 {
   "find.filtered_clear": "Filtrado · Borrar",
-  "find.more_to_download": "Más para descargar"
+  "find.more_to_download": "Más para descargar",
+  "find.library_note": "Género, años, puntuación, duración e idioma también acotan tu biblioteca. Los temas y las fuentes de puntuación solo acotan Más para descargar.",
+  "find.nothing_owned": "Nada en tu biblioteca coincide."
 }

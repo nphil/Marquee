@@ -1,4 +1,6 @@
 {
   "find.filtered_clear": "Przefiltrowano · Wyczyść",
-  "find.more_to_download": "Więcej do pobrania"
+  "find.more_to_download": "Więcej do pobrania",
+  "find.library_note": "Gatunek, lata, ocena, długość i język zawężają także Twoją bibliotekę. Motywy i źródła ocen zawężają tylko Więcej do pobrania.",
+  "find.nothing_owned": "Nic w Twojej bibliotece nie pasuje."
 }

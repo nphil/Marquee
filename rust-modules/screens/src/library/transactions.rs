@@ -37,6 +37,8 @@ pub(super) enum GridAction {
     Unwatched { desired: bool },
     Genre { id: Option<String> },
     LibraryType(plx_data::browse::LibraryType),
+    /// The Refine panel's narrowing; `unwatched` is `None` when a filter is carried to another library.
+    Refine { refine: plx_plex::plex::refine::Refine, unwatched: Option<bool> },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -78,7 +80,7 @@ impl PendingTransactions {
     }
 }
 
-pub(super) const SHAPE: &str = "PendingTransactions{section:Option<{epoch:u32,index:u32,identity:{sid:u32,key:u64},kind:u32}>,grid:Option<{target:{epoch:u32,sid:u32,section:u64,query:u32},action:Sort{key:str,desc:bool}|Unwatched{desired:bool}|Genre{id:Option<str>}|LibraryType{code:u32}}>}";
+pub(super) const SHAPE: &str = "PendingTransactions{section:Option<{epoch:u32,index:u32,identity:{sid:u32,key:u64},kind:u32}>,grid:Option<{target:{epoch:u32,sid:u32,section:u64,query:u32},action:Sort{key:str,desc:bool}|Unwatched{desired:bool}|Genre{id:Option<str>}|LibraryType{code:u32}|Refine{refine:str,unwatched:Option<bool>}}>}";
 
 impl plx_machine::machine::LogicalState for PendingTransactions {
     fn write(&self, c: &mut plx_machine::machine::Canon) {
@@ -97,6 +99,7 @@ impl plx_machine::machine::LogicalState for PendingTransactions {
                 GridAction::Unwatched { desired } => { c.u32(1).bool(*desired); }
                 GridAction::Genre { id } => { c.u32(2).option(id.as_deref(), |c, id| { c.str(id); }); }
                 GridAction::LibraryType(kind) => { c.u32(3).u32(kind.code()); }
+                GridAction::Refine { refine, unwatched } => { c.u32(4).str(&format!("{refine:?}")).option(unwatched.as_ref(), |c, on| { c.bool(*on); }); }
             }
         });
     }

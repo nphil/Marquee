@@ -125,6 +125,9 @@ pub enum RequestsCmd {
         gen: u32,
         reply: std::sync::mpsc::Sender<RequestsReply>,
     },
+    /// The Plex server whose photo proxy fetches Seerr posters, for a page that lists Seerr titles
+    /// without opening the whole Requests page.
+    Art { reply: std::sync::mpsc::Sender<RequestsReply> },
     /// The movie or show genres Seerr offers.
     Genres { kind: plx_plex::plex::seerr::Kind, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// Whether MDBList is switched on and working, and the lists the viewer follows: asked when the
@@ -224,6 +227,8 @@ pub enum RequestsReply {
         page: u32,
         result: Result<plx_plex::plex::seerr::BrowsePage, plx_plex::plex::seerr::SeerrError>,
     },
+    /// The server `RequestsCmd::Art` asked for.
+    Art(Option<plx_plex::plex::ServerId>),
     Genres(Result<Vec<plx_plex::plex::seerr::Genre>, plx_plex::plex::seerr::SeerrError>),
     Mdblist(plx_plex::plex::mdblist::Setup),
     /// The page of the MDBList list `key` that starts at entry `skip`.

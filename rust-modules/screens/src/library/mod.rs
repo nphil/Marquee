@@ -17,6 +17,7 @@ mod collections_page;
 mod header;
 mod toolbar;
 mod status;
+mod find;
 pub mod menu;
 #[cfg(test)]
 mod tests;
@@ -337,6 +338,13 @@ pub struct LibraryScreen {
     /// The standing "Hold OK for options" hint over a card (`plx_ui::hold_hint`, once per
     /// install). Paint-only: not hashed, not in the shape.
     hold_hint: plx_ui::hold_hint::HoldHint,
+    /// What the bar's Refine and Moods narrowed this tab by (themes and all), and the Seerr titles
+    /// the library lacks that match it. Session-only, so not canon: the grid it narrows is the
+    /// store's, and the "More to download" cards are a projection of Seerr's answer.
+    find: crate::registry::find::FindFilter,
+    more: crate::find_more::FindMore,
+    /// The library's Unwatched switch as the last sync saw it: Hide watched, on the Refine dot.
+    hiding: bool,
 }
 
 impl LibraryScreen {
@@ -374,6 +382,7 @@ impl LibraryScreen {
             clock: Default::default(),
             plaintext_alert: super::plaintext_question::PlaintextAlert::new(PLAINTEXT_GROUP, PLAINTEXT_CANCEL, PLAINTEXT_CONNECT),
             hold_hint: plx_ui::hold_hint::HoldHint::new(),
+            find: Default::default(), more: Default::default(), hiding: false,
         }
     }
 
@@ -545,6 +554,7 @@ impl LibraryScreen {
     fn sync<H: LibraryLike>(&mut self, cx: &Cx<'_, H>) {
         let listing = H::listing(cx);
         self.listed = listing.library_type();
+        self.hiding = listing.unwatched();
         self.layout = self.layout.with_episodes(self.listed == plx_data::browse::LibraryType::Episodes);
         let directory = H::directory(cx);
         let identity = listing.id().map(|id| LibrarySectionIdentity { sid: id.sid, key: id.section });
@@ -944,6 +954,7 @@ impl LibraryScreen {
     /// the plate lands on the new name at once and focus stays on the name that was pressed.
     fn switch_library<H: LibraryLike>(&mut self, target: SectionTarget, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         self.save_cursor(cx, fx);
+        self.carry_find(&target, fx);
         self.pending.request_section(target);
         self.switched = true;
         self.enter_remembered = true;
@@ -1075,7 +1086,13 @@ impl LibraryScreen {
             fx.push(Fx::App(AppFx::Library(req)));
             return Handled::Yes;
         }
-        use plx_ui::widgets::{TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOVIES, TAB_KEY_REQUESTS, TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST};
+        use plx_ui::widgets::{TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOODS, TAB_KEY_MOVIES, TAB_KEY_REFINE, TAB_KEY_REQUESTS, TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST};
+        use crate::registry::find::FindPane;
+        match elem {
+            TAB_KEY_REFINE => return self.open_find(FindPane::Refine, cx, fx),
+            TAB_KEY_MOODS => return self.open_find(FindPane::Moods, cx, fx),
+            _ => {}
+        }
         let req = match elem {
             TAB_KEY_HOME => Some(LibraryReq::Tab(HomeTab::Home)),
             TAB_KEY_MOVIES => Some(LibraryReq::Tab(HomeTab::Movies)),
@@ -1126,6 +1143,7 @@ impl LibraryScreen {
             GridAction::Unwatched { desired } => plx_data::stores::browse::QueryEdit::Unwatched(desired),
             GridAction::Genre { id } => plx_data::stores::browse::QueryEdit::Genre(id),
             GridAction::LibraryType(kind) => plx_data::stores::browse::QueryEdit::LibraryType(kind),
+            GridAction::Refine { refine, unwatched } => plx_data::stores::browse::QueryEdit::Refine { refine, unwatched },
         }));
         if let Some(target) = selected {
             let query = query.filter(|(address, _)| *address == target).map(|(_, edit)| edit);
@@ -1260,6 +1278,7 @@ impl LibraryScreen {
     /// top of the page to the header, the header to the bar, the bar to Home. The Collections page,
     /// pushed over the Library, pops to it from the top of its grid, the header or the bar.
     fn back<H: LibraryLike>(&mut self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
+        if self.clear_find(cx, fx) { return Handled::Yes; }
         let cancelled = self.page_fade.cancel() | self.grid_fade.cancel();
         if cancelled {
             self.pending.cancel();
@@ -1354,6 +1373,7 @@ impl LibraryScreen {
                 self.flush(fx);
             }
             ScreenEvent::App(AppMsg::Library(command)) => return self.command(*command, cx, fx),
+            ScreenEvent::App(AppMsg::FindApply(filter)) => self.apply_find(filter.clone(), cx, fx),
             ScreenEvent::App(AppMsg::LibraryEdit { target, edit }) => {
                 use plx_data::stores::browse::QueryEdit;
                 if Some(target.epoch) != self.epoch { return Handled::No; }
@@ -1365,6 +1385,7 @@ impl LibraryScreen {
                     QueryEdit::Unwatched(desired) => GridAction::Unwatched { desired: *desired },
                     QueryEdit::Genre(id) => GridAction::Genre { id: id.clone() },
                     QueryEdit::LibraryType(kind) => GridAction::LibraryType(*kind),
+                    QueryEdit::Refine { refine, unwatched } => GridAction::Refine { refine: refine.clone(), unwatched: *unwatched },
                 };
                 if matches!(&action, GridAction::Unwatched { desired } if *desired == H::listing(cx).unwatched())
                     && self.pending.section().is_none() && self.address(cx) == Some(target)
@@ -1433,6 +1454,7 @@ impl LibraryScreen {
                     fx.invalidate(Provenance::Landing(fx.from()));
                 }
                 self.plaintext_alert.update(tick.dt());
+                if self.more.tick(fx) { fx.invalidate(Provenance::Landing(fx.from())); }
                 if self.grid_reset_pending {
                     if let Some(elem) = self.pair.detail.elem_for(cx, &mut self.keys, 0, self.layout.cols()) {
                         fx.remember(self.pair.groups_config().detail, elem);
@@ -1712,6 +1734,7 @@ impl<H: LibraryLike> Screen<H> for LibraryScreen {
     fn chrome_tuck(&self) -> f32 { self.handoff.tuck() }
     fn state(&self) -> &dyn LogicalState { self }
     fn crumb(&self, _: &Cx<'_, H>) -> Option<Cow<'_, str>> { None }
+    fn find(&self) -> Option<usize> { self.takes_find().then(|| self.find_count()) }
     fn prepare(&mut self, b: &mut Budget, cx: &Cx<'_, H>) { self.pair.prepare(b, cx); }
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, H>) { self.draw_page(f); }
     fn render(&self) -> RenderStrategy { RenderStrategy::Page }

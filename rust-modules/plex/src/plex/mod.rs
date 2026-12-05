@@ -60,6 +60,8 @@ pub mod seerr;
 pub mod seerr_cache;
 /// Titles the library holds that Seerr has not caught up with, from the server's own feed.
 pub mod owned;
+/// What the Refine panel asks of a library listing, as the server's media-query terms.
+pub mod refine;
 /// MDBList's HTTP API (Settings > Integrations > MDBList): the IMDb, Rotten Tomatoes and Metacritic
 /// scores of a title, and the lists a viewer follows. A third-party service reached with the key the
 /// viewer typed.

@@ -3,7 +3,7 @@
 use super::value::{Built, Value};
 use super::FindScreen;
 use crate::registry::find::{theme_count, theme_name, mood_of_family, FAMILIES, MOODS};
-use crate::registry::find::FindFilter;
+use crate::registry::find::{FindFilter, FindScope};
 use crate::registry::{AppFx, ContentLike, RequestsCmd};
 use plx_machine::machine::{Effects, Fx, Handled, NavOp};
 use plx_platform::i18n::msg;
@@ -277,7 +277,7 @@ fn valued(label: &str, value: Option<String>, any: Option<&str>, server: bool) -
 
 impl FindScreen {
     fn genre_name(&self) -> Option<&str> {
-        let id = self.filter.browse.genre?;
+        let Some(id) = self.filter.browse.genre else { return self.filter.genre_name.as_deref() };
         match &self.genres {
             Genres::Loaded(list) => list.iter().find(|g| g.id == id).map(|g| g.name.as_str()),
             _ => self.filter.genre_name.as_deref(),
@@ -347,6 +347,9 @@ impl FindScreen {
                 } else if let Some(fault) = self.mdblist.fault.filter(|_| self.mdblist.ready && !self.arg.scope.tv()) {
                     out.note(fault_note(fault));
                 }
+                if self.arg.scope != FindScope::Discover {
+                    out.note(msg::find_library_note());
+                }
                 out.section("");
                 let mut watched = Line::new(msg::requests_filter_watched()).toggle(self.filter.hide_watched);
                 if self.arg.history_unavailable {
@@ -375,11 +378,11 @@ impl FindScreen {
             }
             Pane::Genre => {
                 out.section("");
-                out.line(Line::new(msg::requests_filter_any_genre()).checked(b.genre.is_none()), Value::Genre(None));
+                out.line(Line::new(msg::requests_filter_any_genre()).checked(b.genre.is_none() && self.filter.genre_name.is_none()), Value::Genre(None));
                 match &self.genres {
                     Genres::Loaded(list) => {
                         for g in list {
-                            out.line(Line::new(&g.name).server_label().checked(b.genre == Some(g.id)), Value::Genre(Some(g.id)));
+                            out.line(Line::new(&g.name).server_label().checked(b.genre == Some(g.id) || (b.genre.is_none() && self.filter.genre_name.as_deref() == Some(g.name.as_str()))), Value::Genre(Some(g.id)));
                         }
                     }
                     Genres::Failed => out.line(Line::new(msg::requests_filter_retry()), Value::RetryGenres),

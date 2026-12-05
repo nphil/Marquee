@@ -1,4 +1,6 @@
 {
   "find.filtered_clear": "Filtrado · Limpar",
-  "find.more_to_download": "Mais para transferir"
+  "find.more_to_download": "Mais para transferir",
+  "find.library_note": "Género, anos, nota, duração e idioma também filtram a sua biblioteca. Os temas e as fontes de notas só filtram Mais para transferir.",
+  "find.nothing_owned": "Nada na sua biblioteca corresponde."
 }

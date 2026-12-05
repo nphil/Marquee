@@ -669,6 +669,7 @@ impl RequestsScreen {
             }
             RequestsReply::Keywords { .. }
             | RequestsReply::Genres(_)
+            | RequestsReply::Art(_)
             | RequestsReply::Detail { .. }
             | RequestsReply::Requested { .. }
             | RequestsReply::Stills { .. }

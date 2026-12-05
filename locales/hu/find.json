@@ -1,4 +1,6 @@
 {
   "find.filtered_clear": "Szűrve · Törlés",
-  "find.more_to_download": "Több letölthető"
+  "find.more_to_download": "Több letölthető",
+  "find.library_note": "A műfaj, az évek, az értékelés, a hossz és a nyelv a könyvtárat is szűkíti. A témák és az értékelési források csak a Több letölthető részt szűkítik.",
+  "find.nothing_owned": "A könyvtárban nincs találat."
 }

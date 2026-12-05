@@ -891,6 +891,7 @@ impl Bridge {
             }
             RequestsCmd::Request { kind, tmdb, seasons, reply } => run(SeerrJob::Request { kind, tmdb, seasons }, reply),
             RequestsCmd::Browse { filter, sort, page, gen, reply } => run(SeerrJob::Browse { filter, sort, page, gen }, reply),
+            RequestsCmd::Art { reply } => say(&reply, RequestsReply::Art(self.stores.watchlist.view().art_server())),
             RequestsCmd::Genres { kind, reply } => run(SeerrJob::Genres { kind }, reply),
             RequestsCmd::Mdblist { reply } => say(&reply, RequestsReply::Mdblist(mdblist::setup())),
             RequestsCmd::List { key, skip, reply } => run(SeerrJob::List { key, skip }, reply),

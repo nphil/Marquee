@@ -102,13 +102,19 @@ fn sensitive(family: Option<BandFamily>, unwatched: bool) -> bool {
 pub(super) const LETTERS_RETRY_STEPS: u32 = 120;
 
 impl SecState {
-    /// The terms the section's query applies now: Unwatched and the genre's tag id, both `off` while a
-    /// type the filters do not apply to is listed ([`super::LibraryType::filters`]).
-    fn applied_terms(&self) -> (bool, Option<&str>) {
+    /// The terms the section's query applies now: Unwatched and the genre's tag id, with the Refine
+    /// panel's terms behind the id, all `off` while a type the filters do not apply to is listed
+    /// ([`super::LibraryType::filters`]). Borrowed unless Refine is set.
+    fn applied_terms(&self) -> (bool, Option<std::borrow::Cow<'_, str>>) {
+        use std::borrow::Cow;
         if !self.library_type.filters() {
             return (false, None);
         }
-        (self.unwatched, self.genre.as_ref().map(|genre| genre.id.as_str()))
+        let genre = self.genre.as_ref().map(|genre| genre.id.as_str());
+        if self.refine.is_empty() {
+            return (self.unwatched, genre.map(Cow::Borrowed));
+        }
+        (self.unwatched, Some(Cow::Owned(format!("{}\u{1}{:?}", genre.unwrap_or_default(), self.refine))))
     }
 
     /// The generation a key carries: the membership's, and for a key that moves with a watch
@@ -122,7 +128,7 @@ impl SecState {
     /// The key a letters read asked NOW would carry.
     pub(super) fn letters_key(&self) -> LettersKey {
         let (unwatched, genre) = self.applied_terms();
-        LettersKey { family: None, today: None, unwatched, genre: genre.map(str::to_owned), gen: self.key_gen(unwatched) }
+        LettersKey { family: None, today: None, unwatched, genre: genre.map(std::borrow::Cow::into_owned), gen: self.key_gen(unwatched) }
     }
 
     /// The day a key for `family` is of: today for a calendar family, nothing for a fixed ladder (its
@@ -135,7 +141,7 @@ impl SecState {
     pub(super) fn bands_key(&self, family: BandFamily) -> LettersKey {
         let (unwatched, genre) = self.applied_terms();
         LettersKey {
-            family: Some(family), today: self.key_today(family), unwatched, genre: genre.map(str::to_owned),
+            family: Some(family), today: self.key_today(family), unwatched, genre: genre.map(std::borrow::Cow::into_owned),
             gen: self.key_gen(sensitive(Some(family), unwatched)),
         }
     }
@@ -147,12 +153,12 @@ impl SecState {
     pub(super) fn shown_letters(&self) -> Option<&Arc<Vec<(String, i64)>>> {
         let (unwatched, genre) = self.applied_terms();
         let gen = self.key_gen(unwatched);
-        if self.letters_for.as_ref().is_some_and(|key| key.is(None, None, unwatched, genre, gen)) {
+        if self.letters_for.as_ref().is_some_and(|key| key.is(None, None, unwatched, genre.as_deref(), gen)) {
             return Some(&self.letters);
         }
         self.letters_kept
             .as_ref()
-            .filter(|(key, _)| key.is(None, None, unwatched, genre, gen))
+            .filter(|(key, _)| key.is(None, None, unwatched, genre.as_deref(), gen))
             .map(|(_, list)| list)
     }
 
@@ -169,7 +175,7 @@ impl SecState {
         }
         let (unwatched, genre) = self.applied_terms();
         let gen = self.key_gen(unwatched);
-        !self.letters_backoff.as_ref().is_some_and(|(key, steps)| *steps > 0 && key.is(None, None, unwatched, genre, gen))
+        !self.letters_backoff.as_ref().is_some_and(|(key, steps)| *steps > 0 && key.is(None, None, unwatched, genre.as_deref(), gen))
     }
 
     /// Is a back-off counting down? The store must be stepped while it is, as for `retry_cd`.
@@ -288,7 +294,7 @@ impl SecState {
             let (unwatched, genre) = self.applied_terms();
             let (gen, today) = (self.key_gen(sensitive(Some(family), unwatched)), self.key_today(family));
             self.bands_slots()
-                .find(|(key, _)| key.is_but_for_the_day(Some(family), today, unwatched, genre, gen))
+                .find(|(key, _)| key.is_but_for_the_day(Some(family), today, unwatched, genre.as_deref(), gen))
                 .map(|(_, verdict)| verdict)
         })
     }
@@ -305,7 +311,7 @@ impl SecState {
         let gen = self.key_gen(sensitive(Some(family), unwatched));
         let today = self.key_today(family);
         self.bands_slots()
-            .find(|(key, _)| key.is(Some(family), today, unwatched, genre, gen))
+            .find(|(key, _)| key.is(Some(family), today, unwatched, genre.as_deref(), gen))
             .map(|(_, verdict)| verdict)
     }
 
@@ -335,7 +341,7 @@ impl SecState {
         let (unwatched, genre) = self.applied_terms();
         let gen = self.key_gen(sensitive(Some(family), unwatched));
         let today = self.key_today(family);
-        !self.bands_backoff.as_ref().is_some_and(|(key, steps)| *steps > 0 && key.is(Some(family), today, unwatched, genre, gen))
+        !self.bands_backoff.as_ref().is_some_and(|(key, steps)| *steps > 0 && key.is(Some(family), today, unwatched, genre.as_deref(), gen))
     }
 
     /// Is a bands back-off counting down? The store must be stepped while it is.
