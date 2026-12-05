@@ -9,6 +9,7 @@
 //! or changed, so a page reads the table only when something happened.
 use super::client::{Client, QueryBuilder};
 use super::models::Metadata;
+use super::paging::{paged_path, PageReq};
 use super::seerr::{Badge, Kind};
 use super::ServerId;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -208,11 +209,7 @@ const RECENT_READ: i64 = 40;
 /// The titles of what the server added most recently, for a foreground that missed the feed and a
 /// launch that names a title by its TMDB id. A listing that carries no external ids names nothing.
 pub fn resolve_recent(client: &Client) -> Vec<Resolved> {
-    let path = QueryBuilder::new("/library/recentlyAdded".to_string())
-        .int("includeGuids", 1)
-        .int("X-Plex-Container-Start", 0)
-        .int("X-Plex-Container-Size", RECENT_READ)
-        .build();
+    let path = paged_path("/library/recentlyAdded?includeGuids=1", PageReq::window(0, RECENT_READ));
     let Some(listing) = client.get_json(&path) else { return Vec::new() };
     let steps = listing.metadata.iter().filter(|m| key_ok(&m.rating_key)).map(|m| step(m, &m.rating_key)).collect::<Vec<_>>();
     gather(client, steps.into_iter())
