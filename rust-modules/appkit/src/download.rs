@@ -7,20 +7,14 @@ use plx_plex::plex::nzbget::{Post, PostStage};
 use plx_plex::plex::progress::{Snapshot, Stage};
 use plx_plex::plex::seerr::Kind;
 use plx_ui::icons::{self, Icon};
-use plx_ui::text_view::TextView;
-use plx_ui::consts::{MARGIN_X, SCR_H, SCR_W};
-use plx_ui::theme::{self, size, space};
+use plx_ui::consts::SCR_H;
+use plx_ui::popover::{under_or_above, PANEL_EDGE};
+use plx_ui::table::{Row, Section, TableView};
+use plx_ui::theme::{self, size};
 use plx_ui::underlay::UnderlayField;
 use plx_ui::widgets::{self, panel_ground, Button, ControlGround, ControlStyle, Ground};
 use plx_ui::{Env, Painter, Rect, View};
 use std::ffi::CStr;
-
-/// The details sheet (and the Refine sheet beside it): a side panel at the right margin, from under
-/// the strip to the bottom margin.
-pub const SHEET_W: f32 = 860.0;
-pub const SHEET_X: f32 = SCR_W - MARGIN_X - SHEET_W;
-pub const SHEET_Y: f32 = 154.0;
-pub const SHEET_BOTTOM: f32 = SCR_H - 64.0;
 
 /// How the Download pill is tinted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,17 +168,6 @@ pub enum Line {
     Season(String, String),
 }
 
-impl Line {
-    fn height(&self) -> f32 {
-        match self {
-            Line::Head(_) => 56.0,
-            Line::Soft(_) | Line::Row(..) | Line::Step { .. } | Line::Season(..) => 44.0,
-            Line::Section(_) => 64.0,
-            Line::Warn(_) => 84.0,
-        }
-    }
-}
-
 fn post_word(stage: PostStage) -> &'static str {
     // placeholder-exempt: NZBGet's own Loading post-processing stage (reading par2 files), not a wait for data
     match stage {
@@ -298,76 +281,109 @@ pub fn lines(snap: &Snapshot, kind: Kind) -> Vec<Line> {
     out
 }
 
-/// Inside the panel: the padding at each side, the title band, and the rows' viewport.
-pub(crate) const PAD: f32 = 40.0;
-pub(crate) const BAND: f32 = 88.0;
-pub(crate) const PANEL_RAD: f32 = 20.0;
-/// How far one UP or DOWN moves the rows.
-const STEP: f32 = 132.0;
-/// Presses this soon after opening are the opening press itself, still arriving.
+/// A press this soon after opening is the opening press itself, still arriving.
 pub(crate) const OPEN_GUARD_MS: u32 = 300;
-/// Per second, the share of the way to the new scroll the rows close.
-const SCROLL_FOLLOW: f32 = 14.0;
+/// The corner radius every popover panel of the app wears.
+pub(crate) const PANEL_RAD: f32 = 20.0;
 
-fn view_h() -> f32 { SHEET_BOTTOM - SHEET_Y - BAND - space::LG }
-
-pub fn content_h(lines: &[Line]) -> f32 { lines.iter().map(Line::height).sum() }
-
-/// The details sheet's own state: open or not, how far its rows are scrolled.
-#[derive(Clone, Copy, Debug, Default)]
+/// The details sheet: the library's menu rows (`TableView`) in a popover under the control that
+/// opened it. UP and DOWN move the focus pill, which scrolls the rows.
 pub struct Sheet {
     open: bool,
-    aim: f32,
-    pos: f32,
     opened_ms: u32,
+    anchor: Rect,
+    table: TableView,
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Self { open: false, opened_ms: 0, anchor: Rect::default(), table: TableView::new() }
+    }
 }
 
 impl Sheet {
     pub fn is_open(&self) -> bool { self.open }
 
-    pub fn open(&mut self, now: u32) { *self = Self { open: true, aim: 0.0, pos: 0.0, opened_ms: now }; }
+    pub fn open(&mut self, now: u32, anchor: Rect, lines: &[Line]) {
+        *self = Self { open: true, opened_ms: now, anchor, table: TableView::new() };
+        self.table.list_focused = true;
+        self.table.set_sections(sections(lines), 0, false);
+        if self.table.next_selectable(0, 0).is_none() {
+            self.table.sel = -1;
+        }
+    }
+
+    /// New figures under the viewer: the rows change, focus and scroll stay.
+    pub fn set_lines(&mut self, lines: &[Line]) {
+        let (sel, scroll) = (self.table.sel, self.table.scroll_pos());
+        self.table.restore_sections(sections(lines), Some(sel), scroll);
+    }
 
     pub fn close(&mut self) { self.open = false; }
 
     /// A press that closes the sheet, unless it is the one that opened it.
     pub fn press_closes(&self, now: u32) -> bool { self.open && now.wrapping_sub(self.opened_ms) >= OPEN_GUARD_MS }
 
-    pub fn scroll(&mut self, down: bool, lines: &[Line]) {
-        let most = (content_h(lines) - view_h()).max(0.0);
-        self.aim = (self.aim + if down { STEP } else { -STEP }).clamp(0.0, most);
-    }
-
-    /// Ease the rows to where they were sent. True while they move.
-    pub fn step(&mut self, dt: f32, lines: &[Line]) -> bool {
-        if !self.open { return false; }
-        self.aim = self.aim.min((content_h(lines) - view_h()).max(0.0));
-        if (self.pos - self.aim).abs() < 0.5 {
-            let moved = self.pos != self.aim;
-            self.pos = self.aim;
-            return moved;
+    /// One row up or down; the ends stop.
+    pub fn scroll(&mut self, down: bool) {
+        if let Some(next) = self.table.next_selectable(self.table.sel, if down { 1 } else { -1 }) {
+            self.table.sel = next;
         }
-        self.pos += (self.aim - self.pos) * (1.0 - plx_machine::motion::exp(-SCROLL_FOLLOW * dt.max(0.0)));
-        true
     }
 
-    pub fn state(&self) -> (bool, u32) { (self.open, self.pos as u32) }
-}
+    fn frame_h(&self) -> f32 {
+        self.table.measured_height().clamp(120.0, SCR_H - 2.0 * PANEL_EDGE)
+    }
 
-pub fn panel() -> Rect { Rect::new(SHEET_X, SHEET_Y, SHEET_W, SHEET_BOTTOM - SHEET_Y) }
+    /// One frame of the focus pill's and the scroll's motion. True while the sheet is up.
+    pub fn step(&mut self, dt: f32) -> bool {
+        if self.open {
+            self.table.update(dt, self.frame_h());
+        }
+        self.open
+    }
 
-fn mark_ink(mark: Mark) -> [f32; 4] {
-    match mark {
-        Mark::Done => theme::ACCENT,
-        Mark::Now => theme::TEXT_PRIMARY,
-        Mark::Todo => theme::with_a(theme::TEXT_SECONDARY, 0.5),
-        Mark::Bad => theme::DANGER,
+    pub fn state(&self) -> (bool, u32) { (self.open, self.table.sel.max(0) as u32) }
+
+    fn frame(&self, measure: &dyn Measure) -> Rect {
+        under_or_above(self.anchor, self.table.measured_width(measure), self.table.measured_height())
     }
 }
 
-pub(crate) fn text(p: Painter, s: &str, sz: i32, ink: [f32; 4], r: Rect, bold: bool, lines: usize, measure: &dyn Measure) {
-    if s.is_empty() { return; }
-    let view = TextView::new(s, sz, ink).max_lines(lines).with_measure(measure);
-    (if bold { view.bold() } else { view }).draw(p, r);
+/// The sheet's lines as table sections: a `Section` line starts one, a `Soft` line is a quiet note.
+fn sections(lines: &[Line]) -> Vec<Section> {
+    let mut out = vec![Section::new("")];
+    for line in lines {
+        let row = match line {
+            Line::Section(name) => {
+                out.push(Section::new(*name));
+                continue;
+            }
+            Line::Head(s) => Row::new(s.clone()).server_label(),
+            Line::Soft(s) => Row::note(s.clone()),
+            Line::Row(label, value) => Row::new(*label).value(value.clone()),
+            Line::Season(label, value) => Row::new(label.clone()).value(value.clone()),
+            Line::Warn(s) => Row::new(s.clone()).server_label().licon(Icon::Alert),
+            Line::Step { label, mark, when } => {
+                let icon = match mark {
+                    Mark::Done => Icon::Check,
+                    Mark::Now => Icon::Clock,
+                    Mark::Bad => Icon::Alert,
+                    Mark::Todo => Icon::Minus,
+                };
+                let row = Row::new(*label).licon(icon).dim(*mark == Mark::Todo);
+                match when {
+                    Some(when) => row.value(when.clone()),
+                    None => row,
+                }
+            }
+        };
+        if let Some(section) = out.last_mut() {
+            section.rows.push(row);
+        }
+    }
+    out.retain(|s| !s.rows.is_empty());
+    out
 }
 
 /// The dim a sheet lays over the page.
@@ -376,70 +392,12 @@ pub(crate) fn dim_page(p: Painter) {
     p.rect(Rect::new(0.0, 0.0, plx_ui::consts::SCR_W, plx_ui::consts::SCR_H), 0.0, dim, dim, 0.0);
 }
 
-/// Paint the sheet: a dim over the page, the panel, its title and the scrolled rows.
-pub fn draw(p: Painter, sheet: &Sheet, lines: &[Line], field: Option<&UnderlayField>, measure: &dyn Measure) {
+/// Paint the sheet: a dim over the page, the panel and its rows.
+pub fn draw(p: Painter, sheet: &Sheet, field: Option<&UnderlayField>, measure: &dyn Measure) {
     dim_page(p);
-    let panel = panel();
-    panel_ground(p, panel, PANEL_RAD, field, Ground::Sheet);
-    let inner = Rect::new(panel.x + PAD, panel.y, panel.w - 2.0 * PAD, panel.h);
-    text(p, msg::requests_dl_details(), size::HEADLINE, theme::TEXT_PRIMARY, Rect::new(inner.x, inner.y + space::MD, inner.w, BAND - space::MD), true, 1, measure);
-    let port = Rect::new(inner.x, panel.y + BAND, inner.w, view_h());
-    let q = p.clipped(port);
-    let mut y = port.y - sheet.pos;
-    for line in lines {
-        let h = line.height();
-        if y + h > port.y && y < port.y + port.h {
-            let row = Rect::new(inner.x, y, inner.w, h);
-            draw_line(q, line, row, measure);
-        }
-        y += h;
-    }
-}
-
-fn draw_line(p: Painter, line: &Line, row: Rect, measure: &dyn Measure) {
-    let mid = |h: f32| Rect::new(row.x, row.y + (row.h - h) * 0.5, row.w, h);
-    match line {
-        Line::Head(s) => text(p, s, size::TITLE, theme::TEXT_PRIMARY, mid(row.h), true, 1, measure),
-        Line::Soft(s) => text(p, s, size::BODY, theme::TEXT_SECONDARY, mid(row.h), false, 1, measure),
-        Line::Section(s) => text(p, s, size::CAPTION, theme::TEXT_SECONDARY, Rect::new(row.x, row.y + row.h - 40.0, row.w, 32.0), true, 1, measure),
-        Line::Row(label, value) => pair(p, label, value, row, measure),
-        Line::Season(label, value) => pair(p, label, value, row, measure),
-        Line::Warn(s) => text(p, s, size::BODY, theme::TEXT_PRIMARY, Rect::new(row.x, row.y + 8.0, row.w, row.h - 8.0), false, 2, measure),
-        Line::Step { label, mark, when } => {
-            let ink = mark_ink(*mark);
-            let g = 28.0;
-            let glyph = Rect::new(row.x, row.cy() - g * 0.5, g, g);
-            match mark {
-                Mark::Done => icons::draw(p, Icon::Check, glyph, ink),
-                Mark::Now => icons::draw(p, Icon::Clock, glyph, ink),
-                Mark::Bad => icons::draw(p, Icon::Alert, glyph, ink),
-                Mark::Todo => {
-                    let dot = Rect::new(glyph.cx() - 4.0, glyph.cy() - 4.0, 8.0, 8.0);
-                    p.rect(dot, 4.0, ink, ink, 0.0);
-                }
-            }
-            let tint = if *mark == Mark::Todo { theme::TEXT_SECONDARY } else { theme::TEXT_PRIMARY };
-            let x = row.x + g + space::MD;
-            match when {
-                Some(when) => pair_at(p, label, when, Rect::new(x, row.y, (row.x + row.w) - x, row.h), tint, measure),
-                None => text(p, label, size::BODY, tint, Rect::new(x, row.y, (row.x + row.w) - x, row.h), false, 1, measure),
-            }
-        }
-    }
-}
-
-fn pair(p: Painter, label: &str, value: &str, row: Rect, measure: &dyn Measure) {
-    pair_at(p, label, value, row, theme::TEXT_PRIMARY, measure);
-}
-
-/// A label at the left and its value at the right of `row`; a value too long for what the label leaves
-/// is cut, never the label.
-fn pair_at(p: Painter, label: &str, value: &str, row: Rect, ink: [f32; 4], measure: &dyn Measure) {
-    let lw = measure.width_str(label, size::BODY, false);
-    let room = (row.w - lw - space::LG).max(0.0);
-    let vw = measure.width_str(value, size::BODY, false).min(room);
-    text(p, label, size::BODY, theme::TEXT_SECONDARY, Rect::new(row.x, row.y, lw, row.h), false, 1, measure);
-    text(p, value, size::BODY, ink, Rect::new((row.x + row.w) - vw, row.y, vw, row.h), false, 1, measure);
+    let frame = sheet.frame(measure);
+    panel_ground(p, frame, PANEL_RAD, field, Ground::Sheet);
+    sheet.table.draw(p, frame, measure);
 }
 
 #[cfg(test)]

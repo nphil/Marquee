@@ -112,20 +112,20 @@ fn a_problem_marks_its_timeline_step_bad() {
 }
 
 #[test]
-fn the_sheet_opens_scrolls_within_its_rows_and_ignores_the_opening_press() {
-    let rows = vec![Line::Section("x"); 40];
+fn the_sheet_opens_steps_through_its_rows_and_ignores_the_opening_press() {
+    let rows = lines(&snap(Stage::Downloading, Some(40), Some((1_000, 4_000))), Kind::Movie);
     let mut sheet = Sheet::default();
-    assert!(!sheet.is_open() && !sheet.step(0.016, &rows));
-    sheet.open(1_000);
+    assert!(!sheet.is_open() && !sheet.step(0.016));
+    sheet.open(1_000, Rect::new(100.0, 300.0, 300.0, 56.0), &rows);
     assert!(sheet.is_open());
     assert!(!sheet.press_closes(1_100), "the press that opened it is still arriving");
     assert!(sheet.press_closes(1_400));
-    sheet.scroll(false, &rows);
-    assert!(!sheet.step(0.016, &rows), "nothing above the first row");
-    sheet.scroll(true, &rows);
-    assert!(sheet.step(0.016, &rows));
-    for _ in 0..200 { sheet.step(0.016, &rows); }
-    assert_eq!(sheet.state().1 as f32, 132.0);
+    sheet.scroll(false);
+    assert_eq!(sheet.state().1, 0, "nothing above the first row");
+    sheet.scroll(true);
+    assert_eq!(sheet.state().1, 1);
+    sheet.set_lines(&rows);
+    assert_eq!(sheet.state().1, 1, "new figures keep focus where it is");
     sheet.close();
-    assert!(!sheet.is_open() && !sheet.step(0.016, &rows), "a closed sheet asks for no frames");
+    assert!(!sheet.is_open() && !sheet.step(0.016), "a closed sheet asks for no frames");
 }
