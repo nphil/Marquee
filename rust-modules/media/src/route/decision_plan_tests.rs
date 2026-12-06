@@ -1785,3 +1785,18 @@ fn a_transcode_profile_names_the_codecs_of_the_attempts_own_caps() {
     assert!(without_dts.contains("ac3"), "the rest of the profile is unchanged: {without_dts}");
     plx_plex::plex::reset_servers_for_test();
 }
+
+/// **A clip is Plex's HLS playlist or one whole file, and only the playlist is "HLS".** A YouTube
+/// trailer relayed by Yattee is an address with no extension and a query: it must play as a plain file
+/// (the demuxer's own answer), while a CDN playlist keeps its fixed segmented contract.
+#[test]
+fn a_clip_plan_is_hls_only_for_a_playlist_address() {
+    let ps = PlaybackSession::default();
+    let env = ResolveEnv::snapshot(&ps, plx_data::stores::metadata::MetadataStore::default().view(), unregistered_sid(), "trailer:1:2");
+    let hls = |url: &str| matches!(clip_plan(url, &env).contract.delivery, plx_plex::plex::TranscodeDelivery::FixedHls { .. });
+    assert!(hls("https://vod.plexvideos.com/a/b/main.m3u8"));
+    assert!(hls("https://vod.plexvideos.com/a/b/main.m3u8?x=1"));
+    assert!(!hls("https://yattee.example.net/proxy/relay?url=https%3A%2F%2Fh%2Fx.m3u8&sig=s&exp=1"));
+    let file = clip_plan("https://yattee.example.net/proxy/relay?sig=s", &env);
+    assert_eq!((file.url.as_str(), file.vcodec.as_str(), file.acodec.as_str(), file.source_decodable), ("https://yattee.example.net/proxy/relay?sig=s", "h264", "aac", true));
+}

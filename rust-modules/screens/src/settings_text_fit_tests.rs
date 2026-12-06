@@ -34,6 +34,7 @@ fn base_root_inputs() -> RootInputs {
         bazarr: plx_plex::plex::session::BazarrLink::default(),
         seerr: plx_plex::plex::session::SeerrLink::default(),
         nzbget: Default::default(),
+        yattee: Default::default(),
         arr: Default::default(),
     }
 }
@@ -98,6 +99,8 @@ fn every_settings_row_fits_its_column_in_every_language() {
             url: "https://bazarr.example.net:6767".into(), api_key: "k".into() }, ..base_root_inputs() }, &mut out);
         overflowing_root(&format!("{tag} nzbget set"), &RootInputs { nzbget: plx_plex::plex::session::NzbGetLink {
             url: "https://nzbget.example.net:6789".into(), ..Default::default() }, ..base_root_inputs() }, &mut out);
+        overflowing_root(&format!("{tag} yattee on"), &RootInputs { yattee: plx_plex::plex::session::YatteeLink {
+            url: "https://yattee.example.net:8443".into(), username: "u".into(), password: "p".into(), enabled: true }, ..base_root_inputs() }, &mut out);
         overflowing_root(&format!("{tag} radarr, sonarr and a clean-up waiting"), &RootInputs { arr: ArrRoot {
             radarr: plx_plex::plex::session::ArrLink { url: "https://radarr.example.net:7878".into(), api_key: "k".into() },
             sonarr: plx_plex::plex::session::ArrLink { url: "https://sonarr.example.net:8989".into(), api_key: "k".into() },

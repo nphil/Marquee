@@ -48,6 +48,10 @@ pub mod arr;
 /// download that Radarr or Sonarr handed to it. A third-party service the viewer runs, reached by the
 /// address and login they typed.
 pub mod nzbget;
+/// Yattee Server's HTTP API (Settings > Integrations > YouTube trailers): find a title's trailer on
+/// YouTube and its relayed stream, for the title page's hero when Plex has none. A third-party service
+/// the viewer runs, reached by the address and login they typed.
+pub mod yattee;
 /// How far a request has got: Seerr's view of it, the Radarr/Sonarr record and queue (which carries
 /// the download client's progress), and the page's polling state machine.
 pub mod progress;

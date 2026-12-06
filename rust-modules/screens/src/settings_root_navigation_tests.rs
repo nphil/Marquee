@@ -701,6 +701,7 @@ fn inputs_for(signed_in: bool) -> RootInputs {
         subtitle_preset: plx_plex::plex::session::LookPreset::Marquee,
         bazarr: plx_plex::plex::session::BazarrLink::default(),
         nzbget: Default::default(),
+        yattee: Default::default(),
         seerr: plx_plex::plex::session::SeerrLink::default(),
         arr: Default::default(),
     }

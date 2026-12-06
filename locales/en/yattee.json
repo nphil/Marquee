@@ -1,0 +1,126 @@
+{
+  "yattee.title": {
+    "value": "YouTube trailers",
+    "description": "Settings > Integrations > YouTube trailers page. Row label on the Settings root and page title: trailers from YouTube. YouTube is a brand; keep it."
+  },
+  "yattee.root_detail": {
+    "value": "Trailers when Plex has none.",
+    "description": "Settings > Integrations > YouTube trailers page. Detail line under the YouTube trailers row on the Settings root. One short phrase: trailers play from YouTube when Plex has none."
+  },
+  "yattee.copy": {
+    "value": "Plays a YouTube trailer behind a title when Plex has none, through your own Yattee Server. Add its address and login, then switch it on.",
+    "description": "Settings > Integrations > YouTube trailers page. Narrative copy beside the page. Two short sentences. Yattee Server is a product name; YouTube a brand."
+  },
+  "yattee.enabled": {
+    "value": "YouTube trailers",
+    "description": "Settings > Integrations > YouTube trailers page. Row label of the on/off switch: trailers from YouTube. YouTube is a brand."
+  },
+  "yattee.enabled_detail": {
+    "value": "When Plex has none",
+    "description": "Settings > Integrations > YouTube trailers page. Line under the switch row: it plays a trailer only for titles Plex has none for."
+  },
+  "yattee.address": {
+    "value": "Address",
+    "description": "Settings > Integrations > YouTube trailers page. Row label: where the Yattee Server runs (its web address)."
+  },
+  "yattee.address_detail": {
+    "value": "https:// or http://",
+    "description": "Settings > Integrations > YouTube trailers page. Line under the Address row: how the address starts. Keep https:// and http:// as they are."
+  },
+  "yattee.username": {
+    "value": "User name",
+    "description": "Settings > Integrations > YouTube trailers page. Row label: the user name the Yattee Server asks for."
+  },
+  "yattee.username_detail": {
+    "value": "The login your Yattee Server asks for",
+    "description": "Settings > Integrations > YouTube trailers page. Line under the User name row: it is the login of the viewer's own Yattee Server."
+  },
+  "yattee.password": {
+    "value": "Password",
+    "description": "Settings > Integrations > YouTube trailers page. Row label: the password the Yattee Server asks for."
+  },
+  "yattee.password_detail": {
+    "value": "Stays on this TV",
+    "description": "Settings > Integrations > YouTube trailers page. Line under the Password row: where the password is kept."
+  },
+  "yattee.test": {
+    "value": "Test connection",
+    "description": "Settings > Integrations > YouTube trailers page. Action row: ask the Yattee Server whether the address and login work."
+  },
+  "yattee.forget": {
+    "value": "Forget this login",
+    "description": "Settings > Integrations > YouTube trailers page. Action row: remove the stored address and login and switch the feature off."
+  },
+  "yattee.forget_detail": {
+    "value": "Removes address and login",
+    "description": "Settings > Integrations > YouTube trailers page. Line under the Forget row."
+  },
+  "yattee.forget_sure": {
+    "value": "Press OK again",
+    "description": "Settings > Integrations > YouTube trailers page. Value of the Forget row after the first OK: asks for a second one."
+  },
+  "yattee.not_set": {
+    "value": "Not set",
+    "description": "Settings > Integrations > YouTube trailers page. Value of the Address, User name or Password row before one is typed."
+  },
+  "yattee.summary_unset": {
+    "value": "Not set up",
+    "description": "Settings > Integrations > YouTube trailers page. Value of the row on the Settings root when the login is not complete."
+  },
+  "yattee.summary_off": {
+    "value": "Off",
+    "description": "Settings > Integrations > YouTube trailers page. Value of the row on the Settings root when the login is complete but the switch is off. One short word."
+  },
+  "yattee.status_unset": {
+    "value": "Not set up. Add the address, user name and password of your Yattee Server, then test. The login stays on this TV, sealed like the Plex sign-in.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: nothing is set up yet."
+  },
+  "yattee.status_off": {
+    "value": "Switched off. Turn on YouTube trailers to play one behind a title that Plex has none for.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the login is complete but the switch is off."
+  },
+  "yattee.status_untested": {
+    "value": "Not tested yet. Choose Test connection to check the address and login.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the login is complete and has not been tested."
+  },
+  "yattee.status_testing": {
+    "value": "Checking… Logging in to Yattee and searching once.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line while the test runs."
+  },
+  "yattee.status_connected": {
+    "value": "Connected. Yattee took the login and answered a search.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the test succeeded."
+  },
+  "yattee.status_unreachable": {
+    "value": "Can't reach Yattee. No answer from that address. Check it and that this TV is on the same network.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the test got no answer from the address."
+  },
+  "yattee.status_bad_login": {
+    "value": "Yattee refused the login. The address answers, but the user name or password is wrong.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the server answered but refused the user name or password."
+  },
+  "yattee.status_not_yattee": {
+    "value": "That is not Yattee. The address answers, but not like Yattee. Check the address.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the address answers but is not a Yattee Server."
+  },
+  "yattee.problem_scheme": {
+    "value": "The address must start with https:// or http://.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the typed address does not start with https:// or http://."
+  },
+  "yattee.problem_host": {
+    "value": "That is not a valid address.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the typed address is not a valid address."
+  },
+  "yattee.problem_plaintext": {
+    "value": "Plain http:// is only for addresses on your home network. Use https:// for any other.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: plain http:// is allowed only for home-network addresses."
+  },
+  "yattee.problem_username": {
+    "value": "That is not a valid user name.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the typed user name is not valid."
+  },
+  "yattee.problem_password": {
+    "value": "That is not a valid password.",
+    "description": "Settings > Integrations > YouTube trailers page. Status line: the typed password is not valid."
+  }
+}

@@ -41,6 +41,8 @@ pub enum SettingsPage {
     Sonarr,
     /// Settings > Integrations > NZBGet: the address and login the title page's live download progress reads.
     NzbGet,
+    /// Settings > Integrations > YouTube trailers: the Yattee Server that plays a trailer when Plex has none.
+    Yattee,
     /// Settings > Integrations > SpeechDock.
     SpeechDock,
     /// Settings > Integrations > Requests: whether the Requests area is on and where Seerr runs.
@@ -158,6 +160,7 @@ impl ScreenArg for SettingsPage {
             SettingsPage::Radarr => 123,
             SettingsPage::Sonarr => 124,
             SettingsPage::NzbGet => 125,
+            SettingsPage::Yattee => 127,
             SettingsPage::Favourites => 101,
             SettingsPage::Privacy => 102,
             SettingsPage::Legal => 103,
@@ -205,6 +208,7 @@ impl LogicalState for SettingsPage {
             | SettingsPage::Radarr
             | SettingsPage::Sonarr
             | SettingsPage::NzbGet
+            | SettingsPage::Yattee
             | SettingsPage::SpeechDock
             | SettingsPage::Seerr
             | SettingsPage::Mdblist
@@ -235,6 +239,7 @@ impl LogicalState for SettingsPage {
             SettingsPage::Radarr => "radarr",
             SettingsPage::Sonarr => "sonarr",
             SettingsPage::NzbGet => "nzbget",
+            SettingsPage::Yattee => "yattee",
             SettingsPage::SpeechDock => "speechdock",
             SettingsPage::Seerr => "seerr",
             SettingsPage::Mdblist => "mdblist",
@@ -406,6 +411,7 @@ mod tests {
             SettingsPage::Radarr,
             SettingsPage::Sonarr,
             SettingsPage::NzbGet,
+            SettingsPage::Yattee,
             SettingsPage::SpeechDock,
             SettingsPage::Seerr,
             SettingsPage::Mdblist,

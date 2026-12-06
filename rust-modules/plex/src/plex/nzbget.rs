@@ -86,7 +86,7 @@ impl Transport for CurlTransport {
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
 /// RFC 4648 base64, for the Basic header only.
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

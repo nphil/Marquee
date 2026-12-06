@@ -387,6 +387,7 @@ fn the_root_row_opens_the_page() {
         subtitle_preset: plx_plex::plex::session::LookPreset::Marquee,
         bazarr: BazarrLink::default(),
         nzbget: Default::default(),
+        yattee: Default::default(),
         seerr: plx_plex::plex::session::SeerrLink::default(),
         arr: Default::default(),
         trace: plx_platform::playback_trace::Status::Off,

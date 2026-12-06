@@ -49,9 +49,15 @@ pub(super) fn rk_of(kind: Kind, tmdb: u32) -> String {
     format!("tmdb:{}:{tmdb}", kind.word())
 }
 
-/// The key the preview machine files this title's provider trailer under.
-pub(super) fn clip_key(kind: Kind, tmdb: u32) -> String {
-    format!("trailer:{}:{tmdb}", kind as u32)
+/// The key the preview machine files this title's provider trailer under. A title with no TMDB id
+/// (`tmdb` 0: a library title Plex's catalog does not name) goes by its name and year instead, so two
+/// such titles never share a key.
+pub(super) fn clip_key(kind: Kind, tmdb: u32, name: &str, year: u32) -> String {
+    if tmdb == 0 {
+        format!("trailer:{}:{name}:{year}", kind as u32)
+    } else {
+        format!("trailer:{}:{tmdb}", kind as u32)
+    }
 }
 
 pub(super) struct Foreign {
@@ -93,12 +99,17 @@ pub(super) struct Foreign {
     launching: bool,
 }
 
-/// The trailer Plex itself streams for a title, played behind the hero. A title the library holds
-/// uses it only when the library has no trailer of its own.
+/// The trailer Plex itself streams for a title (else YouTube's, through the viewer's Yattee Server),
+/// played behind the hero. A title the library holds uses it only when the library has no trailer of
+/// its own.
 #[derive(Default)]
 pub(super) struct Provider {
-    /// The title the trailer belongs to: this page's own, or the one the plex.tv catalog names.
+    /// The title the trailer belongs to: this page's own, or the one the plex.tv catalog names. The
+    /// id is 0 while the catalog has not named a library title, and when it never does.
     target: Option<(Kind, u32)>,
+    /// The library title's name and year, which find its trailer when no id does.
+    name: String,
+    year: u32,
     asked: bool,
     clip: Option<Clip>,
 }
@@ -111,7 +122,7 @@ impl Provider {
     /// The key the preview machine files the clip under.
     pub(super) fn key(&self) -> Option<String> {
         self.clip.as_ref()?;
-        self.target.map(|(kind, tmdb)| clip_key(kind, tmdb))
+        self.target.map(|(kind, tmdb)| clip_key(kind, tmdb, &self.name, self.year))
     }
 }
 
@@ -498,6 +509,12 @@ impl Foreign {
         self.dirty = true;
     }
 
+    /// The title's name, year and the YouTube videos TMDB lists for it, once the page has read them.
+    pub(super) fn about(&self) -> Option<(String, u32, Vec<plx_plex::plex::seerr::Video>)> {
+        let page = self.page.as_ref()?;
+        Some((page.detail.title.name.clone(), page.detail.title.year.parse().unwrap_or(0), page.detail.info.videos.clone()))
+    }
+
     /// The page as a library `Detail`, for the metadata store's current slot.
     pub(super) fn build(&self) -> Option<Detail> {
         let page = self.page.as_ref()?;
@@ -714,9 +731,12 @@ impl DetailScreen {
             match reply {
                 RequestsReply::TrailerClip { kind, tmdb, clip } if self.provider.target == Some((kind, tmdb)) => self.provider.clip = clip,
                 RequestsReply::CatalogTitle { title, .. } => {
-                    if let Some((kind, tmdb)) = title {
-                        self.provider.target = Some((kind, tmdb));
-                        self.ask_app(RequestsCmd::TrailerClip { kind, tmdb, reply: self.reply_tx.clone() }, fx);
+                    // a catalog that does not name the title leaves the id at 0: its name and year still find a trailer
+                    if title.is_some() {
+                        self.provider.target = title;
+                    }
+                    if let Some((kind, tmdb)) = self.provider.target {
+                        self.ask_trailer(kind, tmdb, Vec::new(), fx);
                     }
                 }
                 other => {
@@ -746,21 +766,46 @@ impl DetailScreen {
         if loaded && !self.provider.asked {
             self.provider.asked = true;
             if plx_media::player::preview::enabled() {
+                let (name, year, videos) = self.foreign.as_ref().and_then(|f| f.about()).unwrap_or_default();
                 self.provider.target = Some((kind, tmdb));
-                self.ask_app(RequestsCmd::TrailerClip { kind, tmdb, reply: self.reply_tx.clone() }, fx);
+                self.provider.name = name;
+                self.provider.year = year;
+                self.ask_trailer(kind, tmdb, videos, fx);
             }
         }
     }
 
+    /// Ask the app for the title's trailer: Plex's, else YouTube's through the viewer's Yattee Server.
+    fn ask_trailer<H: ContentLike>(&self, kind: Kind, tmdb: u32, videos: Vec<plx_plex::plex::seerr::Video>, fx: &mut Effects<'_, H>) {
+        let cmd = RequestsCmd::TrailerClip {
+            kind,
+            tmdb,
+            title: self.provider.name.clone(),
+            year: self.provider.year,
+            videos,
+            reply: self.reply_tx.clone(),
+        };
+        self.ask_app(cmd, fx);
+    }
+
     /// A title the library holds with no trailer of its own: Plex's, found through the plex.tv
-    /// catalog. Asked once, and only while the autoplay setting is on.
+    /// catalog, else YouTube's by its name. Asked once, and only while the autoplay setting is on.
     fn ask_provider_for_owned<H: ContentLike>(&mut self, meta: plx_data::metadata::MetadataView<'_>, fx: &mut Effects<'_, H>) {
         if self.provider.asked {
             return;
         }
         let Some(d) = self.detail(meta) else { return };
         self.provider.asked = true;
-        if d.trailer().is_some() || !plx_media::player::preview::enabled() || plx_plex::plex::catalog_hex_of_guid(&d.guid).is_none() {
+        // a film or a show: an episode or a season has no trailer of its own to look for
+        if d.trailer().is_some() || !plx_media::player::preview::enabled() || !matches!(d.kind.as_str(), "movie" | "show") {
+            return;
+        }
+        let kind = if d.is_show { Kind::Tv } else { Kind::Movie };
+        self.provider.target = Some((kind, 0));
+        self.provider.name = d.title.clone();
+        self.provider.year = u32::try_from(d.year).unwrap_or(0);
+        if plx_plex::plex::catalog_hex_of_guid(&d.guid).is_none() {
+            self.ask_trailer(kind, 0, Vec::new(), fx);
             return;
         }
         let hex = d.guid.rsplit('/').next().unwrap_or_default().to_string();
@@ -969,5 +1014,12 @@ mod tests {
         assert_eq!(arts, [RatingArt::Imdb, RatingArt::TomatoRotten, RatingArt::PopcornUpright, RatingArt::Tmdb, RatingArt::Metacritic]);
         assert!((r[0].value - 7.8).abs() < 1e-9 && (r[1].value - 5.9).abs() < 1e-9);
         assert!(ratings(&Scores::default()).is_empty());
+    }
+
+    #[test]
+    fn a_title_with_an_id_is_filed_by_it_and_one_without_by_its_name_and_year() {
+        assert_eq!(clip_key(Kind::Movie, 603, "The Matrix", 1999), clip_key(Kind::Movie, 603, "Other", 0));
+        assert_ne!(clip_key(Kind::Movie, 0, "Heat", 1995), clip_key(Kind::Movie, 0, "Heat", 2013));
+        assert_ne!(clip_key(Kind::Movie, 0, "Heat", 1995), clip_key(Kind::Tv, 0, "Heat", 1995));
     }
 }

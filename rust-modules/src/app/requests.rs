@@ -417,6 +417,72 @@ fn discover_trailer(kind: Kind, tmdb: u32) -> Option<plx_plex::plex::discover_ti
     account.trailer_clip(&matched.hex, &mut transport).ok().flatten()
 }
 
+/// The trailer sources in the order they are tried: Plex's own, asked only for a title it can name by TMDB
+/// id, then YouTube's. The second is not asked once the first has answered.
+fn trailer_in_order(
+    tmdb: u32,
+    plex: impl FnOnce() -> Option<discover_titles::Clip>,
+    youtube: impl FnOnce() -> Option<discover_titles::Clip>,
+) -> Option<discover_titles::Clip> {
+    (tmdb != 0).then(plex).flatten().or_else(youtube)
+}
+
+/// How long a trailer address the Yattee Server gave is kept: its relayed streams expire after six hours.
+const YATTEE_CLIP_SECS: u64 = 5 * 3600;
+/// How long a title that has no YouTube trailer (or a server that did not answer) is left alone.
+const YATTEE_MISS_SECS: u64 = 10 * 60;
+/// Titles kept at once; the oldest goes first.
+const YATTEE_HELD_MAX: usize = 32;
+
+/// What the Yattee Server answered for a title, by title, with when. Held so a page opened again, or
+/// the same title through another row, costs no search; dropped with the link when it changes.
+static YATTEE_CLIPS: Mutex<Vec<(String, Option<discover_titles::Clip>, u64)>> = Mutex::new(Vec::new());
+
+pub(crate) fn forget_yattee_clips() {
+    YATTEE_CLIPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// The trailer YouTube has for a title, played through the viewer's Yattee Server: nothing at all is
+/// asked unless the feature is on and the link complete. `tmdb` is 0 for a library title the catalog
+/// did not name; the title and year then decide.
+fn yattee_trailer(kind: Kind, tmdb: u32, title: &str, year: u32, videos: &[plx_plex::plex::seerr::Video]) -> Option<discover_titles::Clip> {
+    let link = plx_plex::plex::session::peek().yattee();
+    yattee_clip(&link, &plx_plex::plex::yattee::CurlTransport, kind, tmdb, title, year, videos, seerr_cache::now())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn yattee_clip(
+    link: &plx_plex::plex::session::YatteeLink,
+    transport: &impl plx_plex::plex::yattee::Transport,
+    kind: Kind,
+    tmdb: u32,
+    title: &str,
+    year: u32,
+    videos: &[plx_plex::plex::seerr::Video],
+    now: u64,
+) -> Option<discover_titles::Clip> {
+    if !link.is_ready() {
+        return None;
+    }
+    let key = format!("{}:{tmdb}:{}:{year}", kind as u32, discover_titles::fold_title(title));
+    {
+        let held = YATTEE_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, clip, at)) = held.iter().find(|(k, ..)| *k == key) {
+            if now.saturating_sub(*at) < if clip.is_some() { YATTEE_CLIP_SECS } else { YATTEE_MISS_SECS } {
+                return clip.clone();
+            }
+        }
+    }
+    let clip = plx_plex::plex::yattee::Yattee::new(link, transport).trailer(title, year, videos);
+    let mut held = YATTEE_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(k, ..)| *k != key);
+    if held.len() >= YATTEE_HELD_MAX {
+        held.remove(0);
+    }
+    held.push((key, clip.clone(), now));
+    clip
+}
+
 /// The movies the account has watched: held for a while, read on its own worker on a miss.
 /// Only one read of plex.tv's history runs at a time: a page opened again while one is out does not
 /// start a second.
@@ -880,10 +946,13 @@ impl Bridge {
                     say(&back, RequestsReply::Trailer { opened: false });
                 }
             }
-            RequestsCmd::TrailerClip { kind, tmdb, reply } => {
+            RequestsCmd::TrailerClip { kind, tmdb, title, year, videos, reply } => {
                 let back = reply.clone();
                 let spawned = plx_base::task::spawn_small("trailer-clip", move || {
-                    say(&reply, RequestsReply::TrailerClip { kind, tmdb, clip: discover_trailer(kind, tmdb) });
+                    // Plex's own trailer first (a title it does not know by TMDB id has none), then YouTube's
+                    // through the viewer's Yattee Server when they switched that on.
+                    let clip = trailer_in_order(tmdb, || discover_trailer(kind, tmdb), || yattee_trailer(kind, tmdb, &title, year, &videos));
+                    say(&reply, RequestsReply::TrailerClip { kind, tmdb, clip });
                 });
                 if !spawned {
                     say(&back, RequestsReply::TrailerClip { kind, tmdb, clip: None });
@@ -1073,5 +1142,68 @@ mod tests {
             ]
         ));
         assert!(mark_enqueue(&queue, job(3, true)), "an empty queue needs a worker again");
+    }
+
+    struct CountingYattee(std::cell::Cell<u32>);
+
+    impl plx_plex::plex::yattee::Transport for CountingYattee {
+        fn get(&self, _: &plx_plex::plex::session::YatteeLink, path: &str) -> Result<plx_plex::plex::yattee::Reply, plx_plex::plex::yattee::TransportError> {
+            self.0.set(self.0.get() + 1);
+            // every video is a trailer-sized one with a relayed 360p file; every search finds the official upload
+            let body = if path.starts_with("/api/v1/search") {
+                serde_json::json!([{"type": "video", "videoId": "abcdefghijk", "title": "Hush | Official Trailer", "author": "Universal Pictures", "lengthSeconds": 90}])
+            } else {
+                serde_json::json!({"title": "Hush | Official Trailer", "lengthSeconds": 90, "formatStreams": [
+                    {"container": "mp4", "type": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "height": 360, "url": "https://y.example.net/proxy/relay?sig=s"}]})
+            };
+            Ok(plx_plex::plex::yattee::Reply { status: 200, body: body.to_string().into_bytes() })
+        }
+    }
+
+    fn yattee_link(enabled: bool) -> plx_plex::plex::session::YatteeLink {
+        plx_plex::plex::session::YatteeLink { url: "https://y.example.net".into(), username: "u".into(), password: "p".into(), enabled }
+    }
+
+    #[test]
+    fn a_switched_off_or_unfinished_link_asks_the_server_nothing() {
+        let server = CountingYattee(Default::default());
+        let unfinished = plx_plex::plex::session::YatteeLink { password: String::new(), ..yattee_link(true) };
+        for link in [yattee_link(false), unfinished, Default::default()] {
+            assert_eq!(yattee_clip(&link, &server, Kind::Movie, 0, "Off Title", 2024, &[], 1_000), None);
+        }
+        assert_eq!(server.0.get(), 0);
+    }
+
+    #[test]
+    fn a_found_trailer_is_held_for_hours_and_a_miss_for_minutes() {
+        let server = CountingYattee(Default::default());
+        let ask = |title: &str, now: u64| yattee_clip(&yattee_link(true), &server, Kind::Movie, 0, title, 2024, &[], now);
+        let clip = ask("Hush", 1_000).expect("the official upload");
+        assert_eq!(clip.master, "https://y.example.net/proxy/relay?sig=s");
+        let spent = server.0.get();
+        assert_eq!(ask("Hush", 1_000 + YATTEE_CLIP_SECS - 1), Some(clip), "held: no call");
+        assert_eq!(server.0.get(), spent);
+        assert!(ask("Hush", 1_000 + YATTEE_CLIP_SECS).is_some());
+        assert!(server.0.get() > spent, "expired: asked again, before the relay's own six hours");
+        // a title the search cannot match is a miss, and is not searched for again at once
+        assert_eq!(ask("Quiet Place", 5_000), None);
+        let spent = server.0.get();
+        assert_eq!(ask("Quiet Place", 5_000 + YATTEE_MISS_SECS - 1), None);
+        assert_eq!(server.0.get(), spent);
+    }
+
+    #[test]
+    fn plex_is_asked_first_and_only_for_a_title_it_can_name() {
+        let clip = |name: &str| Some(discover_titles::Clip { title: name.into(), master: format!("https://{name}") });
+        let asked = std::cell::Cell::new((0, 0));
+        let order = |tmdb, plex: Option<discover_titles::Clip>, youtube: Option<discover_titles::Clip>| {
+            asked.set((0, 0));
+            let got = trailer_in_order(tmdb, || { asked.set((asked.get().0 + 1, asked.get().1)); plex }, || { asked.set((asked.get().0, asked.get().1 + 1)); youtube });
+            (got.map(|c| c.title), asked.get())
+        };
+        assert_eq!(order(7, clip("plex"), clip("youtube")), (Some("plex".into()), (1, 0)));
+        assert_eq!(order(7, None, clip("youtube")), (Some("youtube".into()), (1, 1)));
+        assert_eq!(order(0, clip("plex"), clip("youtube")), (Some("youtube".into()), (0, 1)));
+        assert_eq!(order(7, None, None), (None, (1, 1)));
     }
 }

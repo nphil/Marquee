@@ -141,9 +141,19 @@ pub enum RequestsCmd {
     Stills { tmdb: u32, seasons: Vec<u32>, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// Open a YouTube video in the TV's YouTube app (a tile of the title page's Videos shelf).
     Trailer { video: String, reply: std::sync::mpsc::Sender<RequestsReply> },
-    /// The trailer Plex itself streams for one title, to play behind the title page's hero. The
-    /// driver answers `None` when the account has none or cannot be read.
-    TrailerClip { kind: plx_plex::plex::seerr::Kind, tmdb: u32, reply: std::sync::mpsc::Sender<RequestsReply> },
+    /// The trailer for one title, to play behind the title page's hero: the one Plex itself streams, else
+    /// (when the viewer switched it on) YouTube's through their Yattee Server. `tmdb` is 0 for a library
+    /// title Plex's catalog does not name; `title` and `year` then find it, and `videos` are the YouTube
+    /// videos TMDB lists for the title when the page already holds them. The driver answers `None` when
+    /// there is none or it cannot be read.
+    TrailerClip {
+        kind: plx_plex::plex::seerr::Kind,
+        tmdb: u32,
+        title: String,
+        year: u32,
+        videos: Vec<plx_plex::plex::seerr::Video>,
+        reply: std::sync::mpsc::Sender<RequestsReply>,
+    },
     /// One call of a page's progress tracker: the driver makes it, with the viewer's Seerr or app link,
     /// and answers with the same generation and step. It answers `Busy` at once when another
     /// progress call is still out, so the TV never has two in flight.
@@ -348,6 +358,16 @@ pub enum PreferenceCmd {
     /// Log in to the stored NZBGet and read its queue and version: the app reads the stored link
     /// itself and answers with NZBGet's version or why it could not.
     NzbGetTest { reply: std::sync::mpsc::Sender<Result<String, plx_plex::plex::nzbget::NzbError>> },
+    /// Settings > Integrations > YouTube trailers: one edit of the stored address, login or switch,
+    /// written through the session's ticketed update; `reply` learns whether it is durable. The password
+    /// rides in the command and is never printed.
+    YatteeLink { change: plx_plex::plex::session::YatteeChange, reply: std::sync::mpsc::Sender<bool> },
+    /// Read the stored link as the page may know it: the address, the user name, whether a password is
+    /// set, and whether the feature is on.
+    YatteeRead { reply: std::sync::mpsc::Sender<(String, String, bool, bool)> },
+    /// Log in to the stored Yattee Server and search once: the app reads the stored link itself and
+    /// answers with whether it worked or why not.
+    YatteeTest { reply: std::sync::mpsc::Sender<Result<(), plx_plex::plex::yattee::YatteeError>> },
     /// Settings > Integrations > Finish clean-up: run again only what failed after the last deletion
     /// (never the Plex delete itself) and toast how it went.
     FinishCleanup,

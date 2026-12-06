@@ -9097,9 +9097,9 @@ pub fn request_preview(
     )
 }
 
-/// A preview of a clip that lives on Plex's public video CDN rather than on a server: a discover
-/// title's trailer. `key` names it for the preview machine (it has no server or rating key) and
-/// `master` is the playlist, which takes no credential. Everything a preview already is applies:
+/// A preview of a clip that lives off the servers: a discover title's trailer on Plex's public video
+/// CDN, or a YouTube trailer relayed by the viewer's Yattee Server. `key` names it for the preview
+/// machine (it has no server or rating key) and `master` is the playlist or file, which takes no credential. Everything a preview already is applies:
 /// no queue, no timeline, no scrobble, one at a time.
 pub fn request_preview_clip(
     ps: &mut PlaybackSession,
@@ -9143,10 +9143,16 @@ pub fn is_clip_preview(ps: &PlaybackSession) -> bool {
     ps.request.as_ref().is_some_and(|r| r.preview && is_clip_url(&r.part))
 }
 
-/// The plan for a clip: its CDN playlist played as the segmented HLS stream it is. Public H.264 +
-/// AAC stereo in MPEG-TS, so no server, session or encoder is involved and nothing needs a
-/// decision beyond the playlist itself.
+/// The plan for a clip: either Plex's CDN playlist, played as the segmented HLS stream it is (public
+/// H.264 + AAC stereo in MPEG-TS), or one whole H.264 + AAC file (a YouTube trailer relayed by the
+/// viewer's Yattee Server, an `mp4`) which the demuxer opens by its address. No server, session or
+/// encoder is involved and nothing needs a decision beyond the address itself.
 fn clip_plan(master: &str, env: &ResolveEnv) -> Plan {
+    let playlist = master.split(['?', '#']).next().is_some_and(|path| path.ends_with(".m3u8"));
+    let mut contract = plx_plex::plex::EncodeContract::default();
+    if playlist {
+        contract.delivery = plx_plex::plex::TranscodeDelivery::FixedHls { seconds_per_segment: 10 };
+    }
     Plan {
         direct_play_mode: env.direct_play_mode,
         url: master.to_owned(),
@@ -9154,10 +9160,7 @@ fn clip_plan(master: &str, env: &ResolveEnv) -> Plan {
         acodec: "aac".into(),
         src_vcodec: "h264".into(),
         src_acodec: "aac".into(),
-        contract: plx_plex::plex::EncodeContract {
-            delivery: plx_plex::plex::TranscodeDelivery::FixedHls { seconds_per_segment: 10 },
-            ..Default::default()
-        },
+        contract,
         source_decodable: true,
         ..Default::default()
     }

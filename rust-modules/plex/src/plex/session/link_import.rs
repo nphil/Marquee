@@ -1,4 +1,4 @@
-//! **One-shot import of Bazarr's, Radarr's, Sonarr's and NZBGet's address and key, and MDBList's key, from files.**
+//! **One-shot import of Bazarr's, Radarr's, Sonarr's, NZBGet's and Yattee's address and key, and MDBList's key, from files.**
 //!
 //! The links are normally typed on the television (Settings > Integrations). For a set that is
 //! being provisioned from another machine, this is the other door: a JSON file
@@ -13,12 +13,15 @@
 //! (the rule the settings page applies to a typed key). Placing the file is the owner's intent to use
 //! MDBList, so **an imported key also switches the add-on on**; a typed key does not.
 //!
+//! Yattee Server (YouTube trailers) takes `{"url": …, "username": …, "password": …}`, all three required, in
+//! `marquee-yattee-import.json`. As with MDBList, **an imported link also switches the feature on**.
+//!
 //! The file is read only if it is a regular file (never a link), owned by this process's user, closed to
 //! everyone else (`0600`) and small; anything else is refused and removed. It is kept, unread, while
 //! nobody is signed in, so the next start finds it. Nothing here logs an address or a key: the event log
 //! says only that a link was imported or refused, and why in a word.
 
-use super::{ArrKind, ArrLink, BazarrLink, MdbListChange, MdbListLink, NzbGetLink, Session};
+use super::{ArrKind, ArrLink, BazarrLink, MdbListChange, MdbListLink, NzbGetLink, Session, YatteeLink};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -34,9 +37,10 @@ enum App {
     Arr(ArrKind),
     NzbGet,
     MdbList,
+    Yattee,
 }
 
-const APPS: [App; 5] = [App::Bazarr, App::Arr(ArrKind::Radarr), App::Arr(ArrKind::Sonarr), App::NzbGet, App::MdbList];
+const APPS: [App; 6] = [App::Bazarr, App::Arr(ArrKind::Radarr), App::Arr(ArrKind::Sonarr), App::NzbGet, App::MdbList, App::Yattee];
 
 /// What a file held, by the kind of app it links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +50,7 @@ enum Link {
     NzbGet(NzbGetLink),
     /// MDBList's API key, already normalized.
     MdbList(String),
+    Yattee(YatteeLink),
 }
 
 impl App {
@@ -56,6 +61,7 @@ impl App {
             App::Arr(ArrKind::Sonarr) => "sonarr",
             App::NzbGet => "nzbget",
             App::MdbList => "mdblist",
+            App::Yattee => "yattee",
         }
     }
 
@@ -66,6 +72,7 @@ impl App {
             App::Arr(ArrKind::Sonarr) => "marquee-sonarr-import.json",
             App::NzbGet => "marquee-nzbget-import.json",
             App::MdbList => "marquee-mdblist-import.json",
+            App::Yattee => "marquee-yattee-import.json",
         }
     }
 
@@ -80,6 +87,8 @@ impl App {
                 let held = session.mdblist();
                 session.with_mdblist(&MdbListChange::Enabled(true).applied(&MdbListChange::Key(key).applied(&held)))
             }
+            // an imported link is the owner's intent to use YouTube trailers, so the feature is switched on with it
+            (App::Yattee, Link::Yattee(link)) => session.with_yattee(&YatteeLink { enabled: true, ..link }),
             // `parse` yields the kind its app takes, so no other pairing exists
             _ => session.clone(),
         }
@@ -132,6 +141,12 @@ fn parse(app: App, bytes: &[u8]) -> Result<Link, Refusal> {
         let username = NzbGetLink::normalize_username(optional("username")?).ok_or(Refusal::Credentials)?;
         let password = NzbGetLink::normalize_password(optional("password")?).ok_or(Refusal::Credentials)?;
         return Ok(Link::NzbGet(NzbGetLink { url, username, password }));
+    }
+    if app == App::Yattee {
+        let url = YatteeLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
+        let username = YatteeLink::normalize_username(field("username")?).filter(|u| !u.is_empty()).ok_or(Refusal::Credentials)?;
+        let password = YatteeLink::normalize_password(field("password")?).filter(|p| !p.is_empty()).ok_or(Refusal::Credentials)?;
+        return Ok(Link::Yattee(YatteeLink { url, username, password, enabled: false }));
     }
     let url = BazarrLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
     let api_key = BazarrLink::normalize_key(field("api_key")?).ok_or(Refusal::Key)?;
@@ -319,6 +334,22 @@ mod tests {
         let session = App::MdbList.apply(&Session::default(), Link::MdbList(key));
         assert!(session.mdblist().is_ready());
         assert!(session.bazarr().is_empty() && session.nzbget().is_empty());
+    }
+
+    #[test]
+    fn a_yattee_file_needs_all_three_fields_and_switches_the_feature_on() {
+        let dir = scratch("yattee");
+        let path = write_for(App::Yattee, &dir, 0o600, r#"{"url":"https://yattee.example.net/","username":" marquee ","password":"pass word"}"#);
+        let Ok(Link::Yattee(link)) = read(App::Yattee, &path) else { panic!("a good file") };
+        assert_eq!(link, YatteeLink { url: "https://yattee.example.net".into(), username: "marquee".into(), password: "pass word".into(), enabled: false });
+        let session = App::Yattee.apply(&Session::default(), Link::Yattee(link));
+        assert!(session.yattee().is_ready());
+        assert!(session.bazarr().is_empty() && session.nzbget().is_empty() && !session.mdblist().is_ready());
+        let ya = |body: &[u8]| parse(App::Yattee, body).unwrap_err();
+        assert_eq!(ya(br#"{"url":"https://y.example.net","username":"u"}"#), Refusal::NotJson);
+        assert_eq!(ya(br#"{"url":"https://y.example.net","username":"","password":"p"}"#), Refusal::Credentials);
+        assert_eq!(ya(br#"{"url":"https://y.example.net","username":"a:b","password":"p"}"#), Refusal::Credentials);
+        assert_eq!(ya(br#"{"url":"http://y.example.net","username":"u","password":"p"}"#), Refusal::Address);
     }
 
     #[test]
