@@ -120,6 +120,7 @@ mod imp {
         "dt.bio",
         "dt.tracks",
         "dt.versions",
+        "find.panel",
         "hm.backdrop",
         "hm.grid",
         "hm.hero",
