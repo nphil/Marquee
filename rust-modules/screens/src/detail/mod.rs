@@ -3417,6 +3417,26 @@ impl DetailScreen {
     }
 }
 
+/// Where the hero's trailer comes from.
+enum PreviewSource<'a> {
+    /// The library's own trailer for the item.
+    Local(&'a Extra),
+    /// A trailer off the servers, with the key the preview machine files it under.
+    Clip(String, &'a plx_plex::plex::discover_titles::Clip),
+}
+
+/// The source to play: the library's own trailer (with whether it already failed) unless it has, and
+/// a trailer off the servers is there instead. With none of either there is no source.
+fn choose_source<'a>(
+    local: Option<(&'a Extra, bool)>,
+    clip: Option<(String, &'a plx_plex::plex::discover_titles::Clip)>,
+) -> Option<PreviewSource<'a>> {
+    match (local, clip) {
+        (Some((extra, failed)), clip) if clip.is_none() || !failed => Some(PreviewSource::Local(extra)),
+        (_, clip) => clip.map(|(key, clip)| PreviewSource::Clip(key, clip)),
+    }
+}
+
 /// Whether a `view.picture` true→false transition this tick means the trailer finished on its own
 /// (play-once suppression, `docs/trailer-ux-plan.md` §8.2) — pure, so it is unit-testable without
 /// the live `player::preview` singleton. `had_picture`/`has_picture` are `preview_had_picture` and
@@ -4242,6 +4262,8 @@ impl DetailScreen {
             }
         }
         self.preview_had_picture = view.picture;
+        // A trailer that failed to play hands over to the next source, which may need asking for.
+        self.ask_next_trailer_source(fx);
         let (target_sid, target_rk) = self.preview_target(meta);
         let blocked = plx_media::player::preview::blocked(target_sid, &target_rk);
         let already_played = preview_already_played(self.preview_played_for.as_deref(), &target_rk);
@@ -4326,24 +4348,36 @@ impl DetailScreen {
         }
     }
 
-    /// The item's currently playable trailer, if it has one — the ONE resolution both
-    /// `request_preview` (what to actually start) and `preview_target` (what key the started
+    /// The item's trailer sharp enough to play behind the hero (720p and up), if it has one — the ONE
+    /// resolution both `request_preview` (what to actually start) and `preview_target` (what key the started
     /// session's facts get recorded under) must agree on, or the negative-fact cache writes under
     /// one rk and reads under another and never actually blocks a known-bad trailer.
     fn preview_extra<'a>(&self, meta: plx_data::metadata::MetadataView<'a>) -> Option<&'a Extra> {
-        self.detail(meta).and_then(|d| d.trailer()).filter(|e| e.playable())
+        self.detail(meta).and_then(|d| d.preview_trailer())
+    }
+
+    /// The source to play now. Sources are tried in order — the library's own trailer, Plex's for the
+    /// title, YouTube's through Yattee — and one that failed to load (or stalled) is skipped for the
+    /// next. When every source has failed the last stays, and the machine refuses it, so the page keeps
+    /// its art and nothing more is tried.
+    fn preview_source<'a>(&'a self, meta: plx_data::metadata::MetadataView<'a>) -> Option<PreviewSource<'a>> {
+        let local = self.preview_extra(meta).map(|extra| {
+            (extra, plx_media::player::preview::unusable(plx_media::route::item_sid(self.sid), &extra.rk))
+        });
+        choose_source(local, self.provider.current())
     }
 
     fn request_preview<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>, meta: plx_data::metadata::MetadataView<'_>) {
         self.preview_started_for = Some(self.preview_target(meta).1);
-        let extra = self.preview_extra(meta);
-        if extra.is_none() {
-            if let (Some(key), Some(clip)) = (self.provider.key(), self.provider.clip()) {
-                let (master, title) = (clip.master.clone(), clip.title.clone());
-                self.content(fx, ContentReq::PreviewClip { key, master, title });
-                return;
-            }
+        let clip = match self.preview_source(meta) {
+            Some(PreviewSource::Clip(key, clip)) => Some((key, clip.master.clone(), clip.title.clone())),
+            _ => None,
+        };
+        if let Some((key, master, title)) = clip {
+            self.content(fx, ContentReq::PreviewClip { key, master, title });
+            return;
         }
+        let extra = self.preview_extra(meta);
         let (rk, part, vcodec, acodec, title) = match extra {
             Some(e) => (
                 e.rk.clone(),

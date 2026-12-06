@@ -511,22 +511,35 @@ pub fn parse_master(source: &Resource, text: &str) -> Result<MasterPlaylist, Err
 /// The tallest raster a public trailer is played at.
 const PUBLIC_MAX_RASTER: (u32, u32) = (1920, 1080);
 
+/// The highest declared rate a public trailer is played at, bit/s.
+const PUBLIC_MAX_BANDWIDTH: u64 = 30_000_000;
+
+/// The least a public trailer is played at: 1280 wide or 720 tall (a widescreen 720p picture is
+/// 544 tall). A master that offers nothing sharper has no trailer worth the panel.
+const PUBLIC_MIN_RASTER: (u32, u32) = (1280, 720);
+
 /// A public trailer's master: several renditions, one of which plays — the highest declared
-/// bandwidth that fits 1920x1080, else the lowest of those that do not. Nothing adapts after the
-/// choice: a trailer is short, and a switch is a visible stall on a page that stays quiet.
+/// bandwidth that fits 1920x1080 and 30 Mbit/s, H.264 over any other video codec, else the lowest
+/// sharp rendition that does not fit. Audio-only renditions and renditions below 720p never play: a
+/// master with none left is [`Error::MissingVariant`], and the trailer is skipped. Nothing adapts
+/// after the choice: a trailer is short, and a switch is a visible stall on a page that stays quiet.
 pub fn parse_public_master(source: &Resource, text: &str) -> Result<MasterPlaylist, Error> {
     let variants = parse_master_variants(source, text, true)?;
-    let fits = |res: &Option<(u32, u32)>| {
-        res.is_none_or(|(w, h)| w <= PUBLIC_MAX_RASTER.0 && h <= PUBLIC_MAX_RASTER.1)
+    let sharp = |attrs: &Attrs| {
+        attrs.codec != Codec::AudioOnly
+            && attrs.raster.is_none_or(|(w, h)| w >= PUBLIC_MIN_RASTER.0 || h >= PUBLIC_MIN_RASTER.1)
+    };
+    let fits = |attrs: &Attrs| {
+        attrs.raster.is_none_or(|(w, h)| w <= PUBLIC_MAX_RASTER.0 && h <= PUBLIC_MAX_RASTER.1)
     };
     let best = variants
         .list
         .iter()
-        .filter(|(_, res)| fits(res))
-        .max_by_key(|(variant, _)| variant.bandwidth)
-        .or_else(|| variants.list.iter().min_by_key(|(variant, _)| variant.bandwidth))
+        .filter(|(variant, attrs)| sharp(attrs) && fits(attrs) && variant.bandwidth <= PUBLIC_MAX_BANDWIDTH)
+        .max_by_key(|(variant, attrs)| (attrs.codec != Codec::Other, variant.bandwidth))
+        .or_else(|| variants.list.iter().filter(|(_, attrs)| sharp(attrs)).min_by_key(|(variant, _)| variant.bandwidth))
         .map(|(variant, _)| variant.clone())
-        .expect("a parsed master has at least one variant");
+        .ok_or(Error::MissingVariant)?;
     Ok(MasterPlaylist {
         source: source.clone(),
         version: variants.version,
@@ -534,10 +547,28 @@ pub fn parse_public_master(source: &Resource, text: &str) -> Result<MasterPlayli
     })
 }
 
+/// What a variant's `CODECS` says about its video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Codec {
+    /// No `CODECS` attribute.
+    Unknown,
+    H264,
+    Other,
+    /// Audio codecs only.
+    AudioOnly,
+}
+
+/// The attributes of one `EXT-X-STREAM-INF` that a variant choice reads.
+#[derive(Clone, Copy, Debug)]
+struct Attrs {
+    raster: Option<(u32, u32)>,
+    codec: Codec,
+}
+
 struct MasterVariants {
     version: Option<u32>,
-    /// Each variant with the raster its `RESOLUTION` declared, when it did. Never empty.
-    list: Vec<(Variant, Option<(u32, u32)>)>,
+    /// Each variant with the attributes its `EXT-X-STREAM-INF` declared. Never empty.
+    list: Vec<(Variant, Attrs)>,
 }
 
 fn parse_master_variants(source: &Resource, text: &str, many: bool) -> Result<MasterVariants, Error> {
@@ -545,7 +576,7 @@ fn parse_master_variants(source: &Resource, text: &str, many: bool) -> Result<Ma
     let mut version = None;
     let mut independent_segments = false;
     let mut pending = None;
-    let mut list: Vec<(Variant, Option<(u32, u32)>)> = Vec::new();
+    let mut list: Vec<(Variant, Attrs)> = Vec::new();
 
     for (line_no, line) in lines.into_iter().skip(1) {
         if line.is_empty() {
@@ -595,7 +626,7 @@ fn parse_master_variants(source: &Resource, text: &str, many: bool) -> Result<Ma
             continue;
         }
 
-        let (bandwidth, raster) = pending.take().ok_or(Error::Malformed {
+        let (bandwidth, attrs) = pending.take().ok_or(Error::Malformed {
             line: line_no,
             reason: "URI has no EXT-X-STREAM-INF",
         })?;
@@ -603,7 +634,7 @@ fn parse_master_variants(source: &Resource, text: &str, many: bool) -> Result<Ma
         if !path_without_query(&resource.path).ends_with(".m3u8") {
             return Err(Error::ChildIsNotPlaylist);
         }
-        list.push((Variant { resource, bandwidth }, raster));
+        list.push((Variant { resource, bandwidth }, attrs));
     }
 
     if pending.is_some() {
@@ -808,7 +839,7 @@ fn playlist_lines(text: &str) -> Result<Vec<(usize, &str)>, Error> {
     Ok(lines)
 }
 
-fn parse_variant_attributes(value: &str, line: usize) -> Result<(u64, Option<(u32, u32)>), Error> {
+fn parse_variant_attributes(value: &str, line: usize) -> Result<(u64, Attrs), Error> {
     if value.is_empty() {
         return malformed(line, "empty variant attribute list");
     }
@@ -833,6 +864,7 @@ fn parse_variant_attributes(value: &str, line: usize) -> Result<(u64, Option<(u3
     let mut keys = Vec::new();
     let mut bandwidth = None;
     let mut raster = None;
+    let mut codec = Codec::Unknown;
     for item in items {
         let (key, raw_value) = item.split_once('=').ok_or(Error::Malformed {
             line,
@@ -868,13 +900,30 @@ fn parse_variant_attributes(value: &str, line: usize) -> Result<(u64, Option<(u3
             raster = raw_value.split_once('x').and_then(|(w, h)| {
                 Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
             });
+        } else if key == "CODECS" {
+            codec = codec_of(raw_value.trim_matches('"'));
         }
     }
     let bandwidth = bandwidth.ok_or(Error::Malformed {
         line,
         reason: "variant has no bandwidth",
     })?;
-    Ok((bandwidth, raster))
+    Ok((bandwidth, Attrs { raster, codec }))
+}
+
+fn codec_of(codecs: &str) -> Codec {
+    let mut audio = false;
+    for name in codecs.split(',').map(str::trim) {
+        if name.starts_with("avc1") || name.starts_with("avc3") {
+            return Codec::H264;
+        }
+        if name.starts_with("mp4a") || name.starts_with("ac-3") || name.starts_with("ec-3") {
+            audio = true;
+        } else if !name.is_empty() {
+            return Codec::Other;
+        }
+    }
+    if audio { Codec::AudioOnly } else { Codec::Unknown }
 }
 
 fn parse_extinf(value: &str, line: usize) -> Result<Duration, Error> {
@@ -1168,6 +1217,49 @@ https://vod-content.plexvideos.com/trailers/t1/u1/variant_8.m3u8\n";
             Err(Error::MultipleVariants),
             "the PMS parser still takes exactly one variant"
         );
+    }
+
+    /// One master line pair per `(bandwidth, attributes)`, children named `v<n>.m3u8`.
+    fn master_of(variants: &[(u64, &str)]) -> String {
+        let mut text = String::from("#EXTM3U\n");
+        for (n, (bandwidth, attrs)) in variants.iter().enumerate() {
+            text.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},{attrs}\nhttps://vod-content.plexvideos.com/trailers/t1/u1/v{n}.m3u8\n"));
+        }
+        text
+    }
+
+    fn picked(variants: &[(u64, &str)]) -> String {
+        let parsed = parse_public_master(&cdn("/trailers/t1/u1/main.m3u8"), &master_of(variants)).unwrap();
+        parsed.variant.resource.path.rsplit('/').next().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_trailer_is_never_played_at_4k_and_prefers_h264_within_the_rate_cap() {
+        let avc = "CODECS=\"mp4a.40.2,avc1.640033\"";
+        // 4K / 1080p / 720p: the 1080p one plays, the 4K one has the highest rate and is skipped
+        assert_eq!(
+            picked(&[(14_000_000, &format!("{avc},RESOLUTION=3840x2160,FRAME-RATE=60.000")), (4_800_000, &format!("{avc},RESOLUTION=1920x1080")), (2_900_000, &format!("{avc},RESOLUTION=1280x720"))]),
+            "v1.m3u8"
+        );
+        // a rendition that does not say its raster is held to the rate cap instead
+        assert_eq!(picked(&[(45_000_000, avc), (9_000_000, avc), (2_000_000, &format!("{avc},RESOLUTION=1280x720"))]), "v1.m3u8");
+        // H.264 beats a higher-rate HEVC at the same raster
+        assert_eq!(
+            picked(&[(6_000_000, "CODECS=\"mp4a.40.2,hvc1.1.6.L120.B0\",RESOLUTION=1920x1080"), (4_800_000, &format!("{avc},RESOLUTION=1920x1080"))]),
+            "v1.m3u8"
+        );
+        // an audio-only rendition is never the picture, even when it is the only one that fits
+        assert_eq!(picked(&[(86_000, "CODECS=\"mp4a.40.2\""), (14_000_000, &format!("{avc},RESOLUTION=3840x2160"))]), "v1.m3u8");
+    }
+
+    #[test]
+    fn a_trailer_with_nothing_at_720p_or_above_has_no_variant_to_play() {
+        let avc = "CODECS=\"mp4a.40.2,avc1.4D401F\"";
+        let sd = [(900_000, format!("{avc},RESOLUTION=640x360")), (1_500_000, format!("{avc},RESOLUTION=854x480")), (86_000, "CODECS=\"mp4a.40.2\"".to_string())];
+        let text = master_of(&sd.iter().map(|(b, a)| (*b, a.as_str())).collect::<Vec<_>>());
+        assert_eq!(parse_public_master(&cdn("/trailers/t1/u1/main.m3u8"), &text).err(), Some(Error::MissingVariant));
+        // a 2.35:1 720p picture is 544 tall and still sharp
+        assert_eq!(picked(&[(900_000, &format!("{avc},RESOLUTION=640x360")), (2_900_000, &format!("{avc},RESOLUTION=1280x544"))]), "v1.m3u8");
     }
 
     #[test]

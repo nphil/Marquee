@@ -2771,6 +2771,7 @@ fn trailer_extra() -> plx_data::metadata::Extra {
         dur_ms: 120_000,
         bitrate: 2_500,
         thumb: String::new(),
+        ..Default::default()
     }
 }
 

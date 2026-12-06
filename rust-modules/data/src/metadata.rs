@@ -1021,9 +1021,14 @@ pub struct Extra {
     pub vcodec: String,
     pub acodec: String,
     pub dur_ms: i64,
-    /// `Media[0].bitrate` in kbps. The quality ceiling judges this file, not the parent.
+    /// `bitrate` of the version played, in kbps. The quality ceiling judges this file, not the parent.
     #[serde(default)]
     pub bitrate: i64,
+    /// The picture size of the version played; 0 when PMS did not say.
+    #[serde(default)]
+    pub width: i64,
+    #[serde(default)]
+    pub height: i64,
     /// Still for the extras shelf. Empty draws the card placeholder, not a broken image.
     #[serde(default)]
     pub thumb: String,
@@ -1032,6 +1037,12 @@ pub struct Extra {
 impl Extra {
     pub fn playable(&self) -> bool {
         !self.rk.is_empty() && !self.part.is_empty()
+    }
+
+    /// Whether the picture is sharp enough to play behind the hero: 1280 wide or 720 tall (a widescreen
+    /// 720p picture is 544 tall), or a size PMS did not give, which cannot be judged.
+    pub fn sharp_enough(&self) -> bool {
+        (self.width == 0 && self.height == 0) || self.width >= 1280 || self.height >= 720
     }
 
     pub fn is_trailer(&self) -> bool {
@@ -1865,6 +1876,14 @@ impl Detail {
             }
         }
         self.extras.iter().find(|e| e.playable() && e.is_trailer())
+    }
+
+    /// The trailer to play behind the hero: [`trailer`](Self::trailer) when it is sharp enough, else
+    /// the first other trailer that is. `None` when every trailer is below the floor.
+    pub fn preview_trailer(&self) -> Option<&Extra> {
+        self.trailer()
+            .filter(|e| e.sharp_enough())
+            .or_else(|| self.extras.iter().find(|e| e.playable() && e.is_trailer() && e.sharp_enough()))
     }
 
     /// **WHOSE copy this is** — the credit for the server this item came from, or empty when there
@@ -3999,16 +4018,19 @@ fn convert_episode(x: &plx_plex::plex::Metadata) -> Episode {
 }
 
 fn convert_extra(x: &plx_plex::plex::Metadata) -> Extra {
+    let best = x.sharpest_media();
     Extra {
         rk: x.rating_key.clone(),
         title: x.title.clone(),
         subtype: x.subtype.clone(),
         extra_type: x.extra_type,
-        part: x.default_part().map(|p| p.key.clone()).unwrap_or_default(),
-        vcodec: x.media_version(None).map(|(_, m)| m.video_codec.clone()).unwrap_or_default(),
-        acodec: x.media_version(None).map(|(_, m)| m.audio_codec.clone()).unwrap_or_default(),
+        part: best.and_then(|m| m.part.first()).map(|p| p.key.clone()).unwrap_or_default(),
+        vcodec: best.map(|m| m.video_codec.clone()).unwrap_or_default(),
+        acodec: best.map(|m| m.audio_codec.clone()).unwrap_or_default(),
         dur_ms: x.duration,
-        bitrate: x.media_version(None).map(|(_, m)| m.bitrate).unwrap_or(0),
+        bitrate: best.map(|m| m.bitrate).unwrap_or(0),
+        width: best.map(|m| m.width).unwrap_or(0),
+        height: best.map(|m| m.height).unwrap_or(0),
         thumb: x.thumb.clone(),
     }
 }
@@ -4028,7 +4050,7 @@ fn is_trailer_meta(x: &plx_plex::plex::Metadata) -> bool {
 }
 
 fn playable_trailer_meta(x: &plx_plex::plex::Metadata) -> bool {
-    is_trailer_meta(x) && x.default_part().is_some_and(|p| !p.key.is_empty())
+    is_trailer_meta(x) && x.sharpest_media().is_some()
 }
 
 /// Picker winner: a playable trailer, preferring `primaryExtraKey`, else first in server order.
@@ -7038,6 +7060,43 @@ mod trailer_tests {
                  "subtype":"behindTheScenes","extraType":"5","title":"BTS {rk}",
                  "Media":[{{"Part":[{{"key":"/library/parts/{rk}"}}]}}]}}"#
         ))
+    }
+
+    fn renditions(rk: &str, versions: &[(u32, u32, u32)]) -> plx_plex::plex::Metadata {
+        let media: Vec<String> = versions
+            .iter()
+            .map(|(bitrate, width, height)| {
+                format!(
+                    r#"{{"videoCodec":"h264","audioCodec":"aac","bitrate":"{bitrate}","width":"{width}","height":"{height}",
+                         "Part":[{{"key":"/services/iva/assets/{rk}/video.mp4?fmt=4&bitrate={bitrate}"}}]}}"#
+                )
+            })
+            .collect();
+        extra(&format!(
+            r#"{{"type":"clip","ratingKey":"{rk}","key":"/library/metadata/{rk}","subtype":"trailer","extraType":"1",
+                 "title":"Trailer {rk}","Media":[{}]}}"#,
+            media.join(",")
+        ))
+    }
+
+    #[test]
+    fn an_extra_plays_its_best_rendition_and_a_soft_trailer_is_not_previewed() {
+        let best = convert_extra(&renditions("7", &[(2500, 640, 360), (5000, 1920, 1080), (4000, 1920, 1080)]));
+        assert_eq!((best.part.as_str(), best.height, best.bitrate), ("/services/iva/assets/7/video.mp4?fmt=4&bitrate=5000", 1080, 5000));
+        assert!(best.sharp_enough());
+
+        let soft = convert_extra(&renditions("8", &[(2500, 640, 360), (1200, 480, 270)]));
+        assert_eq!((soft.height, soft.bitrate), (360, 2500), "the best of a soft lot is still soft");
+        let mut d = Detail::default();
+        d.extras = vec![soft];
+        assert!(d.trailer().is_some(), "a soft trailer stays on the shelf");
+        assert!(d.preview_trailer().is_none(), "but is not played behind the hero");
+        d.extras.push(best);
+        assert_eq!(d.preview_trailer().map(|e| e.rk.as_str()), Some("7"), "a sharp one takes its place");
+
+        // a widescreen 720p picture is 544 tall, and a size PMS does not give cannot be judged
+        assert!(convert_extra(&renditions("9", &[(3000, 1280, 544)])).sharp_enough());
+        assert!(convert_extra(&trailer("10", "/p")).sharp_enough());
     }
 
     #[test]

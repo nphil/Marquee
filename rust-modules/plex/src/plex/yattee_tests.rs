@@ -27,11 +27,12 @@ fn video(key: &str, name: &str, kind: VideoKind) -> Video {
     Video { key: key.into(), name: name.into(), kind }
 }
 
-/// What `/api/v1/videos/{id}?proxy=true` answers: the 360p relay, and the HLS manifest a player
-/// here cannot merge.
+/// What `/api/v1/videos/{id}?proxy=true` answers: the 360p relay and the HLS manifest, which are never
+/// played, and the sharp pair.
 fn detail(title: &str, seconds: u64) -> Value {
     json!({
         "title": title, "lengthSeconds": seconds, "liveNow": false, "isUpcoming": false,
+        "adaptiveFormats": adaptive()["adaptiveFormats"],
         "formatStreams": [
             {"itag": "602", "container": "hls", "type": "application/vnd.apple.mpegurl", "height": 144,
              "url": "https://manifest.googlevideo.com/api/manifest/hls_variant/x"},
@@ -49,10 +50,11 @@ fn fake(answer: impl Fn(&str) -> Result<Reply, TransportError> + 'static) -> Fak
     Fake { answer: Box::new(answer), asked: RefCell::default() }
 }
 
-const RELAY: &str = "https://yattee.example.net/proxy/relay?url=abc&sig=s&exp=1";
+const V1080: &str = "https://yattee.example.net/proxy/relay?v1080";
+const A128: &str = "https://yattee.example.net/proxy/relay?a128";
 
 #[test]
-fn tmdbs_official_trailer_is_played_through_the_relayed_360p_file_with_no_search() {
+fn tmdbs_official_trailer_is_played_as_the_sharp_pair_with_no_search() {
     let f = fake(|path| match path {
         "/api/v1/videos/offTrailer1?proxy=true" => reply(200, detail("Weapons | Official Trailer", 116)),
         other => panic!("unexpected call {other}"),
@@ -64,7 +66,7 @@ fn tmdbs_official_trailer_is_played_through_the_relayed_360p_file_with_no_search
         video("offTrailer1", "Official Trailer", VideoKind::Trailer),
     ];
     let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).expect("a clip");
-    assert_eq!(clip, Clip { title: "Weapons | Official Trailer".into(), master: RELAY.into(), split: None });
+    assert_eq!(clip, Clip { title: "Weapons | Official Trailer".into(), master: V1080.into(), split: Some((V1080.into(), A128.into())) });
     assert_eq!(f.asked.borrow().len(), 1);
 }
 
@@ -100,7 +102,7 @@ fn a_dead_tmdb_pick_falls_to_the_next_then_to_a_search_whose_result_is_checked()
     });
     let videos = [video("dead0000001", "Official Trailer", VideoKind::Trailer), video("dead0000002", "Trailer", VideoKind::Trailer), video("dead0000003", "Trailer 3", VideoKind::Trailer)];
     let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).expect("a clip");
-    assert_eq!(clip.master, RELAY);
+    assert_eq!(clip.master, V1080);
     // two tries of TMDB's list (the third is never asked), the search, the search's one pick
     assert_eq!(f.asked.borrow().len(), 4);
 }
@@ -133,17 +135,20 @@ fn a_live_or_upcoming_video_is_not_played_even_when_it_is_the_tmdb_pick() {
 }
 
 #[test]
-fn only_the_servers_own_mp4_with_sound_is_taken_never_the_hls_manifest_or_another_host() {
-    let l = link();
-    assert_eq!(stream_of(&l, &detail("t", 100)).as_deref(), Some(RELAY));
-    let direct = json!({"formatStreams": [{"container": "mp4", "type": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "height": 360, "url": "https://rr1.googlevideo.com/videoplayback?x=1"}]});
-    assert_eq!(stream_of(&l, &direct), None);
-    let silent = json!({"formatStreams": [{"container": "mp4", "type": "video/mp4; codecs=\"avc1.640028\"", "height": 1080, "url": RELAY}]});
-    assert_eq!(stream_of(&l, &silent), None);
-    let two = json!({"formatStreams": [
-        {"container": "mp4", "type": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "height": 360, "url": "https://yattee.example.net/proxy/relay?a"},
-        {"container": "mp4", "type": "video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"", "height": 720, "url": "https://yattee.example.net/proxy/relay?b"}]});
-    assert_eq!(stream_of(&l, &two).as_deref(), Some("https://yattee.example.net/proxy/relay?b"));
+fn a_video_with_only_the_360p_file_or_nothing_above_480p_is_no_trailer() {
+    let only_360 = |mut d: Value| {
+        d.as_object_mut().unwrap().remove("adaptiveFormats");
+        d
+    };
+    let videos = [video("offTrailer1", "Official Trailer", VideoKind::Trailer)];
+    let ask = |d: Value| {
+        let f = fake(move |path| if path.starts_with("/api/v1/videos/") { reply(200, d.clone()) } else { reply(200, json!([])) });
+        Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos)
+    };
+    assert_eq!(ask(only_360(detail("t", 100))), None, "the 360p file with sound is never the fallback");
+    let mut sd = detail("t", 100);
+    sd["adaptiveFormats"].as_array_mut().unwrap().retain(|s| s["height"].as_u64().unwrap_or(0) < 700 && s["container"] != "webm");
+    assert_eq!(ask(sd), None, "no sharp picture, no trailer");
 }
 
 #[test]
@@ -183,5 +188,7 @@ fn the_sharp_pair_is_the_tallest_h264_up_to_1080p_with_the_best_aac_never_vp9_av
     let mut silent = adaptive();
     silent["adaptiveFormats"].as_array_mut().unwrap().retain(|s| s["container"] != "m4a");
     assert_eq!(split_of(&l, &silent), None, "a video with no sound is no pair");
-    assert_eq!(split_of(&l, &detail("t", 100)), None);
+    let mut soft = adaptive();
+    soft["adaptiveFormats"].as_array_mut().unwrap().retain(|s| s["height"].as_u64().unwrap_or(0) != 1080 && s["height"].as_u64().unwrap_or(0) != 720);
+    assert_eq!(split_of(&l, &soft), None, "below 720p is not a trailer to play");
 }

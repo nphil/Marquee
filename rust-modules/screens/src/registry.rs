@@ -87,6 +87,15 @@ pub enum AppFx {
     Requests(RequestsCmd),
 }
 
+/// Where a title page's trailer comes from, in the order they are tried after the library's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrailerSource {
+    /// The trailer Plex streams from its video CDN.
+    Plex,
+    /// YouTube's, through the viewer's Yattee Server.
+    Yattee,
+}
+
 /// What the Requests page asks of the app's Seerr driver. Every answer comes back down the channel
 /// the command carries, as a [`RequestsReply`] the page reads on its tick.
 #[derive(Clone)]
@@ -141,12 +150,14 @@ pub enum RequestsCmd {
     Stills { tmdb: u32, seasons: Vec<u32>, reply: std::sync::mpsc::Sender<RequestsReply> },
     /// Open a YouTube video in the TV's YouTube app (a tile of the title page's Videos shelf).
     Trailer { video: String, reply: std::sync::mpsc::Sender<RequestsReply> },
-    /// The trailer for one title, to play behind the title page's hero: the one Plex itself streams, else
-    /// (when the viewer switched it on) YouTube's through their Yattee Server. `tmdb` is 0 for a library
+    /// One source's trailer for one title, to play behind the title page's hero: the one Plex itself
+    /// streams, or YouTube's through the viewer's Yattee Server (when they switched that on). The page
+    /// asks the second only once the first has none or has failed to play. `tmdb` is 0 for a library
     /// title Plex's catalog does not name; `title` and `year` then find it, and `videos` are the YouTube
     /// videos TMDB lists for the title when the page already holds them. The driver answers `None` when
     /// there is none or it cannot be read.
     TrailerClip {
+        source: TrailerSource,
         kind: plx_plex::plex::seerr::Kind,
         tmdb: u32,
         title: String,
@@ -251,8 +262,8 @@ pub enum RequestsReply {
     Stills { tmdb: u32, result: Result<Vec<plx_plex::plex::seerr::Still>, plx_plex::plex::seerr::SeerrError> },
     /// Whether the YouTube app took the video.
     Trailer { opened: bool },
-    /// The Plex trailer of one title, or `None`.
-    TrailerClip { kind: plx_plex::plex::seerr::Kind, tmdb: u32, clip: Option<plx_plex::plex::discover_titles::Clip> },
+    /// One source's trailer of one title, or `None`.
+    TrailerClip { source: TrailerSource, kind: plx_plex::plex::seerr::Kind, tmdb: u32, clip: Option<plx_plex::plex::discover_titles::Clip> },
     /// One call of a title page's progress tracker, answered (`Busy` when another progress call is out).
     Progress { gen: u32, step: plx_plex::plex::progress::Step, outcome: plx_plex::plex::progress::Outcome },
     /// One Radarr or Sonarr queue read for the Mine row's chips.

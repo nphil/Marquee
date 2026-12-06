@@ -618,6 +618,16 @@ impl Metadata {
         self.media_version(None).and_then(|(_, m)| m.part.first())
     }
 
+    /// The version of an extra to play: of those with a playable part, the tallest, then the one with
+    /// the highest bitrate. PMS lists an IVA trailer's renditions as separate versions
+    /// (`…/video.mp4?fmt=4&bitrate=2500`, `…&bitrate=5000`), and the first listed is not the best.
+    pub fn sharpest_media(&self) -> Option<&Media> {
+        self.media
+            .iter()
+            .filter(|m| m.part.first().is_some_and(|p| !p.key.is_empty()))
+            .max_by_key(|m| (m.height, m.width, m.bitrate))
+    }
+
     /// The version a `/decision` body describes: the one PMS marks `selected`, else its first.
     /// A decision answers for the `mediaIndex` it was asked about, so this is the chosen
     /// version's output, never version 0's by position.

@@ -2301,6 +2301,7 @@ mod tests {
             dur_ms: 120_000,
             bitrate: 2_500,
             thumb: String::new(),
+            ..Default::default()
         }
     }
 

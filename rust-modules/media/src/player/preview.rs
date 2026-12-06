@@ -18,15 +18,15 @@
 //! Every non-in-place seek path in `player::engine` falls back to `reload_at` — a fresh Starfish
 //! `Load` — which is exactly why this used to be refused outright: an un-admitted reload spends a
 //! 64 KiB slot outside [`CYCLE_BUDGET`]'s accounting, and a reload that then fails would be
-//! observed as an admitted-Load failure, arming the process-wide breaker and ending trailer
-//! autoplay for every later item in the session. [`seek`] closes both halves of that hazard rather
+//! observed as an admitted-Load failure, marking the source failed. [`seek`] closes both halves
+//! of that hazard rather
 //! than routing around it: [`Machine::admit_seek`] counts the reload against [`CYCLE_BUDGET`] the
 //! moment `reload_at` actually issues it (mirroring [`admit`](Machine::admit)'s own timing), and
-//! [`Machine::fail_admitted`] does not arm the breaker for a failure that lands after this
+//! [`Machine::fail_admitted`] does not mark the source failed for a failure that lands after this
 //! session's first picture — a seek that goes wrong inside a trailer that already proved it plays
 //! is a LOCAL failure (this preview stops, [`view`] goes back to [`View::STILL`], and
 //! `screens::detail`'s own `!view.picture` rule falls the page back out of full-trailer mode),
-//! never a reason to disable autoplay for the rest of the session. **Budget exhaustion is the
+//! never a reason to refuse that trailer again. **Budget exhaustion is the
 //! conservative case**: [`seek`] refuses before calling `reload_at` at all and the trailer keeps
 //! playing exactly where it was — a seek is a nice-to-have on a preview that still has no watch
 //! state to protect, and the budget is shared with every later item's autoplay, so it is not worth
@@ -71,14 +71,25 @@ pub const DWELL_S: f32 = 2.0;
 /// Scroll, in px, at which the opaque cover is fully up and the plane is released.
 pub const COVER_SCROLL: f32 = 160.0;
 
-/// Per-item negative facts. The breaker is process-wide and is not stored here, so evicting an
-/// item cannot clear it and a breaker-open lookup is not mistaken for "this trailer refused".
+/// Per-item negative facts.
 const CACHE_CAP: usize = 64;
+
+/// How long a failed Load keeps its own source out. A source that could not start (a CDN that timed
+/// out, a relay that was down) is tried again after this; no failure ever refuses another source or
+/// title. The other facts stay for the session.
+pub const FAIL_COOLDOWN_MS: u32 = 60_000;
+
+/// How long an admitted Load may take to show its first picture before it counts as failed. A
+/// trailer that cannot deliver its first segment in this time is abandoned for the next source.
+pub const STARTUP_STALL_MS: u32 = 8_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fact {
     NoExtra,
     RefusedDirect,
+    /// This source's admitted Load failed (or stalled) before its first picture. Only this source
+    /// is skipped; the title's next source is still tried.
+    LoadFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +108,6 @@ pub enum Start {
     Accepted,
     Disabled,
     Cached(Fact),
-    BreakerOpen,
     BudgetSpent,
     /// The TV is short of memory (the app's memory guard); autoplay resumes when it recovers.
     MemoryShort,
@@ -140,6 +150,8 @@ struct Entry {
     sid: u32,
     rk: String,
     fact: Fact,
+    /// When the fact was recorded, on [`Machine::clock_ms`]; only [`Fact::LoadFailed`] expires.
+    at_ms: u32,
 }
 
 /// Host-testable machine. The app loop drives it. Tests drive it the same way, with no Starfish.
@@ -147,7 +159,8 @@ struct Entry {
 pub struct Machine {
     phase: Phase,
     cycles: u32,
-    breaker: bool,
+    /// The monotonic clock facts age on, set by the singleton and by tests.
+    clock_ms: u32,
     nops: u32,
     cache: Vec<Entry>,
     admitted: bool,
@@ -166,7 +179,7 @@ impl Default for Machine {
         Self {
             phase: Phase::Idle,
             cycles: 0,
-            breaker: false,
+            clock_ms: 0,
             nops: 0,
             cache: Vec::new(),
             admitted: false,
@@ -187,8 +200,8 @@ impl Machine {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn breaker_open(&self) -> bool {
-        self.breaker
+    pub fn set_clock(&mut self, ms: u32) {
+        self.clock_ms = ms;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -222,8 +235,6 @@ impl Machine {
             Some(Start::Disabled)
         } else if self.memory_short {
             Some(Start::MemoryShort)
-        } else if self.breaker {
-            Some(Start::BreakerOpen)
         } else if self.cycles >= CYCLE_BUDGET {
             Some(Start::BudgetSpent)
         } else {
@@ -236,6 +247,7 @@ impl Machine {
         self.cache
             .iter()
             .find(|e| e.sid == sid && e.rk == rk)
+            .filter(|e| e.fact != Fact::LoadFailed || self.clock_ms.wrapping_sub(e.at_ms) < FAIL_COOLDOWN_MS)
             .map(|e| e.fact)
     }
 
@@ -244,8 +256,10 @@ impl Machine {
     }
 
     fn remember_raw(&mut self, sid: u32, rk: &str, fact: Fact) {
+        let at_ms = self.clock_ms;
         if let Some(existing) = self.cache.iter_mut().find(|e| e.sid == sid && e.rk == rk) {
             existing.fact = fact;
+            existing.at_ms = at_ms;
             return;
         }
         if self.cache.len() >= CACHE_CAP {
@@ -255,10 +269,11 @@ impl Machine {
             sid,
             rk: rk.to_owned(),
             fact,
+            at_ms,
         });
     }
 
-    /// The Load was admitted. Counts against the budget. Does not arm the breaker.
+    /// The Load was admitted. Counts against the budget.
     pub fn admit(&mut self) {
         if self.phase == Phase::Fetching || self.phase == Phase::Loading {
             self.phase = Phase::Loading;
@@ -303,22 +318,34 @@ impl Machine {
         self.key = None;
     }
 
-    /// An admitted Load that then failed. This is what arms the breaker — UNLESS this session has
+    /// An admitted Load that then failed. Its source is remembered as failed for
+    /// [`FAIL_COOLDOWN_MS`] (`Fact::LoadFailed`), so the title's next source is tried and this one
+    /// is not again meanwhile — UNLESS this session has
     /// already shown a picture before now (`picture_ms.is_some()`), which only happens once a
     /// seek's own `reload_at` was admitted ([`admit_seek`]) partway through an already-playing
     /// trailer. That failure says "this seek went wrong", not "this trailer cannot play" — the
-    /// trailer already proved the opposite — so it must not disable autoplay for every later item
-    /// in the session. Either way the cycle already spent stays spent and this session stops: an
-    /// admission refusal (never admitted in the first place) must not come through here.
+    /// trailer already proved the opposite — so it does not mark the source. Either way
+    /// the cycle already spent stays spent and this session stops: an admission refusal (never
+    /// admitted in the first place) must not come through here.
     pub fn fail_admitted(&mut self, num: u32) {
-        if self.admitted && !self.breaker && self.picture_ms.is_none() {
-            self.breaker = true;
+        if self.admitted && self.picture_ms.is_none() {
+            if let Some((sid, rk)) = self.key.take() {
+                self.remember_raw(sid, &rk, Fact::LoadFailed);
+            }
         }
         self.last_num = num;
         self.nops += 1;
         self.phase = Phase::Idle;
         self.admitted = false;
         self.key = None;
+    }
+
+    /// Has an admitted Load gone [`STARTUP_STALL_MS`] without a picture?
+    pub fn stalled(&self, now_ms: u32) -> bool {
+        self.admitted
+            && self.picture_ms.is_none()
+            && matches!(self.phase, Phase::Loading | Phase::Binding)
+            && now_ms.wrapping_sub(self.started_ms) >= STARTUP_STALL_MS
     }
 
     /// Would a user-driven seek's reload have room in the shared budget? A pure query so [`seek`]
@@ -501,8 +528,15 @@ fn slot() -> &'static std::sync::Mutex<Machine> {
     MACHINE.get_or_init(|| std::sync::Mutex::new(Machine::default()))
 }
 
+/// Milliseconds on a clock that only moves forward, which the machine's failure facts age on.
+fn mono_ms() -> u32 {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_millis() as u32
+}
+
 fn with_mut<T>(f: impl FnOnce(&mut Machine) -> T) -> T {
     let mut guard = slot().lock().unwrap_or_else(|e| e.into_inner());
+    guard.clock_ms = mono_ms();
     f(&mut guard)
 }
 
@@ -542,6 +576,12 @@ pub fn blocked(sid: ServerId, rk: &str) -> bool {
         crate::player::log(&format!("preview: blocked rk={rk} reason={reason:?}"));
     }
     told.0.is_some()
+}
+
+/// Has this source already failed to load, or been refused, this session? The detail page skips
+/// such a source for the title's next one.
+pub fn unusable(sid: ServerId, rk: &str) -> bool {
+    with_mut(|m| m.fact(sid, rk).is_some())
 }
 
 /// Has the preview session now running, or the one that last ran, put a picture on the panel?
@@ -709,6 +749,8 @@ pub struct PumpFacts {
     pub ended: bool,
     pub failed: bool,
     pub seen_frame: bool,
+    /// An admitted Load has gone [`STARTUP_STALL_MS`] without a picture.
+    pub stalled: bool,
 }
 
 /// Decide what [`after_pump`] must do. Abandoning is not asked here — it waits on the Load
@@ -740,7 +782,7 @@ pub fn settle(f: PumpFacts) -> Settle {
     // machine lost track of it — nothing else will stop it.
     if f.ended {
         Settle::Ended
-    } else if f.failed && !f.seen_frame {
+    } else if (f.failed || f.stalled) && !f.seen_frame {
         Settle::Failed
     } else {
         Settle::Nothing
@@ -750,7 +792,7 @@ pub fn settle(f: PumpFacts) -> Settle {
 /// After the engine pump, every frame playback may run — NOT only while an engine is started:
 /// a refused landing and a stale machine have no engine at all, and are exactly what used to
 /// strand the machine outside Idle (and every later autoplay with it). Finishes an abandoned Load
-/// once the media thread has returned, logs the first picture, and arms the breaker if an
+/// once the media thread has returned, logs the first picture, and marks the source failed if an
 /// admitted Load failed before any frame.
 ///
 /// **It only ever stops a PREVIEW engine.** A machine that is out of step with the installed
@@ -803,6 +845,7 @@ pub fn after_pump(
         ended: crate::player::ended(),
         failed: super::SHARED.load_failed.load(std::sync::atomic::Ordering::Acquire),
         seen_frame,
+        stalled: with_mut(|m| m.stalled(now_ms)),
     };
     match settle(facts) {
         Settle::Nothing => {}
@@ -812,6 +855,9 @@ pub fn after_pump(
             retire(ps, pa, "eos");
         }
         Settle::Failed => {
+            if facts.stalled && !facts.failed {
+                crate::player::log(&format!("preview: no picture after {STARTUP_STALL_MS} ms"));
+            }
             transition("admitted Load failed", |m| m.fail_admitted(601));
             retire(ps, pa, "admitted Load failed");
         }
@@ -876,7 +922,7 @@ pub enum SeekOutcome {
     /// old engine down BEFORE this can be known (its own doc), so there is no "keep playing where
     /// it was" left to fall back to: the preview stops. The native call never got a slot
     /// (`refuse_admission`'s own meaning), so nothing is charged against the budget and the
-    /// breaker stays closed.
+    /// source is not marked failed.
     Failed,
 }
 
@@ -1020,24 +1066,75 @@ mod tests {
     }
 
     #[test]
-    fn an_admission_refusal_does_not_arm_the_breaker_or_spend_the_budget() {
+    fn an_admission_refusal_does_not_mark_the_source_or_spend_the_budget() {
         let mut m = Machine::default();
         assert_eq!(m.start(sid(), "rk", 0, true), Start::Accepted);
         m.refuse_admission();
-        assert!(!m.breaker_open());
         assert_eq!(m.cycles(), 0);
         assert_eq!(m.phase(), Phase::Idle);
         assert_eq!(m.start(sid(), "rk", 1, true), Start::Accepted);
     }
 
     #[test]
-    fn an_admitted_then_failed_load_arms_the_breaker() {
+    fn an_admitted_then_failed_load_skips_only_that_source() {
         let mut m = Machine::default();
-        assert_eq!(m.start(sid(), "rk", 0, true), Start::Accepted);
+        assert_eq!(m.start(sid(), "plex", 0, true), Start::Accepted);
         m.admit();
         m.fail_admitted(601);
-        assert!(m.breaker_open());
-        assert_eq!(m.start(sid(), "other", 1, true), Start::BreakerOpen);
+        assert!(m.fact(sid(), "plex") == Some(Fact::LoadFailed));
+        assert_eq!(m.start(sid(), "plex", 1, true), Start::Cached(Fact::LoadFailed));
+        assert_eq!(m.start(sid(), "yattee", 1, true), Start::Accepted, "the title's next source is still tried");
+    }
+
+    #[test]
+    fn one_titles_failures_never_block_another_title_or_a_library_trailer() {
+        let mut m = Machine::default();
+        // Stigmata's sources both fail
+        for source in ["trailer:0:10307", "trailer:0:10307:yattee"] {
+            assert_eq!(m.start(sid(), source, 0, true), Start::Accepted);
+            m.admit();
+            m.fail_admitted(601);
+        }
+        // a library title's own trailer, and another Discover title, still start
+        assert_eq!(m.start(sid(), "23370", 1, true), Start::Accepted);
+        m.admit();
+        m.stopped();
+        assert_eq!(m.start(sid(), "trailer:0:603", 2, true), Start::Accepted);
+        // while each failed source stays refused
+        m.stopped();
+        assert_eq!(m.start(sid(), "trailer:0:10307", 3, true), Start::Cached(Fact::LoadFailed));
+    }
+
+    #[test]
+    fn a_failed_source_is_tried_again_after_the_cooldown() {
+        let mut m = Machine::default();
+        m.set_clock(5_000);
+        assert_eq!(m.start(sid(), "plex", 0, true), Start::Accepted);
+        m.admit();
+        m.fail_admitted(601);
+        m.set_clock(5_000 + FAIL_COOLDOWN_MS - 1);
+        assert_eq!(m.fact(sid(), "plex"), Some(Fact::LoadFailed));
+        m.set_clock(5_000 + FAIL_COOLDOWN_MS);
+        assert_eq!(m.fact(sid(), "plex"), None);
+        assert_eq!(m.start(sid(), "plex", 1, true), Start::Accepted);
+        // a refusal that is not a failed Load does not expire
+        m.refuse_direct(sid(), "direct");
+        m.set_clock(5_000 + 10 * FAIL_COOLDOWN_MS);
+        assert_eq!(m.fact(sid(), "direct"), Some(Fact::RefusedDirect));
+    }
+
+    #[test]
+    fn a_load_with_no_picture_after_the_startup_window_counts_as_failed() {
+        let mut m = Machine::default();
+        assert_eq!(m.start(sid(), "rk", 1_000, true), Start::Accepted);
+        assert!(!m.stalled(1_000 + STARTUP_STALL_MS), "not admitted: the resolve is not the Load");
+        m.admit();
+        assert!(!m.stalled(1_000 + STARTUP_STALL_MS - 1));
+        assert!(m.stalled(1_000 + STARTUP_STALL_MS));
+        m.bound();
+        assert!(m.stalled(1_000 + STARTUP_STALL_MS), "bound but still no frame");
+        assert!(m.picture(1_000 + STARTUP_STALL_MS).is_some());
+        assert!(!m.stalled(1_000 + 3 * STARTUP_STALL_MS), "a playing trailer is never a stall");
     }
 
     #[test]
@@ -1049,7 +1146,6 @@ mod tests {
             m.stopped();
         }
         assert_eq!(m.start(sid(), "rk", 99, true), Start::BudgetSpent);
-        assert!(!m.breaker_open(), "exhaustion is not a teardown anomaly");
     }
 
     /// **Requirement 1's own gate: [`seek`] must refuse a user-driven seek once the shared budget
@@ -1073,16 +1169,14 @@ mod tests {
         );
     }
 
-    /// **Requirement 2's own hazard: an admitted SEEK's failure must not arm the process-wide
-    /// breaker the way a cold start's admitted-Load failure does.** The only thing that tells the
-    /// two apart is `picture_ms` — this session already proved it can show a picture before the
-    /// seek's own `reload_at` was ever admitted, so a later `fail_admitted` reads as "this seek
-    /// went wrong", not "this trailer cannot play", and leaves autoplay armed for every later item.
-    /// Contrast with `an_admitted_then_failed_load_arms_the_breaker` above, which is the SAME
-    /// `fail_admitted` call on a machine that has never shown a picture — the breaker DOES arm
-    /// there, which is exactly the case this one must not regress into.
+    /// **An admitted SEEK's failure must not mark the source that was playing.** The only thing that
+    /// tells it from a cold start's admitted-Load failure is `picture_ms` — this session already
+    /// proved it can show a picture before the seek's own `reload_at` was ever admitted, so a later
+    /// `fail_admitted` reads as "this seek went wrong", not "this trailer cannot play". Contrast
+    /// with `an_admitted_then_failed_load_skips_only_that_source` above, which is the SAME
+    /// `fail_admitted` call on a machine that has never shown a picture.
     #[test]
-    fn a_failed_seek_after_a_shown_picture_does_not_arm_the_breaker() {
+    fn a_failed_seek_after_a_shown_picture_does_not_mark_the_source() {
         let mut m = Machine::default();
         assert_eq!(m.start(sid(), "rk", 0, true), Start::Accepted);
         m.admit();
@@ -1096,12 +1190,9 @@ mod tests {
         m.admit_seek();
         assert_eq!(m.cycles(), 2, "the seek's reload is admitted against the budget too");
         m.fail_admitted(601);
+        assert_eq!(m.fact(sid(), "rk"), None, "the source that played is not marked failed");
 
-        assert!(
-            !m.breaker_open(),
-            "a seek gone wrong inside an already-proven trailer must not disable autoplay \
-             for every later item this session"
-        );
+        assert_eq!(m.fact(sid(), "other"), None);
         assert_eq!(m.phase(), Phase::Idle, "the failed seek still stops this session's preview");
         assert_eq!(
             m.start(sid(), "other", 1, true),
@@ -1156,12 +1247,11 @@ mod tests {
             Start::Cached(Fact::RefusedDirect)
         );
         m.fail_admitted(0);
-        assert!(!m.breaker_open(), "a failure that was never admitted is not the breaker");
         assert_eq!(m.start(sid(), "arm", 1, true), Start::Accepted);
         m.admit();
         m.fail_admitted(601);
-        assert!(m.breaker_open());
-        assert_eq!(m.start(sid(), "later", 0, true), Start::BreakerOpen);
+        assert_eq!(m.start(sid(), "arm", 2, true), Start::Cached(Fact::LoadFailed));
+        assert_eq!(m.start(sid(), "later", 0, true), Start::Accepted);
         let mut full = Machine::default();
         for i in 0..CACHE_CAP {
             full.remember(sid(), &format!("k{i}"), Fact::NoExtra);
@@ -1252,6 +1342,7 @@ mod tests {
             ended: false,
             failed: false,
             seen_frame: true,
+            stalled: false,
         }
     }
 
@@ -1294,6 +1385,17 @@ mod tests {
         let resolving = PumpFacts { preview: false, live: false, resolving: true, ..facts(Phase::Fetching) };
         assert_eq!(settle(resolving), Settle::Nothing);
         assert_eq!(settle(PumpFacts { resolving: false, ..resolving }), Settle::Stale);
+    }
+
+    /// A preview whose Load has produced no picture within the startup window fails like one that
+    /// errored, so the page moves on to the title's next source; one that already shows a picture
+    /// is left alone.
+    #[test]
+    fn a_stalled_load_fails_unless_a_picture_is_up() {
+        let stalled = PumpFacts { stalled: true, seen_frame: false, ..facts(Phase::Loading) };
+        assert_eq!(settle(stalled), Settle::Failed);
+        assert_eq!(settle(PumpFacts { seen_frame: true, ..stalled }), Settle::Nothing);
+        assert_eq!(settle(PumpFacts { preview: false, ..stalled }), Settle::Stale, "a film's slow start is not the preview's");
     }
 
     /// A `/decision` that refuses a preview (not a direct play) lands with no URL, `pump_play`

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trailers: no trailer plays below 720p. A library trailer plays its best rendition (the tallest, then the highest bitrate, not the first listed), a Plex trailer picks at most 1080p, 30 Mbit/s and H.264, and a source that offers nothing at 720p or above is skipped for the next: the library's own, then Plex's, then YouTube through Yattee (the 360p file with sound is no longer a fallback). With no sharp source the art stays. A trailer that fails or shows no picture within 8 seconds no longer stops trailers for the whole session: only that title's source is set aside, for a minute, and never another title or a library trailer.
+
 ## 0.16.0
 
 - Find: the Home, Movies, TV Shows and Discover pages carry a Search, Refine and Moods pill beside the tabs. Search opens scoped to the page it was opened from (Movies, TV Shows, or everything elsewhere), and under Movies and TV Shows it adds a More to download row of titles not in the library. Refine and Moods on Home open the library narrowed by the choice, with More to download for films and shows; the old Filter section of the Library Sort menu now lives in Refine, and clearing a filter clears it on the other library too. Discover search hides titles already available. Not yet checked on the TV.

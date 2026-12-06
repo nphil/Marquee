@@ -3,13 +3,13 @@
 //!
 //! * `GET /api/v1/search?q=…&type=video` answers an array of videos, each with `videoId`, `title`,
 //!   `author`, `lengthSeconds`, `liveNow` and `isUpcoming`.
-//! * `GET /api/v1/videos/{id}?proxy=true` answers the video with `formatStreams`: whole files with
-//!   sound. With `proxy=true` the server rewrites each stream to its own `/proxy/relay?url=…&sig=…&exp=…`,
-//!   which carries its signature in the address, takes no login, answers Range requests and expires after
-//!   six hours. The only whole file with sound is YouTube's 360p `mp4`, kept as the fallback.
-//!   Sharper trailers are `adaptiveFormats`: an H.264 video-only `mp4` (up to 1080p) and an AAC `m4a`,
-//!   each relayed the same way; `media::pairmux` lays the two out as one file. The HLS master is not
-//!   used: its variants are video-only with separate audio renditions.
+//! * `GET /api/v1/videos/{id}?proxy=true` answers the video with `adaptiveFormats`: an H.264 video-only
+//!   `mp4` (720p to 1080p taken) and an AAC `m4a`. With `proxy=true` the server rewrites each stream to
+//!   its own `/proxy/relay?url=…&sig=…&exp=…`, which carries its signature in the address, takes no
+//!   login, answers Range requests and expires after six hours; `media::pairmux` lays the two out as
+//!   one file. The only whole file with sound, YouTube's 360p `mp4` (`formatStreams`), and the HLS
+//!   master (video-only variants with separate audio renditions) are never used: a video with no sharp
+//!   pair is no trailer.
 //! * Credentials are an HTTP Basic header on the API calls; a wrong login answers `401`.
 //!
 //! Which video is a title's trailer is decided from what is known, never guessed: first the YouTube
@@ -146,8 +146,9 @@ impl<'a, T: Transport> Yattee<'a, T> {
         }
         let video = self.get(&format!("/api/v1/videos/{id}?proxy=true")).ok()?;
         let playable = !flag(&video, "liveNow") && !flag(&video, "isUpcoming") && LENGTH_S.contains(&video["lengthSeconds"].as_u64().unwrap_or(0));
-        let master = stream_of(self.link, &video).filter(|_| playable)?;
-        Some(Clip { title: video["title"].as_str().unwrap_or_default().to_string(), master, split: split_of(self.link, &video) })
+        let (picture, sound) = split_of(self.link, &video).filter(|_| playable)?;
+        // `master` is the picture file until the two are woven into one address (`app::requests::woven`)
+        Some(Clip { title: video["title"].as_str().unwrap_or_default().to_string(), master: picture.clone(), split: Some((picture, sound)) })
     }
 }
 
@@ -249,16 +250,19 @@ fn relayed<'v>(link: &YatteeLink, s: &'v Value) -> Option<&'v str> {
     (authority.eq_ignore_ascii_case(link.host()?) && path.starts_with("proxy/")).then_some(url)
 }
 
-/// The tallest H.264 video-only `mp4` up to 1080p and the best AAC `m4a`, both relayed by the link's
-/// server: YouTube's sharp trailers, which come as two files. The set's decoder takes H.264 and AAC
-/// only (no VP9 or AV1), and 1080p is what the preview is sized for.
+/// The least height a trailer is played at.
+pub const MIN_HEIGHT: u64 = 720;
+
+/// The tallest H.264 video-only `mp4` from 720p to 1080p and the best AAC `m4a`, both relayed by the
+/// link's server: YouTube's sharp trailers, which come as two files. The set's decoder takes H.264 and
+/// AAC only (no VP9 or AV1), 1080p is what the preview is sized for, and nothing below 720p is played.
 pub fn split_of(link: &YatteeLink, video: &Value) -> Option<(String, String)> {
     let formats = video["adaptiveFormats"].as_array()?;
     let kind = |s: &Value| s["type"].as_str().unwrap_or_default().to_owned();
     let picture = formats
         .iter()
         .filter(|s| s["container"].as_str() == Some("mp4") && kind(s).contains("avc1"))
-        .filter_map(|s| Some((s["height"].as_u64().filter(|h| *h <= 1080)?, relayed(link, s)?)))
+        .filter_map(|s| Some((s["height"].as_u64().filter(|h| (MIN_HEIGHT..=1080).contains(h))?, relayed(link, s)?)))
         .max_by_key(|(height, _)| *height)?;
     let sound = formats
         .iter()
@@ -266,20 +270,6 @@ pub fn split_of(link: &YatteeLink, video: &Value) -> Option<(String, String)> {
         .filter_map(|s| Some((s["bitrate"].as_str().and_then(|b| b.parse::<u64>().ok()).or(s["bitrate"].as_u64())?, relayed(link, s)?)))
         .max_by_key(|(bitrate, _)| *bitrate)?;
     Some((picture.1.to_owned(), sound.1.to_owned()))
-}
-
-/// The relayed stream of a video: the tallest whole `mp4` file with sound that the link's own server
-/// relays. A stream elsewhere (the server was not asked to relay it, or rewrote nothing) is not taken:
-/// the player gets no address it could not reach the way the server was.
-pub fn stream_of(link: &YatteeLink, video: &Value) -> Option<String> {
-    video["formatStreams"]
-        .as_array()?
-        .iter()
-        .filter(|s| s["container"].as_str() == Some("mp4"))
-        .filter(|s| s["type"].as_str().is_some_and(|t| t.contains("avc1") && t.contains("mp4a")))
-        .filter_map(|s| Some((s["height"].as_u64().unwrap_or(0), relayed(link, s)?.to_string())))
-        .max_by_key(|(height, _)| *height)
-        .map(|(_, url)| url)
 }
 
 #[cfg(test)]

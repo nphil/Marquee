@@ -22,7 +22,7 @@ use plx_plex::plex::seerr_cache::{self, Hub, Key, Login, Part, Piece, Sink, Work
 use plx_plex::plex::session::SeerrChange;
 #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
 use plx_plex::plex::session::sim_link;
-use plx_screens::registry::{PersonCredit, PersonPage, RequestsCmd, RequestsReply, TitlePage};
+use plx_screens::registry::{PersonCredit, PersonPage, RequestsCmd, RequestsReply, TitlePage, TrailerSource};
 use plx_plex::plex::arr::CurlTransport as ArrCurl;
 use plx_plex::plex::nzbget::CurlTransport as NzbGetCurl;
 use plx_plex::plex::progress::{self, Fail as ProgressFail};
@@ -417,14 +417,18 @@ fn discover_trailer(kind: Kind, tmdb: u32) -> Option<plx_plex::plex::discover_ti
     account.trailer_clip(&matched.hex, &mut transport).ok().flatten()
 }
 
-/// The trailer sources in the order they are tried: Plex's own, asked only for a title it can name by TMDB
-/// id, then YouTube's. The second is not asked once the first has answered.
-fn trailer_in_order(
+/// One source's trailer. Plex's own is asked only for a title it can name by TMDB id; YouTube's through
+/// the viewer's Yattee Server is asked only when the page wants it, once Plex's has none or failed to play.
+fn trailer_from(
+    source: TrailerSource,
     tmdb: u32,
     plex: impl FnOnce() -> Option<discover_titles::Clip>,
     youtube: impl FnOnce() -> Option<discover_titles::Clip>,
 ) -> Option<discover_titles::Clip> {
-    (tmdb != 0).then(plex).flatten().or_else(youtube)
+    match source {
+        TrailerSource::Plex => (tmdb != 0).then(plex).flatten(),
+        TrailerSource::Yattee => youtube(),
+    }
 }
 
 /// How long a trailer address the Yattee Server gave is kept: its relayed streams expire after six hours.
@@ -448,19 +452,16 @@ pub(crate) fn forget_yattee_clips() {
 fn yattee_trailer(kind: Kind, tmdb: u32, title: &str, year: u32, videos: &[plx_plex::plex::seerr::Video]) -> Option<discover_titles::Clip> {
     let link = plx_plex::plex::session::peek().yattee();
     let clip = yattee_clip(&link, &plx_plex::plex::yattee::CurlTransport, kind, tmdb, title, year, videos, seerr_cache::now())?;
-    Some(woven(clip, |video, audio| plx_media::pairserve::shared().map(|server| server.register(video, audio))))
+    woven(clip, |video, audio| plx_media::pairserve::shared().map(|server| server.register(video, audio)))
 }
 
-/// The clip at its sharpest: a trailer that comes as a video file and an audio file is played at the
-/// loopback address `register` gives for the two woven as one; with no such address (the local server
-/// did not start) the 360p file with sound stays.
-fn woven(mut clip: discover_titles::Clip, register: impl FnOnce(&str, &str) -> Option<String>) -> discover_titles::Clip {
-    if let Some((video, audio)) = clip.split.take() {
-        if let Some(url) = register(&video, &audio) {
-            clip.master = url;
-        }
-    }
-    clip
+/// The clip at the loopback address `register` gives for its video and audio files woven as one. With
+/// no such address (the local server did not start) there is no clip: the 360p file with sound is
+/// never played in its place.
+fn woven(mut clip: discover_titles::Clip, register: impl FnOnce(&str, &str) -> Option<String>) -> Option<discover_titles::Clip> {
+    let Some((video, audio)) = clip.split.take() else { return Some(clip) };
+    clip.master = register(&video, &audio)?;
+    Some(clip)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -959,16 +960,14 @@ impl Bridge {
                     say(&back, RequestsReply::Trailer { opened: false });
                 }
             }
-            RequestsCmd::TrailerClip { kind, tmdb, title, year, videos, reply } => {
+            RequestsCmd::TrailerClip { source, kind, tmdb, title, year, videos, reply } => {
                 let back = reply.clone();
                 let spawned = plx_base::task::spawn_small("trailer-clip", move || {
-                    // Plex's own trailer first (a title it does not know by TMDB id has none), then YouTube's
-                    // through the viewer's Yattee Server when they switched that on.
-                    let clip = trailer_in_order(tmdb, || discover_trailer(kind, tmdb), || yattee_trailer(kind, tmdb, &title, year, &videos));
-                    say(&reply, RequestsReply::TrailerClip { kind, tmdb, clip });
+                    let clip = trailer_from(source, tmdb, || discover_trailer(kind, tmdb), || yattee_trailer(kind, tmdb, &title, year, &videos));
+                    say(&reply, RequestsReply::TrailerClip { source, kind, tmdb, clip });
                 });
                 if !spawned {
-                    say(&back, RequestsReply::TrailerClip { kind, tmdb, clip: None });
+                    say(&back, RequestsReply::TrailerClip { source, kind, tmdb, clip: None });
                 }
             }
             RequestsCmd::Request { kind, tmdb, seasons, reply } => run(SeerrJob::Request { kind, tmdb, seasons }, reply),
@@ -1162,26 +1161,26 @@ mod tests {
     impl plx_plex::plex::yattee::Transport for CountingYattee {
         fn get(&self, _: &plx_plex::plex::session::YatteeLink, path: &str) -> Result<plx_plex::plex::yattee::Reply, plx_plex::plex::yattee::TransportError> {
             self.0.set(self.0.get() + 1);
-            // every video is a trailer-sized one with a relayed 360p file; every search finds the official upload
+            // every video is a trailer-sized one with a relayed 1080p picture and sound; every search finds the official upload
             let body = if path.starts_with("/api/v1/search") {
                 serde_json::json!([{"type": "video", "videoId": "abcdefghijk", "title": "Hush | Official Trailer", "author": "Universal Pictures", "lengthSeconds": 90}])
             } else {
-                serde_json::json!({"title": "Hush | Official Trailer", "lengthSeconds": 90, "formatStreams": [
-                    {"container": "mp4", "type": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "height": 360, "url": "https://y.example.net/proxy/relay?sig=s"}]})
+                serde_json::json!({"title": "Hush | Official Trailer", "lengthSeconds": 90, "adaptiveFormats": [
+                    {"container": "mp4", "type": "video/mp4; codecs=\"avc1.640028\"", "height": 1080, "bitrate": "1274820", "url": "https://y.example.net/proxy/relay?v"},
+                    {"container": "m4a", "type": "audio/m4a; codecs=\"mp4a.40.2\"", "height": 0, "bitrate": "129527", "url": "https://y.example.net/proxy/relay?a"}]})
             };
             Ok(plx_plex::plex::yattee::Reply { status: 200, body: body.to_string().into_bytes() })
         }
     }
 
     #[test]
-    fn a_split_clip_plays_at_the_woven_address_or_stays_the_360p_file_when_there_is_none() {
-        let clip = || discover_titles::Clip { title: "T".into(), master: "https://y/360".into(), split: Some(("https://y/v".into(), "https://y/a".into())) };
-        let sharp = woven(clip(), |v, a| Some(format!("http://127.0.0.1:1/{v}|{a}")));
+    fn a_split_clip_plays_at_the_woven_address_and_has_no_clip_when_there_is_none() {
+        let clip = || discover_titles::Clip { title: "T".into(), master: "https://y/v".into(), split: Some(("https://y/v".into(), "https://y/a".into())) };
+        let sharp = woven(clip(), |v, a| Some(format!("http://127.0.0.1:1/{v}|{a}"))).unwrap();
         assert_eq!((sharp.master.as_str(), sharp.split), ("http://127.0.0.1:1/https://y/v|https://y/a", None));
-        let kept = woven(clip(), |_, _| None);
-        assert_eq!(kept.master, "https://y/360");
+        assert_eq!(woven(clip(), |_, _| None), None, "the 360p file is not a fallback");
         let plain = discover_titles::Clip { title: "T".into(), master: "https://p/m.m3u8".into(), split: None };
-        assert_eq!(woven(plain.clone(), |_, _| panic!("nothing to weave")), plain);
+        assert_eq!(woven(plain.clone(), |_, _| panic!("nothing to weave")), Some(plain));
     }
 
     fn yattee_link(enabled: bool) -> plx_plex::plex::session::YatteeLink {
@@ -1203,7 +1202,7 @@ mod tests {
         let server = CountingYattee(Default::default());
         let ask = |title: &str, now: u64| yattee_clip(&yattee_link(true), &server, Kind::Movie, 0, title, 2024, &[], now);
         let clip = ask("Hush", 1_000).expect("the official upload");
-        assert_eq!(clip.master, "https://y.example.net/proxy/relay?sig=s");
+        assert_eq!(clip.master, "https://y.example.net/proxy/relay?v");
         let spent = server.0.get();
         assert_eq!(ask("Hush", 1_000 + YATTEE_CLIP_SECS - 1), Some(clip), "held: no call");
         assert_eq!(server.0.get(), spent);
@@ -1217,17 +1216,16 @@ mod tests {
     }
 
     #[test]
-    fn plex_is_asked_first_and_only_for_a_title_it_can_name() {
+    fn a_source_asks_only_itself_and_plex_only_for_a_title_it_can_name() {
         let clip = |name: &str| Some(discover_titles::Clip { title: name.into(), master: format!("https://{name}"), split: None });
         let asked = std::cell::Cell::new((0, 0));
-        let order = |tmdb, plex: Option<discover_titles::Clip>, youtube: Option<discover_titles::Clip>| {
+        let from = |source, tmdb| {
             asked.set((0, 0));
-            let got = trailer_in_order(tmdb, || { asked.set((asked.get().0 + 1, asked.get().1)); plex }, || { asked.set((asked.get().0, asked.get().1 + 1)); youtube });
+            let got = trailer_from(source, tmdb, || { asked.set((asked.get().0 + 1, asked.get().1)); clip("plex") }, || { asked.set((asked.get().0, asked.get().1 + 1)); clip("youtube") });
             (got.map(|c| c.title), asked.get())
         };
-        assert_eq!(order(7, clip("plex"), clip("youtube")), (Some("plex".into()), (1, 0)));
-        assert_eq!(order(7, None, clip("youtube")), (Some("youtube".into()), (1, 1)));
-        assert_eq!(order(0, clip("plex"), clip("youtube")), (Some("youtube".into()), (0, 1)));
-        assert_eq!(order(7, None, None), (None, (1, 1)));
+        assert_eq!(from(TrailerSource::Plex, 7), (Some("plex".into()), (1, 0)));
+        assert_eq!(from(TrailerSource::Yattee, 7), (Some("youtube".into()), (0, 1)));
+        assert_eq!(from(TrailerSource::Plex, 0), (None, (0, 0)));
     }
 }

@@ -29,8 +29,8 @@ use plx_ui::table::Row;
 use plx_ui::Rect;
 
 use super::hero::Get;
-use super::DetailScreen;
-use crate::registry::{AppFx, ContentArg, ContentLike, ContentReq, RequestsCmd, RequestsReply, TitlePage};
+use super::{DetailScreen, PreviewSource};
+use crate::registry::{AppFx, ContentArg, ContentLike, ContentReq, RequestsCmd, RequestsReply, TitlePage, TrailerSource};
 
 /// Rotten Tomatoes' own line: 60% and up is fresh (critics) or upright (audience).
 const RT_FRESH_FROM: u8 = 60;
@@ -99,9 +99,9 @@ pub(super) struct Foreign {
     launching: bool,
 }
 
-/// The trailer Plex itself streams for a title (else YouTube's, through the viewer's Yattee Server),
-/// played behind the hero. A title the library holds uses it only when the library has no trailer of
-/// its own.
+/// The trailers Plex itself streams for a title, then YouTube's through the viewer's Yattee Server,
+/// played behind the hero in that order: the next is tried when one fails to load. A title the library
+/// holds uses them only when the library's own trailer is absent or has failed.
 #[derive(Default)]
 pub(super) struct Provider {
     /// The title the trailer belongs to: this page's own, or the one the plex.tv catalog names. The
@@ -110,19 +110,41 @@ pub(super) struct Provider {
     /// The library title's name and year, which find its trailer when no id does.
     name: String,
     year: u32,
+    /// The YouTube videos TMDB lists for the title, for the Yattee search.
+    videos: Vec<plx_plex::plex::seerr::Video>,
     asked: bool,
-    clip: Option<Clip>,
+    plex: Option<Clip>,
+    /// YouTube's is asked for only once Plex's has none or has failed to play.
+    youtube_asked: bool,
+    youtube: Option<Clip>,
 }
 
 impl Provider {
-    pub(super) fn clip(&self) -> Option<&Clip> {
-        self.clip.as_ref()
+    /// The clips found so far, in the order they are tried, each with the key the preview machine
+    /// files it under. Each source has its own key, so one failing does not refuse the next.
+    pub(super) fn clips(&self) -> impl Iterator<Item = (String, &Clip)> {
+        let base = self.target.map(|(kind, tmdb)| clip_key(kind, tmdb, &self.name, self.year)).unwrap_or_default();
+        let youtube = self.youtube.as_ref().map(|clip| (format!("{base}:yattee"), clip));
+        self.plex.as_ref().map(|clip| (base, clip)).into_iter().chain(youtube)
     }
 
-    /// The key the preview machine files the clip under.
-    pub(super) fn key(&self) -> Option<String> {
-        self.clip.as_ref()?;
-        self.target.map(|(kind, tmdb)| clip_key(kind, tmdb, &self.name, self.year))
+    /// The clip to play now: the first that has not failed, else the last (which the machine then
+    /// refuses, so nothing more is tried).
+    pub(super) fn current(&self) -> Option<(String, &Clip)> {
+        let mut last = None;
+        for (key, clip) in self.clips() {
+            if !plx_media::player::preview::unusable(ServerId::UNSET, &key) {
+                return Some((key, clip));
+            }
+            last = Some((key, clip));
+        }
+        last
+    }
+
+    /// Whether Plex's clip was found and has failed to play, which is when YouTube's is wanted.
+    fn plex_failed(&self) -> bool {
+        self.plex.is_some()
+            && self.clips().next().is_some_and(|(key, _)| plx_media::player::preview::unusable(ServerId::UNSET, &key))
     }
 }
 
@@ -729,7 +751,15 @@ impl DetailScreen {
     ) {
         while let Ok(reply) = self.replies.try_recv() {
             match reply {
-                RequestsReply::TrailerClip { kind, tmdb, clip } if self.provider.target == Some((kind, tmdb)) => self.provider.clip = clip,
+                RequestsReply::TrailerClip { source, kind, tmdb, clip } if self.provider.target == Some((kind, tmdb)) => match source {
+                    TrailerSource::Plex => {
+                        self.provider.plex = clip;
+                        if self.provider.plex.is_none() {
+                            self.ask_youtube(fx);
+                        }
+                    }
+                    TrailerSource::Yattee => self.provider.youtube = clip,
+                },
                 RequestsReply::CatalogTitle { title, .. } => {
                     // a catalog that does not name the title leaves the id at 0: its name and year still find a trailer
                     if title.is_some() {
@@ -775,29 +805,64 @@ impl DetailScreen {
         }
     }
 
-    /// Ask the app for the title's trailer: Plex's, else YouTube's through the viewer's Yattee Server.
-    fn ask_trailer<H: ContentLike>(&self, kind: Kind, tmdb: u32, videos: Vec<plx_plex::plex::seerr::Video>, fx: &mut Effects<'_, H>) {
+    /// Ask the app for the title's trailer: Plex's, and when Plex's has none, YouTube's through the
+    /// viewer's Yattee Server.
+    fn ask_trailer<H: ContentLike>(&mut self, kind: Kind, tmdb: u32, videos: Vec<plx_plex::plex::seerr::Video>, fx: &mut Effects<'_, H>) {
+        self.provider.videos = videos;
+        if tmdb == 0 {
+            // Plex's catalog does not name the title, so it has no trailer to ask for
+            self.ask_youtube(fx);
+        } else {
+            self.ask_clip(TrailerSource::Plex, kind, tmdb, fx);
+        }
+    }
+
+    /// YouTube's trailer, asked at most once per page.
+    fn ask_youtube<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
+        let Some((kind, tmdb)) = self.provider.target else { return };
+        if !std::mem::replace(&mut self.provider.youtube_asked, true) {
+            self.ask_clip(TrailerSource::Yattee, kind, tmdb, fx);
+        }
+    }
+
+    fn ask_clip<H: ContentLike>(&self, source: TrailerSource, kind: Kind, tmdb: u32, fx: &mut Effects<'_, H>) {
         let cmd = RequestsCmd::TrailerClip {
+            source,
             kind,
             tmdb,
             title: self.provider.name.clone(),
             year: self.provider.year,
-            videos,
+            videos: self.provider.videos.clone(),
             reply: self.reply_tx.clone(),
         };
         self.ask_app(cmd, fx);
     }
 
-    /// A title the library holds with no trailer of its own: Plex's, found through the plex.tv
-    /// catalog, else YouTube's by its name. Asked once, and only while the autoplay setting is on.
+    /// Plex's trailer failed to play: ask for YouTube's, if that has not been asked yet.
+    pub(super) fn ask_next_trailer_source<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>) {
+        if !self.provider.youtube_asked && self.provider.plex_failed() {
+            self.ask_youtube(fx);
+        }
+    }
+
+    /// A title the library holds, asked for Plex's trailer through the plex.tv catalog and then
+    /// YouTube's by its name: when it has no trailer of its own, or that one failed to play. Asked
+    /// once, and only while the autoplay setting is on.
     fn ask_provider_for_owned<H: ContentLike>(&mut self, meta: plx_data::metadata::MetadataView<'_>, fx: &mut Effects<'_, H>) {
         if self.provider.asked {
             return;
         }
         let Some(d) = self.detail(meta) else { return };
+        // a library trailer sharp enough to play, and not failed, is the one shown: the providers are
+        // asked when it is too soft (below 720p), when the library has none, or once it has failed
+        if let Some(own) = d.preview_trailer() {
+            if !plx_media::player::preview::unusable(plx_media::route::item_sid(self.sid), &own.rk) {
+                return;
+            }
+        }
         self.provider.asked = true;
         // a film or a show: an episode or a season has no trailer of its own to look for
-        if d.trailer().is_some() || !plx_media::player::preview::enabled() || !matches!(d.kind.as_str(), "movie" | "show") {
+        if !plx_media::player::preview::enabled() || !matches!(d.kind.as_str(), "movie" | "show") {
             return;
         }
         let kind = if d.is_show { Kind::Tv } else { Kind::Movie };
@@ -968,24 +1033,23 @@ impl DetailScreen {
         }
     }
 
-    /// The `(sid, rk)` `player::preview` keys this page's trailer facts on: the library's own trailer's
-    /// rk (matching `note_refused_direct`, set from that same extra once the Load starts), else
-    /// Plex's clip for the title, else the item (matching `note_no_extra`, which fires before any
+    /// The `(sid, rk)` `player::preview` keys this page's trailer facts on: the source being played,
+    /// the first of the library's own trailer, Plex's clip and YouTube's that has not failed — the
+    /// library trailer's rk (matching `note_refused_direct`, set from that same extra once the Load
+    /// starts), a clip's own key — else the item (matching `note_no_extra`, which fires before any
     /// extra-specific session exists). The dwell gate checks `blocked` against this, or a refused
     /// trailer's cache entry is written under a key nothing ever looks up again.
     pub(super) fn preview_target(&self, meta: plx_data::metadata::MetadataView<'_>) -> (ServerId, String) {
-        if let Some(extra) = self.preview_extra(meta) {
-            return (self.sid, extra.rk.clone());
-        }
-        match self.provider.key() {
-            Some(key) => (ServerId::UNSET, key),
+        match self.preview_source(meta) {
+            Some(PreviewSource::Local(extra)) => (self.sid, extra.rk.clone()),
+            Some(PreviewSource::Clip(key, _)) => (ServerId::UNSET, key),
             None => (self.sid, self.rk.clone()),
         }
     }
 
     /// Whether the title has something to play behind the hero at all.
     pub(super) fn has_provider_clip(&self) -> bool {
-        self.provider.clip().is_some()
+        self.provider.clips().next().is_some()
     }
 
     /// The failed band, over a page that has nothing to show.
@@ -1021,5 +1085,74 @@ mod tests {
         assert_eq!(clip_key(Kind::Movie, 603, "The Matrix", 1999), clip_key(Kind::Movie, 603, "Other", 0));
         assert_ne!(clip_key(Kind::Movie, 0, "Heat", 1995), clip_key(Kind::Movie, 0, "Heat", 2013));
         assert_ne!(clip_key(Kind::Movie, 0, "Heat", 1995), clip_key(Kind::Tv, 0, "Heat", 1995));
+    }
+
+    #[test]
+    fn a_source_that_fails_to_load_hands_over_to_the_next_and_only_it_is_skipped() {
+        use plx_media::player::preview as pv;
+        let _serial = plx_base::testlock::serial();
+        pv::reset_for_test();
+        let clip = |master: &str| Clip { title: "Stigmata".into(), master: master.into(), split: None };
+        let mut p = Provider { target: Some((Kind::Movie, 10307)), plex: Some(clip("https://plex/master.m3u8")), ..Default::default() };
+        let plex_key = clip_key(Kind::Movie, 10307, "", 0);
+        let yattee_key = format!("{plex_key}:yattee");
+        // Plex's is first; with YouTube's found as well it is still the one played
+        p.youtube = Some(clip("https://yattee/stream.mp4"));
+        assert_eq!(p.current().map(|(k, _)| k), Some(plex_key.clone()));
+        assert!(!p.plex_failed());
+
+        // its Load fails: only its own key is refused, the page moves to YouTube's
+        assert_eq!(pv::request_start(ServerId::UNSET, &plex_key, 0), pv::Start::Accepted);
+        pv::note_admitted();
+        pv::note_failed(601);
+        assert!(pv::blocked(ServerId::UNSET, &plex_key) && p.plex_failed());
+        assert!(!pv::blocked(ServerId::UNSET, &yattee_key));
+        assert_eq!(p.current().map(|(k, _)| k), Some(yattee_key.clone()));
+
+        // once that fails too nothing is left: the last stays and is refused, so nothing more starts
+        assert_eq!(pv::request_start(ServerId::UNSET, &yattee_key, 0), pv::Start::Accepted);
+        pv::note_admitted();
+        pv::note_failed(601);
+        assert_eq!(p.current().map(|(k, _)| k), Some(yattee_key.clone()));
+        assert!(pv::blocked(ServerId::UNSET, &yattee_key));
+
+        // a title Plex has no trailer for goes straight to YouTube's
+        p.plex = None;
+        assert_eq!(p.clips().map(|(k, _)| k).collect::<Vec<_>>(), [yattee_key]);
+        pv::reset_for_test();
+    }
+
+    #[test]
+    fn a_soft_library_trailer_gives_way_to_the_sharp_youtube_pair_and_all_soft_means_no_trailer() {
+        use super::super::choose_source;
+        use plx_data::metadata::{Detail, Extra};
+        let iva = |rk: &str, width, height| Extra {
+            rk: rk.into(),
+            subtype: "trailer".into(),
+            part: "/services/iva/assets/1/video.mp4?fmt=4&bitrate=2500".into(),
+            width,
+            height,
+            ..Default::default()
+        };
+        let clip = Clip { title: "Lake Mungo".into(), master: "http://127.0.0.1:9/pair".into(), split: None };
+        let yattee = || Some(("trailer:0:1:yattee".to_string(), &clip));
+        let key_of = |s: Option<PreviewSource<'_>>| match s {
+            Some(PreviewSource::Clip(key, _)) => key,
+            Some(PreviewSource::Local(e)) => format!("local {}", e.rk),
+            None => "none".into(),
+        };
+
+        let soft = Detail { extras: vec![iva("23373", 640, 360)], ..Default::default() };
+        fn local(d: &Detail) -> Option<(&Extra, bool)> {
+            d.preview_trailer().map(|e| (e, false))
+        }
+        assert_eq!(key_of(choose_source(local(&soft), yattee())), "trailer:0:1:yattee", "360p library trailer, 1080p pair available");
+        assert_eq!(key_of(choose_source(local(&soft), None)), "none", "nothing sharp at all: the art stays");
+
+        let sharp = Detail { extras: vec![iva("23373", 1920, 1080)], ..Default::default() };
+        assert_eq!(key_of(choose_source(local(&sharp), yattee())), "local 23373");
+        let failed = sharp.preview_trailer().map(|e| (e, true));
+        assert_eq!(key_of(choose_source(failed, yattee())), "trailer:0:1:yattee", "a library trailer that failed hands over");
+        assert_eq!(key_of(choose_source(failed, None)), "local 23373", "with nothing else, the machine refuses it");
     }
 }
