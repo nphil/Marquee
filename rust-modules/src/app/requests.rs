@@ -447,7 +447,20 @@ pub(crate) fn forget_yattee_clips() {
 /// did not name; the title and year then decide.
 fn yattee_trailer(kind: Kind, tmdb: u32, title: &str, year: u32, videos: &[plx_plex::plex::seerr::Video]) -> Option<discover_titles::Clip> {
     let link = plx_plex::plex::session::peek().yattee();
-    yattee_clip(&link, &plx_plex::plex::yattee::CurlTransport, kind, tmdb, title, year, videos, seerr_cache::now())
+    let clip = yattee_clip(&link, &plx_plex::plex::yattee::CurlTransport, kind, tmdb, title, year, videos, seerr_cache::now())?;
+    Some(woven(clip, |video, audio| plx_media::pairserve::shared().map(|server| server.register(video, audio))))
+}
+
+/// The clip at its sharpest: a trailer that comes as a video file and an audio file is played at the
+/// loopback address `register` gives for the two woven as one; with no such address (the local server
+/// did not start) the 360p file with sound stays.
+fn woven(mut clip: discover_titles::Clip, register: impl FnOnce(&str, &str) -> Option<String>) -> discover_titles::Clip {
+    if let Some((video, audio)) = clip.split.take() {
+        if let Some(url) = register(&video, &audio) {
+            clip.master = url;
+        }
+    }
+    clip
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1160,6 +1173,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_split_clip_plays_at_the_woven_address_or_stays_the_360p_file_when_there_is_none() {
+        let clip = || discover_titles::Clip { title: "T".into(), master: "https://y/360".into(), split: Some(("https://y/v".into(), "https://y/a".into())) };
+        let sharp = woven(clip(), |v, a| Some(format!("http://127.0.0.1:1/{v}|{a}")));
+        assert_eq!((sharp.master.as_str(), sharp.split), ("http://127.0.0.1:1/https://y/v|https://y/a", None));
+        let kept = woven(clip(), |_, _| None);
+        assert_eq!(kept.master, "https://y/360");
+        let plain = discover_titles::Clip { title: "T".into(), master: "https://p/m.m3u8".into(), split: None };
+        assert_eq!(woven(plain.clone(), |_, _| panic!("nothing to weave")), plain);
+    }
+
     fn yattee_link(enabled: bool) -> plx_plex::plex::session::YatteeLink {
         plx_plex::plex::session::YatteeLink { url: "https://y.example.net".into(), username: "u".into(), password: "p".into(), enabled }
     }
@@ -1194,7 +1218,7 @@ mod tests {
 
     #[test]
     fn plex_is_asked_first_and_only_for_a_title_it_can_name() {
-        let clip = |name: &str| Some(discover_titles::Clip { title: name.into(), master: format!("https://{name}") });
+        let clip = |name: &str| Some(discover_titles::Clip { title: name.into(), master: format!("https://{name}"), split: None });
         let asked = std::cell::Cell::new((0, 0));
         let order = |tmdb, plex: Option<discover_titles::Clip>, youtube: Option<discover_titles::Clip>| {
             asked.set((0, 0));

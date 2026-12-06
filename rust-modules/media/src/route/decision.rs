@@ -9132,9 +9132,10 @@ pub fn request_preview_clip(
     )
 }
 
-/// A PMS part key is a path; a clip request's "part" is the absolute `https` playlist.
+/// A PMS part key is a path; a clip request's "part" is the absolute `https` playlist or file, or the
+/// loopback address a YouTube trailer's video and audio files are woven at ([`crate::pairserve`]).
 fn is_clip_url(part: &str) -> bool {
-    part.starts_with("https://")
+    part.starts_with("https://") || crate::pairserve::is_pair_url(part)
 }
 
 /// Is the session's request a [`request_preview_clip`] one? Such a preview cannot be seeked: its

@@ -92,6 +92,10 @@ pub struct Clip {
     pub title: String,
     /// `https://<host>.plexvideos.com/.../main.m3u8`. Public: it takes no token and carries none.
     pub master: String,
+    /// A YouTube trailer relayed by Yattee Server also comes as two files at up to 1080p: the
+    /// video-only one and the audio. `master` is then the 360p file with sound, kept as the fallback.
+    /// Plex's own trailers have none.
+    pub split: Option<(String, String)>,
 }
 
 /// The only hosts a trailer's playlist may sit on. The account token goes to the provider and is
@@ -455,7 +459,7 @@ impl AccountClient {
             plx_base::eventlog::log("discover: trailer redirect left Plex's video host; not played");
             return Ok(None);
         }
-        Ok(Some(Clip { title, master }))
+        Ok(Some(Clip { title, master, split: None }))
     }
 
     /// The kind and TMDB id of the discover item with this catalog id, from its `type` and `Guid`s.
@@ -744,7 +748,7 @@ mod tests {
     fn a_trailer_is_the_first_real_trailer_and_the_token_only_ever_rides_the_provider_requests() {
         let body = extras(&[("sceneOrSample", "Clip", "a1"), ("trailer", "Film (Teaser Trailer)", "b2"), ("trailer", "Film", "c3"), ("trailer", "Film (Trailer 2)", "d4")]);
         let (clip, seen) = run(vec![ok(&body), redirect(Some(CDN))], |c, t| c.trailer_clip(HEX, t));
-        assert_eq!(clip, Ok(Some(Clip { title: "Film".into(), master: CDN.into() })));
+        assert_eq!(clip, Ok(Some(Clip { title: "Film".into(), master: CDN.into(), split: None })));
         assert_eq!(seen.len(), 2, "the CDN is never asked by this layer");
         assert_eq!(seen[0].url, format!("{DISCOVER}/library/metadata/{HEX}/extras"));
         assert_eq!(seen[1].url, format!("{DISCOVER}/library/metadata/{HEX}/extras/c3/parts/hls.m3u8"));

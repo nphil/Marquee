@@ -1800,3 +1800,9 @@ fn a_clip_plan_is_hls_only_for_a_playlist_address() {
     let file = clip_plan("https://yattee.example.net/proxy/relay?sig=s", &env);
     assert_eq!((file.url.as_str(), file.vcodec.as_str(), file.acodec.as_str(), file.source_decodable), ("https://yattee.example.net/proxy/relay?sig=s", "h264", "aac", true));
 }
+
+#[test]
+fn a_woven_loopback_address_is_a_clip_and_other_plain_http_is_not() {
+    assert!(is_clip_url("http://127.0.0.1:40123/00ff00ff00ff00ff.mp4"));
+    assert!(!is_clip_url("http://127.0.0.1:40123/library/parts/1/file.mkv"));
+}

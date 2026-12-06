@@ -6,9 +6,10 @@
 //! * `GET /api/v1/videos/{id}?proxy=true` answers the video with `formatStreams`: whole files with
 //!   sound. With `proxy=true` the server rewrites each stream to its own `/proxy/relay?url=…&sig=…&exp=…`,
 //!   which carries its signature in the address, takes no login, answers Range requests and expires after
-//!   six hours. The best of them is YouTube's 360p `mp4` (H.264 and AAC); the 1080p streams exist only as
-//!   an HLS master whose variants are video-only with separate audio renditions, which no player here
-//!   merges, so they are not used.
+//!   six hours. The only whole file with sound is YouTube's 360p `mp4`, kept as the fallback.
+//!   Sharper trailers are `adaptiveFormats`: an H.264 video-only `mp4` (up to 1080p) and an AAC `m4a`,
+//!   each relayed the same way; `media::pairmux` lays the two out as one file. The HLS master is not
+//!   used: its variants are video-only with separate audio renditions.
 //! * Credentials are an HTTP Basic header on the API calls; a wrong login answers `401`.
 //!
 //! Which video is a title's trailer is decided from what is known, never guessed: first the YouTube
@@ -146,7 +147,7 @@ impl<'a, T: Transport> Yattee<'a, T> {
         let video = self.get(&format!("/api/v1/videos/{id}?proxy=true")).ok()?;
         let playable = !flag(&video, "liveNow") && !flag(&video, "isUpcoming") && LENGTH_S.contains(&video["lengthSeconds"].as_u64().unwrap_or(0));
         let master = stream_of(self.link, &video).filter(|_| playable)?;
-        Some(Clip { title: video["title"].as_str().unwrap_or_default().to_string(), master })
+        Some(Clip { title: video["title"].as_str().unwrap_or_default().to_string(), master, split: split_of(self.link, &video) })
     }
 }
 
@@ -240,22 +241,43 @@ pub fn search_pick(results: &Value, title: &str, year: u32) -> Option<String> {
     })
 }
 
+/// The server's relay address of a stream, when it is the link's own server relaying it.
+fn relayed<'v>(link: &YatteeLink, s: &'v Value) -> Option<&'v str> {
+    let url = s["url"].as_str()?;
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let (authority, path) = rest.split_once('/')?;
+    (authority.eq_ignore_ascii_case(link.host()?) && path.starts_with("proxy/")).then_some(url)
+}
+
+/// The tallest H.264 video-only `mp4` up to 1080p and the best AAC `m4a`, both relayed by the link's
+/// server: YouTube's sharp trailers, which come as two files. The set's decoder takes H.264 and AAC
+/// only (no VP9 or AV1), and 1080p is what the preview is sized for.
+pub fn split_of(link: &YatteeLink, video: &Value) -> Option<(String, String)> {
+    let formats = video["adaptiveFormats"].as_array()?;
+    let kind = |s: &Value| s["type"].as_str().unwrap_or_default().to_owned();
+    let picture = formats
+        .iter()
+        .filter(|s| s["container"].as_str() == Some("mp4") && kind(s).contains("avc1"))
+        .filter_map(|s| Some((s["height"].as_u64().filter(|h| *h <= 1080)?, relayed(link, s)?)))
+        .max_by_key(|(height, _)| *height)?;
+    let sound = formats
+        .iter()
+        .filter(|s| s["container"].as_str() == Some("m4a") && kind(s).contains("mp4a.40.2"))
+        .filter_map(|s| Some((s["bitrate"].as_str().and_then(|b| b.parse::<u64>().ok()).or(s["bitrate"].as_u64())?, relayed(link, s)?)))
+        .max_by_key(|(bitrate, _)| *bitrate)?;
+    Some((picture.1.to_owned(), sound.1.to_owned()))
+}
+
 /// The relayed stream of a video: the tallest whole `mp4` file with sound that the link's own server
 /// relays. A stream elsewhere (the server was not asked to relay it, or rewrote nothing) is not taken:
 /// the player gets no address it could not reach the way the server was.
 pub fn stream_of(link: &YatteeLink, video: &Value) -> Option<String> {
-    let host = link.host()?;
     video["formatStreams"]
         .as_array()?
         .iter()
         .filter(|s| s["container"].as_str() == Some("mp4"))
         .filter(|s| s["type"].as_str().is_some_and(|t| t.contains("avc1") && t.contains("mp4a")))
-        .filter_map(|s| {
-            let url = s["url"].as_str()?;
-            let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
-            let (authority, path) = rest.split_once('/')?;
-            (authority.eq_ignore_ascii_case(host) && path.starts_with("proxy/")).then(|| (s["height"].as_u64().unwrap_or(0), url.to_string()))
-        })
+        .filter_map(|s| Some((s["height"].as_u64().unwrap_or(0), relayed(link, s)?.to_string())))
         .max_by_key(|(height, _)| *height)
         .map(|(_, url)| url)
 }

@@ -22,6 +22,8 @@ pub mod ff_pcm; // FLAC decoded in the app and fed as PCM (libpf has no FLAC inp
 pub mod ff; // THE demuxer -- the FFmpeg 9.0 this app BUNDLES and pins (majors 63/63/61), dlopen'd by absolute path beside the binary, never the television's
 pub mod livetune; // a tuner URL's channel change: its capped probe and the one `livetune:` log line
 pub mod hls; // strict parser/auth/timeline for the measured one-variant PMS HLS shape
+pub mod pairmux; // two single-track fragmented MP4 files (YouTube's video and audio) laid out as one, no sample touched
+pub mod pairserve; // the loopback address that serves such a pair to the demuxer as one file
 pub mod multilink; // a direct-play file fetched in ranges over the links the LumaTV helper offers
 pub mod player; // buffer-feed video engine (was playback.c) -- step 5
 pub mod speed_audio; // playback speed: decoded audio -> pitch-corrected 48 kHz stereo PCM (WSOLA)

@@ -64,7 +64,7 @@ fn tmdbs_official_trailer_is_played_through_the_relayed_360p_file_with_no_search
         video("offTrailer1", "Official Trailer", VideoKind::Trailer),
     ];
     let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).expect("a clip");
-    assert_eq!(clip, Clip { title: "Weapons | Official Trailer".into(), master: RELAY.into() });
+    assert_eq!(clip, Clip { title: "Weapons | Official Trailer".into(), master: RELAY.into(), split: None });
     assert_eq!(f.asked.borrow().len(), 1);
 }
 
@@ -153,4 +153,35 @@ fn the_test_tells_a_refused_login_from_something_that_is_not_yattee() {
     assert_eq!(Yattee::new(&link(), &answer(401, json!({"detail": "Authentication required"}))).test(), Err(YatteeError::Refused));
     assert_eq!(Yattee::new(&link(), &answer(200, json!({"hello": 1}))).test(), Err(YatteeError::NotYattee));
     assert_eq!(Yattee::new(&link(), &fake(|_| Err(TransportError::Unreachable))).test(), Err(YatteeError::Unreachable));
+}
+
+fn adaptive() -> Value {
+    let f = |itag: &str, container: &str, kind: &str, height: u64, bitrate: &str, url: &str| {
+        json!({"itag": itag, "container": container, "type": kind, "height": height, "bitrate": bitrate, "url": url})
+    };
+    let host = "https://yattee.example.net/proxy/relay?";
+    json!({"adaptiveFormats": [
+        f("137", "mp4", "video/mp4; codecs=\"avc1.640028\"", 1080, "1274820", &format!("{host}v1080")),
+        f("136", "mp4", "video/mp4; codecs=\"avc1.4D401F\"", 720, "498309", &format!("{host}v720")),
+        f("401", "mp4", "video/mp4; codecs=\"av01.0.12M.08\"", 2160, "9000000", &format!("{host}av1")),
+        f("248", "webm", "video/webm; codecs=\"vp9\"", 1080, "1500000", &format!("{host}vp9")),
+        f("264", "mp4", "video/mp4; codecs=\"avc1.640033\"", 1440, "3000000", &format!("{host}v1440")),
+        f("139", "m4a", "audio/m4a; codecs=\"mp4a.40.5\"", 0, "48000", &format!("{host}a48")),
+        f("140", "m4a", "audio/m4a; codecs=\"mp4a.40.2\"", 0, "129527", &format!("{host}a128")),
+        f("251", "webm", "audio/webm; codecs=\"opus\"", 0, "140000", &format!("{host}opus")),
+    ]})
+}
+
+#[test]
+fn the_sharp_pair_is_the_tallest_h264_up_to_1080p_with_the_best_aac_never_vp9_av1_or_opus() {
+    let l = link();
+    let (v, a) = split_of(&l, &adaptive()).unwrap();
+    assert_eq!((v.as_str(), a.as_str()), ("https://yattee.example.net/proxy/relay?v1080", "https://yattee.example.net/proxy/relay?a128"));
+    let mut foreign = adaptive();
+    foreign["adaptiveFormats"][0]["url"] = json!("https://rr1.googlevideo.com/videoplayback?x");
+    assert_eq!(split_of(&l, &foreign).unwrap().0, "https://yattee.example.net/proxy/relay?v720", "only the server's own relay is taken");
+    let mut silent = adaptive();
+    silent["adaptiveFormats"].as_array_mut().unwrap().retain(|s| s["container"] != "m4a");
+    assert_eq!(split_of(&l, &silent), None, "a video with no sound is no pair");
+    assert_eq!(split_of(&l, &detail("t", 100)), None);
 }
