@@ -1,7 +1,9 @@
 # Marquee changelog
 
-## Unreleased
+## 0.16.1
 
+- A failed trailer no longer stops trailers working app-wide, and falls back to the next source. No trailer plays below 720p, so a YouTube 1080p trailer replaces a poor Plex copy, and the 360p file is gone.
+- The top-right pill shows all its items on every tab, including TV Shows, where Refine and Moods now work. Panels open and close with the hold menu's plain fade, without a bounce.
 - Trailers: no trailer plays below 720p. A library trailer plays its best rendition (the tallest, then the highest bitrate, not the first listed), a Plex trailer picks at most 1080p, 30 Mbit/s and H.264, and a source that offers nothing at 720p or above is skipped for the next: the library's own, then Plex's, then YouTube through Yattee (the 360p file with sound is no longer a fallback). With no sharp source the art stays. A trailer that fails or shows no picture within 8 seconds no longer stops trailers for the whole session: only that title's source is set aside, for a minute, and never another title or a library trailer.
 - Find: the top-right pill (Search, Refine, Moods, Watchlist) is the same on every page, including TV Shows when it reopens on Recommended or Collections, and Refine and Moods work for shows (Plex show filters; Seerr TV in Discover). A filter that does not apply to shows, such as Length, only hides its own row. On a page with no list of its own (Home, Search, Watchlist, Collections, Recommended) the choice is applied when the panel closes, which also fixes Refine on Home applying nothing. The panel drops under the pill and fades in and out as the item menu does, with no overshoot, instead of growing out of the glyph. Not yet checked on the TV.
 
