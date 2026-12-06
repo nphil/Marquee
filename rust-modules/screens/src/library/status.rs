@@ -101,7 +101,7 @@ impl LibraryScreen {
             Readout::Empty => {
                 let caption = if self.wanted_kind.is_some() { plx_platform::i18n::msg::browse_library_no_matches().into() }
                     else if directory.sections().is_empty() { plx_platform::i18n::msg::browse_library_empty().into() }
-                    else if listing.unwatched() || listing.genre().is_some() { plx_platform::i18n::msg::browse_library_no_matches().into() }
+                    else if listing.unwatched() || listing.genre().is_some() || listing.refine().is_some_and(|r| !r.is_empty()) { plx_platform::i18n::msg::browse_library_no_matches().into() }
                     else if let Some(section) = directory.current().and_then(|i| directory.sections().get(i)) {
                         if self.listing == Listing::Collections { super::collections_page::empty_text(&section.row.title) }
                         else { listing.library_type().empty_readout(section.kind, &section.row.title) }

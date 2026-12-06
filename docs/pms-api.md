@@ -388,6 +388,8 @@ Verdicts per field (four data-driven edges; the other operators exact at one val
   compare the letters' sum with the listing's total; a server that ignored a term would put the jumps off.
 - **Cost** (loopback): count probe median 3.4 ms (seasons) and 5.1 ms (episodes); a 200-row episode page 36.5 ms.
 
+- **Refine terms** (Refine panel, applied to `/all`): `genre=<name>`, `year>=` / `year<=`, `audienceRating>=` and `duration>=` / `duration<=` (milliseconds), all inclusive; `audioLanguage=<code>` for films and `episode.audioLanguage=<code>` for shows. Themes never narrow the library; they only select More to download.
+
 ---
 
 ## 2c. People — cast/crew tags and the person page (verified live 2026-07-29, PMS 1.43.2)
