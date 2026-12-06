@@ -6,6 +6,11 @@ use super::*;
 use crate::registry::find::{FindFilter, FindMenuArg, FindPane, FindScope};
 use crate::registry::ContentReq;
 
+/// The panel's scope on a page of `kind`'s library.
+pub(super) fn scope_of(kind: SecKind) -> FindScope {
+    if kind == SecKind::Show { FindScope::Shows } else { FindScope::Movies }
+}
+
 impl LibraryScreen {
     /// Only the full grid narrows: the Collections and Recommended pages list other things.
     pub(super) fn takes_find(&self) -> bool {
@@ -18,7 +23,7 @@ impl LibraryScreen {
     }
 
     fn find_scope(&self) -> FindScope {
-        if self.home_find { FindScope::Home } else if self.kind == SecKind::Show { FindScope::Shows } else { FindScope::Movies }
+        if self.home_find { FindScope::Home } else { scope_of(self.kind) }
     }
 
     /// The document height the "More to download" block adds for a grid of `rows`: the block is
@@ -41,10 +46,15 @@ impl LibraryScreen {
     }
 
     pub(super) fn open_find<H: LibraryLike>(&mut self, pane: FindPane, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
-        if !self.takes_find() { return Handled::Yes; }
+        // The Collections page lists collections, not titles: the panel opens as the grid's does and
+        // its choice narrows the library's grid.
+        if !self.takes_find() {
+            crate::find_menu::open_from_bar(self.instance, self.find_scope(), pane.key(), fx);
+            return Handled::Yes;
+        }
         let arg = FindMenuArg {
             host: self.instance, scope: self.find_scope(), pane,
-            filter: self.find_filter(cx), history_unavailable: false,
+            filter: self.find_filter(cx), history_unavailable: false, for_libraries: false,
         };
         fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
         Handled::Yes

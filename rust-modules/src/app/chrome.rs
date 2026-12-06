@@ -18,12 +18,12 @@ pub(crate) enum Pill {
 
 /// The strip's destination keys in strip order, and how many of them stand in the MIDDLE pill.
 /// The middle pill is Home, one key per type pill and Requests (only while Seerr is set up); the
-/// pill at the top right is Search, then Refine and Moods on a page that filters its own list
-/// (`find`), then the Watchlist bookmark. An item the profile hides is not
+/// pill at the top right is Search, Refine, Moods, then the Watchlist bookmark, on every page that
+/// wears the bar: a page with no list of its own opens the panel for the libraries. An item the profile hides is not
 /// published at all (`plex::top_bar`), so no stop, face or width exists for it; Home is never
 /// hidden. The one place that order is written; `refresh` publishes it and the pill maps below
 /// read it, so no map assumes which index Search holds.
-fn strip_keys(directory: DirectoryView<'_>, requests: bool, find: bool) -> (Vec<u32>, usize) {
+fn strip_keys(directory: DirectoryView<'_>, requests: bool) -> (Vec<u32>, usize) {
     use plx_plex::plex::top_bar::BarItem;
     let hidden = directory.bar_hidden();
     let mut keys = vec![widgets::TAB_KEY_HOME];
@@ -38,9 +38,7 @@ fn strip_keys(directory: DirectoryView<'_>, requests: bool, find: bool) -> (Vec<
     if !hidden.hides(BarItem::Search) {
         keys.push(widgets::TAB_KEY_SEARCH);
     }
-    if find {
-        keys.extend([widgets::TAB_KEY_REFINE, widgets::TAB_KEY_MOODS]);
-    }
+    keys.extend([widgets::TAB_KEY_REFINE, widgets::TAB_KEY_MOODS]);
     if !hidden.hides(BarItem::Watchlist) {
         keys.push(widgets::TAB_KEY_WATCHLIST);
     }
@@ -48,7 +46,7 @@ fn strip_keys(directory: DirectoryView<'_>, requests: bool, find: bool) -> (Vec<
 }
 
 pub(crate) fn pill_at(directory: DirectoryView<'_>, i: usize) -> Pill {
-    pill_in(i, &strip_keys(directory, requests_on(), false).0)
+    pill_in(i, &strip_keys(directory, requests_on()).0)
 }
 
 /// The destination a strip index names, by the KEY published at that index.
@@ -64,7 +62,7 @@ fn pill_in(i: usize, keys: &[u32]) -> Pill {
 }
 
 pub(crate) fn pill_of(directory: DirectoryView<'_>, pill: Pill) -> Option<usize> {
-    pill_index(pill, &strip_keys(directory, requests_on(), false).0)
+    pill_index(pill, &strip_keys(directory, requests_on()).0)
 }
 
 fn pill_index(pill: Pill, keys: &[u32]) -> Option<usize> {
@@ -89,8 +87,7 @@ pub(crate) struct ChromeSnapshot {
     tabs_generation: Option<u32>,
     /// Whether the strip as captured carries the Requests pill.
     requests: bool,
-    /// How the page on top filters its own list (`Screen::find`): whether the strip carries the
-    /// Refine and Moods marks, and whether Refine wears the dot.
+    /// How the page on top filters its own list (`Screen::find`): whether Refine wears the dot.
     find: Option<usize>,
     /// What the page on top asked for last (`set_find`); the next refresh captures it.
     find_wanted: Option<usize>,
@@ -156,7 +153,7 @@ impl ChromeSnapshot {
         let strip_changed = self.tabs_generation != Some(generation) || self.requests != requests
             || self.hidden != hidden || self.find != find;
         if strip_changed {
-            (self.keys, self.split) = strip_keys(directory, requests, find.is_some());
+            (self.keys, self.split) = strip_keys(directory, requests);
             self.requests = requests;
             self.find = find;
             self.hidden = hidden;
@@ -375,20 +372,21 @@ mod tests {
         };
         snapshot.refresh(&plx_ui::fixture::FixtureMeasure, directory.view());
         assert_eq!(snapshot.keys, vec![widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
-            widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_SEARCH, widgets::TAB_KEY_WATCHLIST]);
+            widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_SEARCH, widgets::TAB_KEY_REFINE, widgets::TAB_KEY_MOODS,
+            widgets::TAB_KEY_WATCHLIST]);
         let words: Vec<&str> = snapshot.faces.iter().filter_map(|face| match face {
             TabFace::Label(word) => Some(word.as_str()),
             TabFace::Icon(_) | TabFace::Marked(_) => None,
         }).collect();
         assert_eq!(&words[..3], &["Home", "Movies", "TV Shows"]);
         assert_eq!(snapshot.faces.last(), Some(&TabFace::Icon(Icon::Bookmark)));
-        assert_eq!(snapshot.faces[snapshot.faces.len() - 2], TabFace::Icon(Icon::Search),
-            "Search leads the right pill, the Watchlist bookmark ends it");
+        assert_eq!(snapshot.faces[3], TabFace::Icon(Icon::Search), "Search leads the right pill, the Watchlist bookmark ends it");
         let mut members = Vec::new();
         snapshot.members(0, None, 0.0, &mut members);
         assert_eq!(members.iter().map(|member| member.elem).collect::<Vec<_>>(),
             vec![widgets::TAB_KEY_CHIP, widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
-                widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_SEARCH, widgets::TAB_KEY_WATCHLIST]);
+                widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_SEARCH, widgets::TAB_KEY_REFINE, widgets::TAB_KEY_MOODS,
+                widgets::TAB_KEY_WATCHLIST]);
     }
 
     #[test]
@@ -427,12 +425,13 @@ mod tests {
     fn pill_maps_follow_the_published_strip_keys() {
         let directory = directory(&[SecKind::Movie, SecKind::Show]);
         let view = directory.view();
-        assert_eq!(strip_keys(view, false, false).0, vec![widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
-            widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_SEARCH, widgets::TAB_KEY_WATCHLIST]);
+        assert_eq!(strip_keys(view, false).0, vec![widgets::TAB_KEY_HOME, widgets::TAB_KEY_MOVIES,
+            widgets::TAB_KEY_SHOWS, widgets::TAB_KEY_SEARCH, widgets::TAB_KEY_REFINE, widgets::TAB_KEY_MOODS,
+            widgets::TAB_KEY_WATCHLIST]);
         assert_eq!(pill_of(view, Pill::Search), Some(3));
-        assert_eq!(pill_of(view, Pill::Watchlist), Some(4));
+        assert_eq!(pill_of(view, Pill::Watchlist), Some(6));
         assert_eq!(pill_at(view, 3), Pill::Search);
-        assert_eq!(pill_at(view, 4), Pill::Watchlist);
+        assert_eq!(pill_at(view, 6), Pill::Watchlist);
     }
 
     fn hiding(items: &[plx_plex::plex::top_bar::BarItem]) -> plx_plex::plex::top_bar::BarHidden {
@@ -440,26 +439,44 @@ mod tests {
         plx_plex::plex::top_bar::BarHidden::from_names(&names)
     }
 
-    /// The middle pill is Home, the types and Requests; the right pill is Watchlist and Search.
-    /// A hidden item publishes no stop, and the split is the middle pill's size, so the right
-    /// pill is empty (and not drawn) once both its marks are hidden.
+    /// The middle pill is Home, the types and Requests; the right pill is Search, Refine, Moods and
+    /// the Watchlist. A hidden item publishes no stop, and the split is the middle pill's size.
+    /// Refine and Moods are never hidden and never depend on the page on top, so the pill is the same
+    /// on every tab.
     #[test]
     fn hidden_items_leave_the_strip_and_the_split_follows_the_pills() {
         use plx_plex::plex::top_bar::BarItem::*;
-        use widgets::{TAB_KEY_HOME as HOME, TAB_KEY_MOVIES as MOVIES, TAB_KEY_REQUESTS as REQUESTS,
-            TAB_KEY_SEARCH as SEARCH, TAB_KEY_SHOWS as SHOWS, TAB_KEY_WATCHLIST as WATCHLIST};
-        let keys = |hidden| strip_keys(directory(&[SecKind::Movie, SecKind::Show]).with_bar_hidden(hidden).view(), true, false);
-        assert_eq!(keys(hiding(&[])), (vec![HOME, MOVIES, SHOWS, REQUESTS, SEARCH, WATCHLIST], 4));
-        assert_eq!(keys(hiding(&[Movies, Search])), (vec![HOME, SHOWS, REQUESTS, WATCHLIST], 3));
-        assert_eq!(keys(hiding(&[Watchlist, Search])), (vec![HOME, MOVIES, SHOWS, REQUESTS], 4),
-            "no right pill: the split is the whole strip");
-        assert_eq!(keys(hiding(&[Movies, Shows, Requests, Watchlist, Search])), (vec![HOME], 1),
+        use widgets::{TAB_KEY_HOME as HOME, TAB_KEY_MOODS as MOODS, TAB_KEY_MOVIES as MOVIES,
+            TAB_KEY_REFINE as REFINE, TAB_KEY_REQUESTS as REQUESTS, TAB_KEY_SEARCH as SEARCH,
+            TAB_KEY_SHOWS as SHOWS, TAB_KEY_WATCHLIST as WATCHLIST};
+        let keys = |hidden| strip_keys(directory(&[SecKind::Movie, SecKind::Show]).with_bar_hidden(hidden).view(), true);
+        assert_eq!(keys(hiding(&[])), (vec![HOME, MOVIES, SHOWS, REQUESTS, SEARCH, REFINE, MOODS, WATCHLIST], 4));
+        assert_eq!(keys(hiding(&[Movies, Search])), (vec![HOME, SHOWS, REQUESTS, REFINE, MOODS, WATCHLIST], 3));
+        assert_eq!(keys(hiding(&[Watchlist, Search])), (vec![HOME, MOVIES, SHOWS, REQUESTS, REFINE, MOODS], 4));
+        assert_eq!(keys(hiding(&[Movies, Shows, Requests, Watchlist, Search])), (vec![HOME, REFINE, MOODS], 1),
             "Home is never hidden");
-        let without_plugin = strip_keys(directory(&[SecKind::Movie]).view(), false, false);
-        assert_eq!(without_plugin, (vec![HOME, MOVIES, SEARCH, WATCHLIST], 2), "Requests only while the plugin is on");
-        let filtering = strip_keys(directory(&[SecKind::Movie]).view(), false, true);
-        assert_eq!(filtering, (vec![HOME, MOVIES, SEARCH, widgets::TAB_KEY_REFINE, widgets::TAB_KEY_MOODS, WATCHLIST], 2),
-            "a page that filters its own list wears Refine and Moods between Search and the Watchlist");
+        let without_plugin = strip_keys(directory(&[SecKind::Movie]).view(), false);
+        assert_eq!(without_plugin, (vec![HOME, MOVIES, SEARCH, REFINE, MOODS, WATCHLIST], 2),
+            "Requests only while the plugin is on");
+    }
+
+    /// Nitin's report: the TV Shows tab lost Refine and Moods. The tab reopens the page the profile
+    /// last left that library on (Recommended, Collections), and those pages answer `Screen::find`
+    /// with `None`, which used to drop the two marks. The strip is now one list for every page.
+    #[test]
+    fn the_strip_is_the_same_whatever_page_is_on_top() {
+        let directory = directory(&[SecKind::Movie, SecKind::Show]);
+        let mut snapshot = ChromeSnapshot::default();
+        let measure = plx_ui::fixture::FixtureMeasure;
+        let mut keys_with = |find: Option<usize>| {
+            snapshot.set_find(find);
+            snapshot.refresh(&measure, directory.view());
+            snapshot.keys.clone()
+        };
+        let on_a_grid = keys_with(Some(0));
+        assert_eq!(keys_with(None), on_a_grid, "a Recommended or Collections page");
+        assert_eq!(keys_with(Some(3)), on_a_grid, "a filtered grid");
+        assert!(on_a_grid.contains(&widgets::TAB_KEY_REFINE) && on_a_grid.contains(&widgets::TAB_KEY_MOODS));
     }
 
     /// A changed record re-derives the strip, its faces and the label split with no library change,
@@ -472,13 +489,13 @@ mod tests {
         };
         let measure = plx_ui::fixture::FixtureMeasure;
         snapshot.refresh(&measure, directory(&[SecKind::Movie]).view());
-        assert_eq!((snapshot.keys.len(), snapshot.labels().split), (4, 2));
+        assert_eq!((snapshot.keys.len(), snapshot.labels().split), (6, 2));
         snapshot.refresh(&measure, directory(&[SecKind::Movie]).with_bar_hidden(hiding(&[Search])).view());
-        assert_eq!((snapshot.keys.len(), snapshot.faces.len(), snapshot.labels().split), (3, 3, 2));
-        assert_eq!(snapshot.key_at(2), Some(widgets::TAB_KEY_WATCHLIST));
+        assert_eq!((snapshot.keys.len(), snapshot.faces.len(), snapshot.labels().split), (5, 5, 2));
+        assert_eq!(snapshot.key_at(2), Some(widgets::TAB_KEY_REFINE));
         assert_eq!(snapshot.key_at(-1), None, "a page whose pill is hidden lands on no pill");
         snapshot.refresh(&measure, directory(&[SecKind::Movie]).view());
-        assert_eq!(snapshot.keys[snapshot.keys.len() - 2], widgets::TAB_KEY_SEARCH, "showing it again puts it back");
+        assert_eq!(snapshot.keys[2], widgets::TAB_KEY_SEARCH, "showing it again puts it back");
     }
 
     /// The pill indices the focus, the selection and the pulse share are global, so the Watchlist
@@ -492,7 +509,7 @@ mod tests {
         snapshot.refresh(&plx_ui::fixture::FixtureMeasure,
             directory(&[SecKind::Movie, SecKind::Show]).with_bar_hidden(hiding(&[Movies])).view());
         snapshot.pulse(widgets::TAB_KEY_WATCHLIST);
-        assert_eq!(snapshot.take_pulse(), Some(snapshot.labels().split + 1), "after Search in the right pill");
+        assert_eq!(snapshot.take_pulse(), Some(snapshot.labels().split + 3), "after Search, Refine and Moods in the right pill");
         snapshot.pulse(widgets::TAB_KEY_MOVIES);
         assert_eq!(snapshot.take_pulse(), None, "a hidden destination has nothing to pulse");
     }

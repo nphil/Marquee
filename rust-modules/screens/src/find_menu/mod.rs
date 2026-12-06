@@ -1,15 +1,19 @@
-//! The **Refine and Moods panel** — a registered compact surface that morphs out of the glyph in
-//! the top-right pill that opened it and back into it. The page behind it (Home, a library tab,
-//! Discover) holds the filter and narrows its own list; each choice here reaches it at once as
-//! `AppMsg::FindApply`, so the list changes behind the dim while the viewer picks.
+//! The **Refine and Moods panel**: a compact surface that hangs under the top-right pill and moves
+//! as the item hold menu does (the container's compact fade; it does not morph out of the glyph).
+//! The page behind it (a library tab, Discover) holds the filter and narrows its own list; each
+//! choice here reaches it at once as `AppMsg::FindApply`, so the list changes behind the dim while
+//! the viewer picks. A page with no list to narrow (Home, Search, the Watchlist, Collections,
+//! Recommended) opens the panel with `for_libraries`: the choice is held here and, as the panel
+//! closes, the library of the scope's kind opens narrowed by it.
 //!
-//! The rows are the Library menus' own (`Form`/`FormTable`, `Popover::morphing`, the compact dim):
-//! one glass panel over the glyph, never a page of its own.
+//! The rows are the Library menus' own (`Form`/`FormTable`, the compact dim): one glass panel,
+//! never a page of its own.
 mod panes;
 mod value;
 
-use crate::registry::find::{FindFilter, FindMenuArg, FindPane};
-use crate::registry::{AppFx, AppMsg, ContentLike, RequestsCmd, RequestsReply};
+use crate::registry::find::{FindFilter, FindMenuArg, FindPane, FindScope};
+use crate::registry::{AppFx, AppMsg, ContentLike, ContentReq, RequestsCmd, RequestsReply};
+use plx_data::browse::SecKind;
 use panes::{Genres, Pane, ThemeSearch};
 use plx_machine::machine::{
     Canon, Cx, Delivery, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputKind, InputOwner, InstanceId, Key,
@@ -18,7 +22,6 @@ use plx_machine::machine::{
 use plx_machine::present::Provenance;
 use plx_ui::form::{FormTable, RowKey};
 use plx_ui::frame::Budget;
-use plx_ui::popover::Popover;
 use plx_ui::screen::{
     Activate, At, AxisMask, Dir, DrawFrame, EdgeRule, ElemKind, Focusable, GroupKind, GroupSpec, Hover, Placed,
     RenderStrategy, Screen, ScreenEvent, Scrim, Seat, Step, Stop,
@@ -30,6 +33,17 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use value::Value;
+
+/// Refine or Moods pressed on a page with no list of its own to narrow (Home, Search, the
+/// Watchlist, a library's Collections and Recommended pages): the panel opens in `scope`, so the pill
+/// is the same on every page, and its choice opens the library narrowed by it when it closes.
+/// `false` when `elem` is not one of the two glyphs.
+pub fn open_from_bar<H: ContentLike>(host: InstanceId, scope: FindScope, elem: u32, fx: &mut Effects<'_, H>) -> bool {
+    let Some(pane) = FindPane::of_key(elem) else { return false };
+    let arg = FindMenuArg { host, scope, pane, filter: FindFilter::default(), history_unavailable: false, for_libraries: true };
+    fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
+    true
+}
 
 const PANEL_RAD: f32 = 20.0;
 const MIN_H: f32 = 120.0;
@@ -68,7 +82,8 @@ pub struct FindScreen {
     working: bool,
     /// Moves whenever the rows change.
     rev: u32,
-    popover: Popover,
+    /// The glyph's drawn rect, re-read every frame (`opener_rect`) so the panel follows the bar's tuck.
+    glyph_rect: Rect,
 }
 
 impl FindScreen {
@@ -101,32 +116,27 @@ impl FindScreen {
             blink_us: 0,
             working: false,
             rev: 0,
-            popover: Popover::new().morphing().opener_fill(plx_ui::page_header::OPENER_FILL),
+            glyph_rect: Rect::default(),
         }
     }
 
     /// The glyph the panel hangs from.
     fn glyph(&self) -> u32 {
-        match self.arg.pane {
-            FindPane::Refine => plx_ui::widgets::TAB_KEY_REFINE,
-            FindPane::Moods => plx_ui::widgets::TAB_KEY_MOODS,
-        }
+        self.arg.pane.key()
     }
 
-    /// Where the panel stands: over its glyph, held inside the safe frame and above the keyboard
-    /// while a theme is typed.
+    /// Where the panel stands: under its glyph's pill, held inside the safe frame and above the
+    /// keyboard while a theme is typed.
     fn frame(&self, measure: &dyn plx_machine::machine::Measure) -> Rect {
-        self.frame_over(self.popover.opener().unwrap_or_default(), measure)
-    }
-
-    /// [`Self::frame`] for a glyph drawn at `glyph`.
-    pub fn frame_over(&self, glyph: Rect, measure: &dyn plx_machine::machine::Measure) -> Rect {
-        let pill = plx_ui::widgets::focus_pill(glyph);
+        let pill = plx_ui::widgets::focus_pill(self.glyph_rect);
         let safe = plx_ui::consts::SAFE;
         let bottom = if self.editing { plx_ui::consts::SCR_H - KEYBOARD_H - plx_ui::theme::space::SM } else { safe.y + safe.h };
         let keep = Rect::new(safe.x, safe.y, safe.w, bottom - safe.y);
         let h = self.form.table.measured_height().clamp(MIN_H, MAX_H).min(keep.h);
-        plx_ui::popover::cover_opener(pill, (self.form.table.menu_panel_width_from(measure, pill), h), keep)
+        let width = self.form.table.menu_panel_width_from(measure, pill);
+        // A zero-height anchor on the pill's lower edge: the panel hangs below the glyph, not over it.
+        let below = Rect::new(pill.x, pill.y + pill.h + plx_ui::theme::space::XS, pill.w, 0.0);
+        plx_ui::popover::cover_opener(below, (width, h), keep)
     }
 
     /// Lay the current page's rows out. `keep` is a change under the viewer's hands: the list stays
@@ -175,10 +185,12 @@ impl FindScreen {
             return;
         }
         self.filter = filter;
-        fx.push(Fx::Deliver(
-            MachineId::Instance(self.arg.host),
-            Delivery::Screen(ScreenEvent::App(AppMsg::FindApply(self.filter.clone()))),
-        ));
+        if !self.arg.for_libraries {
+            fx.push(Fx::Deliver(
+                MachineId::Instance(self.arg.host),
+                Delivery::Screen(ScreenEvent::App(AppMsg::FindApply(self.filter.clone()))),
+            ));
+        }
         self.rebuild(rest, true);
         fx.invalidate(Provenance::Input);
     }
@@ -247,11 +259,6 @@ impl FindScreen {
         let Some(&value) = self.form.id_at(index) else { return Handled::Yes };
         self.choose(self.pane, value, fx)
     }
-
-    /// The panel's popover, for the tests that hold it to the scrim's clock.
-    pub fn popover(&self) -> &Popover {
-        &self.popover
-    }
 }
 
 impl<H: ContentLike> Machine<H> for FindScreen {
@@ -259,24 +266,28 @@ impl<H: ContentLike> Machine<H> for FindScreen {
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
         match ev {
             ScreenEvent::Mount => {
-                // the origin is the glyph's LIVE drawn rect, handed in before every draw (`opener_rect`)
-                self.popover.open_from(None);
                 fx.push(Fx::App(AppFx::Requests(RequestsCmd::Mdblist { reply: self.tx.clone() })));
                 if self.pane == Pane::Genre {
                     self.want_genres(fx);
                 }
                 self.rebuild(None, false);
             }
-            // However the surface was dismissed (BACK, a pick, the host's own press), the panel
-            // runs the morph back into its glyph.
+            // However the surface was dismissed (BACK, a pick, the host's own press), the keyboard
+            // goes down with it.
             ScreenEvent::Closing => {
                 if self.editing {
                     self.keyboard(false, false, fx);
                 }
-                self.popover.dismiss();
+                if self.arg.for_libraries && !self.filter.is_empty() {
+                    let kind = match self.arg.scope {
+                        FindScope::Movies => Some(SecKind::Movie),
+                        FindScope::Shows => Some(SecKind::Show),
+                        FindScope::Home | FindScope::Discover => None,
+                    };
+                    fx.push(Fx::App(AppFx::Content(ContentReq::FindLibraries { filter: self.filter.clone(), kind })));
+                }
             }
             ScreenEvent::Tick(tick) => {
-                self.popover.update(tick.dt());
                 let mut changed = false;
                 while let Ok(reply) = self.inbox.try_recv() {
                     changed |= self.receive(reply);
@@ -419,32 +430,27 @@ impl<H: ContentLike> Screen<H> for FindScreen {
         None
     }
     /// The glyph in the top-right pill is this panel's opener: the dispatcher's lift pass draws it
-    /// lit above the dim and the panel at the morph's `opener_alpha`, gone while the panel stands
-    /// and back as the droplet drains into it.
+    /// lit above the dim, as it lifts the card an item menu hangs from.
     fn bar_opener(&self) -> Option<u32> {
         Some(self.glyph())
     }
-    /// The glyph's LIVE drawn rect, re-read every frame so a glyph that moves while the panel opens
-    /// or closes (the bar's tuck) is followed.
+    /// The glyph's LIVE drawn rect, re-read every frame so a glyph that moves while the panel is
+    /// up (the bar's tuck) is followed.
     fn opener_rect(&mut self, drawn: Rect) {
-        self.popover.track_opener(drawn);
+        self.glyph_rect = drawn;
     }
-    fn opener_alpha(&self) -> f32 {
-        self.popover.opener_alpha()
-    }
-    /// The COMPACT dim, as every menu hung off a control.
+    /// The COMPACT dim, as the item menu and every menu hung off a control.
     fn scrim(&self) -> Scrim {
-        self.popover.dim(plx_ui::theme::underlay::DIM_COMPACT)
+        Scrim::dim(plx_ui::theme::underlay::DIM_COMPACT)
     }
     fn prepare(&mut self, _: &mut Budget, _: &Cx<'_, H>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, H>) {
         let p = f.painter.alpha(f.page_alpha);
         let measure = f.measure;
         let frame = self.frame(measure);
-        let m = self.popover.content_painter_on(f.painter, 0.0);
         plx_ui::profile::phase("find.panel", || {
-            self.popover.panel(m, frame, PANEL_RAD, f.underlay, plx_ui::widgets::Ground::Menu);
-            self.popover.morph_rows(m, frame, PANEL_RAD, |m| self.form.table.draw(m, frame, measure));
+            plx_ui::widgets::panel_ground(p, frame, PANEL_RAD, f.underlay, plx_ui::widgets::Ground::Menu);
+            self.form.table.draw(p, frame, measure);
         });
         if self.working {
             plx_ui::placeholder::note(p, plx_ui::placeholder::Reason::WorkingReadout, "find-working");
@@ -497,5 +503,67 @@ impl LogicalState for FindScreen {
     fn probe(&self, out: &mut String) {
         out.push_str("find:");
         out.push_str(self.pane.word());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::requests::cards_harness::{ReqHost, ENTRY, INSTANCE};
+    use plx_machine::machine::{FocusRead, PressRead, Stamped, Tick};
+    use plx_machine::present::Present;
+    use plx_ui::fixture::FixtureMeasure;
+
+    fn arg(scope: FindScope, for_libraries: bool) -> FindMenuArg {
+        FindMenuArg { host: InstanceId(1), scope, pane: FindPane::Moods, filter: FindFilter::default(), history_unavailable: false, for_libraries }
+    }
+
+    /// One event through the panel; what it queued.
+    fn step(panel: &mut FindScreen, ev: ScreenEvent<ReqHost>) -> Vec<Fx<ReqHost>> {
+        let mut out: Vec<Stamped<ReqHost>> = Vec::new();
+        let mut present = Present::new();
+        let cx = Cx {
+            views: (),
+            tick: Tick { ms: 0, dt_us: 16_667 },
+            measure: &FixtureMeasure,
+            press: PressRead::default(),
+            focus: FocusRead::default(),
+            owner: InputOwner::Entry(ENTRY),
+        };
+        let mut fx = Effects::new(&mut out, MachineId::Instance(INSTANCE), &mut present);
+        Machine::<ReqHost>::step(panel, &ev, &cx, &mut fx);
+        out.into_iter().map(|s| s.fx).collect()
+    }
+
+    fn picked(scope: FindScope) -> FindFilter {
+        FindFilter::of_mood(0, scope.tv()).expect("the first mood")
+    }
+
+    #[test]
+    fn a_page_with_no_list_hears_the_choice_as_the_panel_closes() {
+        for (scope, kind) in [(FindScope::Shows, Some(SecKind::Show)), (FindScope::Movies, Some(SecKind::Movie)), (FindScope::Home, None)] {
+            let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(scope, true));
+            let filter = picked(scope);
+            let mut sink: Vec<Stamped<ReqHost>> = Vec::new();
+            panel.apply(filter.clone(), None, &mut Effects::new(&mut sink, MachineId::Instance(INSTANCE), &mut Present::new()));
+            assert!(sink.is_empty(), "nothing reaches the page while the panel is open: it has no list to narrow");
+            let fx = step(&mut panel, ScreenEvent::Closing);
+            let [Fx::App(AppFx::Content(ContentReq::FindLibraries { filter: sent, kind: sent_kind }))] = fx.as_slice() else {
+                panic!("one request as the panel closes, {} effects", fx.len());
+            };
+            assert_eq!((sent == &filter, *sent_kind), (true, kind));
+        }
+    }
+
+    #[test]
+    fn closing_with_nothing_chosen_asks_for_nothing_and_a_page_with_a_list_hears_each_choice() {
+        let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(FindScope::Shows, true));
+        assert!(step(&mut panel, ScreenEvent::Closing).is_empty());
+
+        let mut out: Vec<Stamped<ReqHost>> = Vec::new();
+        let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(FindScope::Shows, false));
+        panel.apply(picked(FindScope::Shows), None, &mut Effects::new(&mut out, MachineId::Instance(INSTANCE), &mut Present::new()));
+        assert!(out.iter().any(|s| matches!(&s.fx, Fx::Deliver(_, Delivery::Screen(ScreenEvent::App(AppMsg::FindApply(_)))))));
+        assert!(step(&mut panel, ScreenEvent::Closing).is_empty(), "the page already has it");
     }
 }

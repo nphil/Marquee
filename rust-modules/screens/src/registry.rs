@@ -596,8 +596,6 @@ pub enum HomeReq {
     FoldToHero,
     Account,
     Tab(HomeTab),
-    /// The Refine or Moods panel's choice on Home: the app opens the libraries narrowed by it.
-    Find(find::FindFilter),
 }
 
 /// Stable top-strip destinations; availability changes presentation, never identity.
@@ -1435,6 +1433,9 @@ pub enum ContentReq {
     Present(ContentArg),
     /// The Refine and Moods panel, hung off its glyph in the top-right pill.
     Find(find::FindMenuArg),
+    /// The panel's choice from a page with no list of its own: open the library of `kind` (the
+    /// first library when `None`) narrowed by `filter`.
+    FindLibraries { filter: find::FindFilter, kind: Option<plx_data::browse::SecKind> },
     Back,
     Play { play: PlayIntent, resume_ns: i64 },
     /// Start a hero preview. Does not push the player route.
@@ -2307,7 +2308,7 @@ pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryC
      ItemMenu{sid:u32,rk:str,kind:{Card{from_deck:bool,type:u32},Episode{mark:u32},Season{mark:u32},Catalog{state:u32}},\
      host:u32,focus:Option<{entry:u32,elem:u32}>,anchor:[u32;4],loaded_episode:bool,from_home:bool,catalog:Option<{guid:str}>},\
      WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]},\
-     FindMenu{host:u32,scope:u8,pane:u8,filter:{genre:u32,themes:[u32],from:u32,to:u32,runtime:[u32;2],score:u32,all:bool,tv:bool,floors:[u32;3],language:str,hide:bool},history_unavailable:bool}}";
+     FindMenu{host:u32,scope:u8,pane:u8,filter:{genre:u32,themes:[u32],from:u32,to:u32,runtime:[u32;2],score:u32,all:bool,tv:bool,floors:[u32;3],language:str,hide:bool},history_unavailable:bool,for_libraries:bool}}";
 
 impl LogicalState for AppArg {
     fn write(&self, c: &mut Canon) {
@@ -2700,7 +2701,7 @@ where
             }
             // The list is the store's: the page mounts on "loading" and the application feeds it
             // the rows, the options and the matched facts (`WatchlistIn`) on its first frames.
-            AppArg::Watchlist => Box::new(crate::watchlist::page::WatchlistScreen::loading(entry)),
+            AppArg::Watchlist => Box::new(crate::watchlist::page::WatchlistScreen::loading(entry).at_instance(id)),
             AppArg::Requests => Box::new(crate::requests::RequestsScreen::new(entry, id)),
             // Phase 9: the player is an OWNED screen — the instance that holds the HUD, the scrub
             // gesture, the held-key timer, the control row's springs and the Up Next countdown,
@@ -2795,6 +2796,7 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             pane: find::FindPane::Refine,
             filter: find::FindFilter::default(),
             history_unavailable: false,
+            for_libraries: false,
         }),
         AppArg::AltSources(crate::alt_sources::AltSourcesArg {
             host: plx_machine::machine::InstanceId(1),

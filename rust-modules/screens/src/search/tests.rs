@@ -1678,3 +1678,23 @@ fn the_edge_glide_moves_the_results_by_poster_rows_and_a_wheel_notch_by_a_table_
     assert!((screen.stack.target() - glided - plx_ui::table::ROW_H).abs() < 0.01,
         "a wheel notch moves one table row: {} -> {}", glided, screen.stack.target());
 }
+
+/// Refine and Moods are on the pill of every page: on Search they open the panel, and its choice
+/// opens the libraries narrowed by it.
+#[test]
+fn the_pills_refine_and_moods_open_the_panel() {
+    use crate::registry::find::{FindPane, FindScope};
+    use crate::registry::ContentReq;
+    use plx_ui::widgets::{TAB_KEY_MOODS, TAB_KEY_REFINE};
+    let _guard = plx_base::testlock::serial();
+    let fixture = Fixture::new();
+    let mut screen = fixture.screen();
+    for (key, pane) in [(TAB_KEY_REFINE, FindPane::Refine), (TAB_KEY_MOODS, FindPane::Moods)] {
+        let (_, out, _) = deliver(&mut screen, &fixture, None, ScreenEvent::Activate(key));
+        let asked: Vec<_> = out.iter().filter_map(|e| match &e.fx {
+            Fx::App(AppFx::Content(ContentReq::Find(arg))) => Some((arg.scope, arg.pane, arg.for_libraries)),
+            _ => None,
+        }).collect();
+        assert_eq!(asked, [(FindScope::Home, pane, true)]);
+    }
+}

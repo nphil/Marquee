@@ -2158,17 +2158,7 @@ impl HomeScreen {
             fx.push(Fx::App(AppFx::Home(req)));
             return;
         }
-        let pane = match elem {
-            plx_ui::widgets::TAB_KEY_REFINE => Some(crate::registry::find::FindPane::Refine),
-            plx_ui::widgets::TAB_KEY_MOODS => Some(crate::registry::find::FindPane::Moods),
-            _ => None,
-        };
-        if let Some(pane) = pane {
-            let arg = crate::registry::find::FindMenuArg {
-                host: self.instance, scope: crate::registry::find::FindScope::Home, pane,
-                filter: Default::default(), history_unavailable: false,
-            };
-            fx.push(Fx::App(AppFx::Content(crate::registry::ContentReq::Find(arg))));
+        if crate::find_menu::open_from_bar(self.instance, crate::registry::find::FindScope::Home, elem, fx) {
             return;
         }
         let view = H::hubs(cx);
@@ -3448,11 +3438,6 @@ impl<H: HomeLike> Machine<H> for HomeScreen {
                 Handled::Yes
             }
             ScreenEvent::PressHold(_) => self.emit_item_menu(cx, fx),
-            ScreenEvent::App(AppMsg::FindApply(filter)) => {
-                // Home has no list of its own to narrow: the libraries open narrowed by the choice.
-                if !filter.is_empty() { fx.push(Fx::App(AppFx::Home(HomeReq::Find(filter.clone())))); }
-                Handled::Yes
-            }
             ScreenEvent::App(AppMsg::Home(command)) => {
                 self.sync_catalog(cx);
                 self.command(*command, cx, fx)

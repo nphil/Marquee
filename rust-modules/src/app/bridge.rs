@@ -464,8 +464,9 @@ pub(crate) struct Bridge {
     strip: plx_ui::widgets::StripRender,
     home_commands: std::collections::VecDeque<HomeCmd>,
     library_commands: std::collections::VecDeque<plx_screens::registry::LibraryCmd>,
-    /// Home's Refine or Moods choice, handed to the library page it opened once that page mounts.
-    pub(crate) find_home: Option<plx_screens::registry::find::FindFilter>,
+    /// A Refine or Moods choice made on a page with no list of its own, handed to the library grid it
+    /// opened once that grid mounts; `true` when it is Home's (it follows the grid to the other tab).
+    pub(crate) find_pending: Option<(plx_screens::registry::find::FindFilter, bool)>,
     library_pages: Option<(u32, LibraryViews)>,
     library_page_visit: Option<LibraryPageVisit>,
     consent: ConsentMachine,
@@ -716,7 +717,7 @@ impl Bridge {
             strip: plx_ui::widgets::StripRender::new(),
             home_commands: std::collections::VecDeque::new(),
             library_commands: std::collections::VecDeque::new(),
-            find_home: None,
+            find_pending: None,
             library_pages: None,
             library_page_visit: None,
             consent: ConsentMachine::from_initial(consent),
@@ -941,9 +942,9 @@ impl Bridge {
     fn deliver_library_commands(&mut self, d: &mut Dispatcher<AppHost>) {
         if d.nav.top_page().is_none_or(|page| page.arg != AppArg::Library || page.inst.is_none()) { return; }
         while let Some(command) = self.library_commands.pop_front() { Self::library_command(d, command); }
-        if let (Some(filter), Some(instance)) = (self.find_home.take(), d.nav.top_page().and_then(|page| page.inst.as_ref().map(|i| i.id))) {
-            d.emit(MachineId::Nav, Fx::Deliver(MachineId::Instance(instance),
-                Delivery::Screen(ScreenEvent::App(AppMsg::FindHome(filter)))));
+        if let (Some((filter, home)), Some(instance)) = (self.find_pending.take(), d.nav.top_page().and_then(|page| page.inst.as_ref().map(|i| i.id))) {
+            let msg = if home { AppMsg::FindHome(filter) } else { AppMsg::FindApply(filter) };
+            d.emit(MachineId::Nav, Fx::Deliver(MachineId::Instance(instance), Delivery::Screen(ScreenEvent::App(msg))));
         }
     }
 
@@ -983,6 +984,16 @@ impl Bridge {
             next.set_view_for(&user, view);
             Some(next)
         });
+    }
+
+    /// The next press of `kind`'s tab lands on the grid, not on the Collections or Recommended page
+    /// the profile last left the library on: a filter is delivered to the grid. A child page that is
+    /// on top already goes back to its grid by the tab press itself.
+    pub(crate) fn open_grid_next(&mut self, d: &Dispatcher<AppHost>, kind: plx_data::browse::SecKind) {
+        let Some((_, machine, key)) = self.remembered_library_child(kind) else { return };
+        let on_top = self.library_page_visit.as_ref().is_some_and(|visit|
+            d.nav.top_page().is_some_and(|entry| entry.id == visit.entry) && visit.machine == machine && visit.key == key);
+        if !on_top { self.remember_library_page(machine, key, LibraryPage::Grid); }
     }
 
     fn remembered_library_child(&mut self, kind: plx_data::browse::SecKind) -> Option<(AppArg, &'static str, i64)> {

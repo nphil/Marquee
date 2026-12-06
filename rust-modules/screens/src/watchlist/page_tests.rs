@@ -1310,3 +1310,21 @@ fn the_header_row_is_built_once_per_key_not_once_per_question() {
     h.draw();
     assert_eq!(h.screen.probe_header_builds(), built + 1, "and the frames after it build none");
 }
+
+/// Refine and Moods are on the pill of every page: on the Watchlist they open the panel, and its
+/// choice opens the libraries narrowed by it.
+#[test]
+fn the_pills_refine_and_moods_open_the_panel() {
+    use crate::registry::find::{FindPane, FindScope};
+    use crate::registry::{AppFx, ContentReq};
+    use plx_machine::machine::Fx;
+    use plx_ui::widgets::{TAB_KEY_MOODS, TAB_KEY_REFINE};
+    let mut h = Harness::new(tiles(3));
+    for (key, pane) in [(TAB_KEY_REFINE, FindPane::Refine), (TAB_KEY_MOODS, FindPane::Moods)] {
+        let (fx, _) = h.step_fx(plx_ui::screen::ScreenEvent::Activate(key));
+        let [Fx::App(AppFx::Content(ContentReq::Find(arg)))] = fx.iter().map(|e| &e.fx).collect::<Vec<_>>().as_slice() else {
+            panic!("one panel request, got {}", fx.len())
+        };
+        assert_eq!((arg.scope, arg.pane, arg.for_libraries), (FindScope::Home, pane, true));
+    }
+}

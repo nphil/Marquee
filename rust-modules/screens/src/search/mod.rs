@@ -269,7 +269,7 @@ impl SearchScreen {
     }
 
     fn activate<H: SearchLike>(&mut self, elem: u32, held: bool, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
-        use plx_ui::widgets::{TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOVIES, TAB_KEY_REQUESTS, TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST};
+        use plx_ui::widgets::{TAB_KEY_CHIP, TAB_KEY_HOME, TAB_KEY_MOODS, TAB_KEY_MOVIES, TAB_KEY_REFINE, TAB_KEY_REQUESTS, TAB_KEY_SEARCH, TAB_KEY_SHOWS, TAB_KEY_WATCHLIST};
         if elem >= plx_ui::dispatch::STRIP_BASE {
             let request = match elem {
                 TAB_KEY_HOME => SearchReq::Tab(HomeTab::Home),
@@ -279,6 +279,12 @@ impl SearchScreen {
                 TAB_KEY_REQUESTS => SearchReq::Tab(HomeTab::Requests),
                 // The Search mark is the page the user is already on: nothing to request.
                 TAB_KEY_SEARCH => return Handled::Yes,
+                // This page has no list of its own to narrow: the panel opens as Home's does.
+                TAB_KEY_REFINE | TAB_KEY_MOODS => {
+                    self.keyboard(false, true, fx);
+                    crate::find_menu::open_from_bar(self.instance, crate::registry::find::FindScope::Home, elem, fx);
+                    return Handled::Yes;
+                }
                 TAB_KEY_CHIP => SearchReq::Account,
                 _ => return Handled::No,
             };

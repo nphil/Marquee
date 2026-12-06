@@ -361,3 +361,20 @@ fn the_crumb_row_is_built_once_per_key_not_once_per_question() {
     for _ in 0..10 { ask(&fixture); }
     assert_eq!(page.probe_header_builds(), built + 1, "and the questions after it build none");
 }
+
+/// Refine and Moods are on the pill of every page: here they open the panel for this library's kind,
+/// and its choice opens the library narrowed by it.
+#[test]
+fn the_pills_refine_and_moods_open_the_panel_for_this_libraries_kind() {
+    use crate::registry::find::{FindPane, FindScope};
+    use plx_ui::widgets::{TAB_KEY_MOODS, TAB_KEY_REFINE};
+    let _guard = plx_base::testlock::serial();
+    let fixture = Fixture::shelves(&["movie.inprogress.1"], 6);
+    let mut page = fixture.screen();
+    let engine = FocusEngine::new();
+    for (key, pane) in [(TAB_KEY_REFINE, FindPane::Refine), (TAB_KEY_MOODS, FindPane::Moods)] {
+        let fx = effects_of(&mut page, &fixture, &engine, ScreenEvent::Activate(key));
+        let [Fx::App(AppFx::Content(ContentReq::Find(arg)))] = fx.as_slice() else { panic!("one panel request, got {}", fx.len()) };
+        assert_eq!((arg.scope, arg.pane, arg.for_libraries), (FindScope::Movies, pane, true));
+    }
+}

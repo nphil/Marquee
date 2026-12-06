@@ -28,6 +28,21 @@ pub enum FindPane {
     Moods,
 }
 
+impl FindPane {
+    /// The pill glyph that opens this page.
+    pub fn key(self) -> u32 {
+        match self {
+            FindPane::Refine => plx_ui::widgets::TAB_KEY_REFINE,
+            FindPane::Moods => plx_ui::widgets::TAB_KEY_MOODS,
+        }
+    }
+
+    /// The page a pill key opens, `None` for any other key.
+    pub fn of_key(key: u32) -> Option<Self> {
+        [FindPane::Refine, FindPane::Moods].into_iter().find(|pane| pane.key() == key)
+    }
+}
+
 /// What a tab filters by: Seerr's browse filters, the names of the themes in them, and whether
 /// watched titles are left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -127,6 +142,10 @@ pub struct FindMenuArg {
     pub filter: FindFilter,
     /// plex.tv's watch history cannot be read, so "Hide watched" only knows what was marked here.
     pub history_unavailable: bool,
+    /// The page behind has no list of its own to narrow (Home, Search, the Watchlist, a library's
+    /// Collections and Recommended pages): the choice is held here and, when the panel closes, the
+    /// library of the scope's kind opens narrowed by it.
+    pub for_libraries: bool,
 }
 
 impl plx_machine::machine::LogicalState for FindMenuArg {
@@ -143,7 +162,7 @@ impl plx_machine::machine::LogicalState for FindMenuArg {
             .u32(u32::from(b.floors.imdb.unwrap_or(0))).u32(u32::from(b.floors.tomatoes.unwrap_or(0)))
             .u32(u32::from(b.floors.metacritic.unwrap_or(0)))
             .str(b.language.unwrap_or("")).str(self.filter.genre_name.as_deref().unwrap_or(""))
-            .bool(self.filter.hide_watched).bool(self.history_unavailable);
+            .bool(self.filter.hide_watched).bool(self.history_unavailable).bool(self.for_libraries);
     }
     fn probe(&self, out: &mut String) {
         out.push_str("find_menu_arg");

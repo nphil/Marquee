@@ -182,6 +182,7 @@ fn content_request(request: &plx_screens::registry::ContentReq) -> Result<Value,
         ContentReq::Replace(arg) => json!({"replace":content(arg)}),
         ContentReq::Present(arg) => json!({"present":content(arg)}),
         ContentReq::Find(_) => json!("find"),
+        ContentReq::FindLibraries { .. } => json!("find_libraries"),
         ContentReq::Back => json!("back"),
         ContentReq::PreviewStart { sid, rk, part, vcodec, acodec, title } =>
             json!({"preview_start":{"sid":sid.raw(),"rk":rk,"part":part,

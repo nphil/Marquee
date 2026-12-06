@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use plx_data::watchlist::model::{Kind as WatchKind, ServerMatch, TileState, WatchRow};
 use plx_machine::machine::{
     Canon, Cx, Delivery, Edge, Effects, Enter, EntryId, FocusKey, FocusTarget, Fx, GroupId, Handled, InputEvent,
-    InputKind, Key, LogicalState, Machine, Tick,
+    InputKind, InstanceId, Key, LogicalState, Machine, Tick,
 };
 use plx_machine::present::Provenance;
 use plx_ui::cards::{
@@ -43,6 +43,7 @@ use super::header::{self, Count};
 use super::options::{ShowFilter, TypeFilter, WatchlistOptionsState};
 use super::readout::{draw_readout, unreachable_overlay, Readout};
 use super::tiles;
+use crate::registry::find::{FindPane, FindScope};
 use crate::registry::{AppFx, ContentArg, ContentLike, ContentReq, HomeTab};
 
 /// One row of the snapshot the page draws: the stored row, its committed tile state and the
@@ -801,6 +802,8 @@ pub struct WatchlistScreen {
     /// answers, so the page cannot refuse it: it puts the reader's focus back when it arrives
     /// (see [`step`](Machine::step)).
     stale_enters: u8,
+    /// The instance the Refine and Moods panel answers to; unset until [`at_instance`](Self::at_instance).
+    instance: InstanceId,
 }
 
 impl WatchlistScreen {
@@ -865,6 +868,7 @@ impl WatchlistScreen {
         };
         page.rebuild();
         Self {
+            instance: InstanceId(0),
             page,
             // A page that leaves focus (a menu over it, a pointer gone) rests at the top.
             stack: Stack::new(entry).hold_hint().home_when_unfocused(true),
@@ -891,6 +895,12 @@ impl WatchlistScreen {
     }
 
     /// The same page mounted as `entry`.
+    /// The same page mounted as instance `instance`, which the Refine and Moods panel answers to.
+    pub fn at_instance(mut self, instance: InstanceId) -> Self {
+        self.instance = instance;
+        self
+    }
+
     pub fn at_entry(mut self, entry: EntryId) -> Self {
         self.page.entry = entry;
         self.stack = Stack::new(entry).hold_hint().home_when_unfocused(true);
@@ -1244,6 +1254,9 @@ impl WatchlistScreen {
         match elem {
             RETRY_ELEM => self.route(WatchlistOut::Retry, fx),
             PILL_ELEM => self.route(WatchlistOut::OpenOptions, fx),
+            elem if FindPane::of_key(elem).is_some() => {
+                crate::find_menu::open_from_bar(self.instance, FindScope::Home, elem, fx);
+            }
             elem if elem >= plx_ui::dispatch::STRIP_BASE => match Self::strip_press(elem) {
                 Some(Some(out)) => self.route(out, fx),
                 Some(None) => {}

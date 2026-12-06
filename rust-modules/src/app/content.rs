@@ -534,8 +534,11 @@ pub(crate) fn content_requests(app: &mut App, fr: &mut Frame) {
     for (source, request, ret) in app.bridge.take_content_reqs() {
         let MachineId::Instance(instance) = source else { continue };
         let Some(entry) = app.pages.nav.entry_of_instance(instance) else { continue };
-        // A delayed effect cannot navigate for an instance that has already been covered.
-        if app.pages.nav.input_owner() != Some(InputOwner::Entry(entry)) { continue; }
+        // A delayed effect cannot navigate for an instance that has already been covered. The Refine and
+        // Moods panel's choice is the exception: the panel asks as it closes, when the page under it
+        // already owns input again, or while it still does.
+        let from_find_panel = matches!(request, ContentReq::FindLibraries { .. }) && app.pages.nav.is_surface(entry);
+        if !from_find_panel && app.pages.nav.input_owner() != Some(InputOwner::Entry(entry)) { continue; }
         match request {
             ContentReq::Push(arg) => {
                 halt_preview(app);
@@ -554,6 +557,22 @@ pub(crate) fn content_requests(app: &mut App, fr: &mut Frame) {
                 app.pages.request_with_return(source, NavOp::Present(AppArg::Content(arg)), ret);
             }
             ContentReq::Find(arg) => bridge::open_find_menu(&mut app.pages, arg),
+            ContentReq::FindLibraries { filter, kind } => {
+                use plx_data::stores::browse::SecKind;
+                // A kind names its tab; Home's choice (no kind) takes Movies first, Shows when the
+                // profile has no Movies tab, and follows the page to the other tab once it is up.
+                let tabs = match kind {
+                    Some(SecKind::Movie) => vec![HomeTab::Movies],
+                    Some(SecKind::Show) => vec![HomeTab::Shows],
+                    None => vec![HomeTab::Movies, HomeTab::Shows],
+                };
+                let tab = tabs.into_iter().find(|tab| home_tab_available(app.bridge.browse_directory(), *tab));
+                let Some(tab) = tab else { continue };
+                let landing = if tab == HomeTab::Movies { SecKind::Movie } else { SecKind::Show };
+                app.bridge.open_grid_next(&app.pages, landing);
+                bridge::nav_tab(&mut app.pages, &mut app.bridge, tab, None, Some(ret));
+                app.bridge.find_pending = Some((filter, kind.is_none()));
+            }
             ContentReq::Back => {
                 halt_preview(app);
                 content_back(&mut app.pages, source, entry, ret);
@@ -714,15 +733,6 @@ fn home_requests(app: &mut App, now: u32) {
         match request {
             HomeReq::FoldToHero => fold_to_hero(&mut app.pages, source, entry),
             HomeReq::Account => chip_activate(&mut app.pages),
-            HomeReq::Find(filter) => {
-                // Movies first, Shows when the profile has no Movies tab; the filter follows the
-                // other tab once the page is up.
-                let tab = [HomeTab::Movies, HomeTab::Shows].into_iter()
-                    .find(|tab| home_tab_available(app.bridge.browse_directory(), *tab));
-                let Some(tab) = tab else { continue };
-                bridge::nav_tab(&mut app.pages, &mut app.bridge, tab, None, Some(ret));
-                app.bridge.find_home = Some(filter);
-            }
             HomeReq::Tab(tab) => {
                 // A pointer may name the last presented map after favourites changed. The
                 // stable key must not resurrect a destination the current strip withdrew.

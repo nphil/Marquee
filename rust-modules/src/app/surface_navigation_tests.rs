@@ -1605,3 +1605,69 @@ fn a_bound_plane_under_the_player_presents_only_what_changed() {
     assert_eq!(presents, 1, "the keepalive, and nothing else");
     player.set_video_plane_bound(false);
 }
+
+/// **The Refine and Moods panel moves exactly as the item menu does**: a `Compact` surface whose
+/// only motion is the appear spring (`APPEAR_K`), fading in on the way up and the same curve
+/// backwards on the way down. The reference is that spring's closed form stepped at the test's frame
+/// time; opening and closing each take the frames it takes (the first, held frame aside), and the
+/// panel's alpha never passes 1.0, so nothing overshoots.
+#[test]
+fn the_find_panel_opens_and_closes_in_the_item_menus_duration_without_overshoot() {
+    use plx_ui::containers::modal::{APPEAR_K, CLOSING_GONE};
+    let _g = plx_base::testlock::serial();
+    let reference = |from: f32, to: f32, done: &dyn Fn(f32, f32) -> bool| {
+        let (mut x, mut v, w, dt) = (from, 0f32, APPEAR_K.sqrt(), 0.016f32);
+        (1u32..).find(|_| {
+            let (dx, e) = (x - to, (-w * dt).exp());
+            let b = v + w * dx;
+            x = to + (dx + b * dt) * e;
+            v = (v - w * b * dt) * e;
+            done(x - to, v)
+        }).unwrap()
+    };
+    let (open_frames, close_frames) = (
+        reference(0.0, 1.0, &|dx, v| dx.abs() < 0.002 && v.abs() < 0.02),
+        reference(1.0, 0.0, &|dx, _| dx < CLOSING_GONE),
+    );
+
+    let mut d = Dispatcher::<AppHost>::new();
+    let mut rig = Bridge::for_test(|| 0);
+    let mut at = 0u32;
+    let mut step = |d: &mut Dispatcher<AppHost>, rig: &mut Bridge| {
+        at += 1;
+        frame(d, rig, AppArg::Home, tick(at), vec![]);
+    };
+    step(&mut d, &mut rig);
+    open_find_menu(&mut d, plx_screens::registry::find::FindMenuArg {
+        host: plx_machine::machine::InstanceId(1),
+        scope: plx_screens::registry::find::FindScope::Shows,
+        pane: plx_screens::registry::find::FindPane::Refine,
+        filter: Default::default(),
+        history_unavailable: false,
+        for_libraries: true,
+    });
+    step(&mut d, &mut rig);
+    let panel = |d: &Dispatcher<AppHost>| d.nav.modals.top().map(|s| (s.style, s.phase, s.motion.appear));
+    assert_eq!(panel(&d).map(|p| p.0), Some(plx_ui::containers::modal::Style::Compact), "the item menu's presentation");
+
+    let (mut moving, mut opened, mut top) = (0u32, None, 0f32);
+    for _ in 0..120 {
+        step(&mut d, &mut rig);
+        let (_, phase, appear) = panel(&d).expect("up");
+        top = top.max(appear);
+        if appear > 0.0 { moving += 1; }
+        if phase == Phase::Open { opened = Some(moving); break; }
+    }
+    assert!(top <= 1.0, "no overshoot: appear peaked at {top}");
+    let opened = opened.expect("the panel opens");
+    assert!(opened.abs_diff(open_frames) <= 2, "opens in {opened} frames, the item menu's spring takes {open_frames}");
+
+    dismiss_surfaces(&mut d);
+    let mut closed = 0u32;
+    while panel(&d).is_some() && closed < 120 {
+        step(&mut d, &mut rig);
+        closed += 1;
+        assert!(panel(&d).is_none_or(|p| p.2 <= 1.0), "no overshoot on the way out");
+    }
+    assert!(closed.abs_diff(close_frames) <= 3, "closes in {closed} frames, the item menu's spring takes {close_frames}");
+}
