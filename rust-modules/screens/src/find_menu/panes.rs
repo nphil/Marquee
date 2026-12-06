@@ -348,7 +348,7 @@ impl FindScreen {
                     out.note(fault_note(fault));
                 }
                 if self.arg.scope != FindScope::Discover {
-                    out.note(msg::find_library_note());
+                    out.note(if self.arg.scope.tv() { msg::find_library_note_tv() } else { msg::find_library_note() });
                 }
                 out.section("");
                 let mut watched = Line::new(msg::requests_filter_watched()).toggle(self.filter.hide_watched);

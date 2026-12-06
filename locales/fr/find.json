@@ -2,5 +2,6 @@
   "find.filtered_clear": "Filtré · Effacer",
   "find.more_to_download": "Plus à télécharger",
   "find.library_note": "Le genre, les années, la note, la durée et la langue filtrent aussi votre bibliothèque. Les thèmes et les sources de notes ne filtrent que « Plus à télécharger ».",
+  "find.library_note_tv": "Le genre, les années, la note et la langue filtrent aussi votre bibliothèque. Les thèmes ne filtrent que « Plus à télécharger ».",
   "find.nothing_owned": "Rien dans votre bibliothèque ne correspond."
 }

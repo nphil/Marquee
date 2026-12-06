@@ -71,7 +71,6 @@ impl RequestsScreen {
                         pane,
                         filter: self.find_filter(),
                         history_unavailable: matches!(self.taste.history, History::Unavailable),
-                        for_libraries: false,
                     };
                     fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
                     return Handled::Yes;

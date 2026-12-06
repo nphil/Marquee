@@ -2308,7 +2308,7 @@ pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryC
      ItemMenu{sid:u32,rk:str,kind:{Card{from_deck:bool,type:u32},Episode{mark:u32},Season{mark:u32},Catalog{state:u32}},\
      host:u32,focus:Option<{entry:u32,elem:u32}>,anchor:[u32;4],loaded_episode:bool,from_home:bool,catalog:Option<{guid:str}>},\
      WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]},\
-     FindMenu{host:u32,scope:u8,pane:u8,filter:{genre:u32,themes:[u32],from:u32,to:u32,runtime:[u32;2],score:u32,all:bool,tv:bool,floors:[u32;3],language:str,hide:bool},history_unavailable:bool,for_libraries:bool}}";
+     FindMenu{host:u32,scope:u8,pane:u8,filter:{genre:u32,themes:[u32],from:u32,to:u32,runtime:[u32;2],score:u32,all:bool,tv:bool,floors:[u32;3],language:str,hide:bool},history_unavailable:bool}}";
 
 impl LogicalState for AppArg {
     fn write(&self, c: &mut Canon) {
@@ -2796,7 +2796,6 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             pane: find::FindPane::Refine,
             filter: find::FindFilter::default(),
             history_unavailable: false,
-            for_libraries: false,
         }),
         AppArg::AltSources(crate::alt_sources::AltSourcesArg {
             host: plx_machine::machine::InstanceId(1),

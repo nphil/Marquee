@@ -1325,6 +1325,6 @@ fn the_pills_refine_and_moods_open_the_panel() {
         let [Fx::App(AppFx::Content(ContentReq::Find(arg)))] = fx.iter().map(|e| &e.fx).collect::<Vec<_>>().as_slice() else {
             panic!("one panel request, got {}", fx.len())
         };
-        assert_eq!((arg.scope, arg.pane, arg.for_libraries), (FindScope::Home, pane, true));
+        assert_eq!((arg.scope, arg.pane), (FindScope::Home, pane));
     }
 }

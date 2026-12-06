@@ -2158,7 +2158,7 @@ impl HomeScreen {
             fx.push(Fx::App(AppFx::Home(req)));
             return;
         }
-        if crate::find_menu::open_from_bar(self.instance, crate::registry::find::FindScope::Home, elem, fx) {
+        if crate::registry::find::open_from_bar(self.instance, crate::registry::find::FindScope::Home, elem, fx) {
             return;
         }
         let view = H::hubs(cx);

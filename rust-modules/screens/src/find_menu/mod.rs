@@ -3,7 +3,7 @@
 //! The page behind it (a library tab, Discover) holds the filter and narrows its own list; each
 //! choice here reaches it at once as `AppMsg::FindApply`, so the list changes behind the dim while
 //! the viewer picks. A page with no list to narrow (Home, Search, the Watchlist, Collections,
-//! Recommended) opens the panel with `for_libraries`: the choice is held here and, as the panel
+//! Recommended) opens the panel in a `for_libraries` scope: the choice is held here and, as the panel
 //! closes, the library of the scope's kind opens narrowed by it.
 //!
 //! The rows are the Library menus' own (`Form`/`FormTable`, the compact dim): one glass panel,
@@ -11,9 +11,8 @@
 mod panes;
 mod value;
 
-use crate::registry::find::{FindFilter, FindMenuArg, FindPane, FindScope};
+use crate::registry::find::{FindFilter, FindMenuArg, FindPane};
 use crate::registry::{AppFx, AppMsg, ContentLike, ContentReq, RequestsCmd, RequestsReply};
-use plx_data::browse::SecKind;
 use panes::{Genres, Pane, ThemeSearch};
 use plx_machine::machine::{
     Canon, Cx, Delivery, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputKind, InputOwner, InstanceId, Key,
@@ -33,17 +32,6 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use value::Value;
-
-/// Refine or Moods pressed on a page with no list of its own to narrow (Home, Search, the
-/// Watchlist, a library's Collections and Recommended pages): the panel opens in `scope`, so the pill
-/// is the same on every page, and its choice opens the library narrowed by it when it closes.
-/// `false` when `elem` is not one of the two glyphs.
-pub fn open_from_bar<H: ContentLike>(host: InstanceId, scope: FindScope, elem: u32, fx: &mut Effects<'_, H>) -> bool {
-    let Some(pane) = FindPane::of_key(elem) else { return false };
-    let arg = FindMenuArg { host, scope, pane, filter: FindFilter::default(), history_unavailable: false, for_libraries: true };
-    fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
-    true
-}
 
 const PANEL_RAD: f32 = 20.0;
 const MIN_H: f32 = 120.0;
@@ -185,7 +173,7 @@ impl FindScreen {
             return;
         }
         self.filter = filter;
-        if !self.arg.for_libraries {
+        if !self.arg.scope.for_libraries() {
             fx.push(Fx::Deliver(
                 MachineId::Instance(self.arg.host),
                 Delivery::Screen(ScreenEvent::App(AppMsg::FindApply(self.filter.clone()))),
@@ -278,12 +266,8 @@ impl<H: ContentLike> Machine<H> for FindScreen {
                 if self.editing {
                     self.keyboard(false, false, fx);
                 }
-                if self.arg.for_libraries && !self.filter.is_empty() {
-                    let kind = match self.arg.scope {
-                        FindScope::Movies => Some(SecKind::Movie),
-                        FindScope::Shows => Some(SecKind::Show),
-                        FindScope::Home | FindScope::Discover => None,
-                    };
+                if self.arg.scope.for_libraries() && !self.filter.is_empty() {
+                    let kind = self.arg.scope.kind();
                     fx.push(Fx::App(AppFx::Content(ContentReq::FindLibraries { filter: self.filter.clone(), kind })));
                 }
             }
@@ -509,13 +493,30 @@ impl LogicalState for FindScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::requests::cards_harness::{ReqHost, ENTRY, INSTANCE};
+    use crate::registry::find::FindScope;
+    use crate::registry::{NoInit, PageMemory, SettingsPage};
+    use plx_data::browse::SecKind;
+    use plx_machine::machine::Host;
+
+    /// A host with no stores: the panel reads everything from itself.
+    struct ReqHost;
+    impl Host for ReqHost {
+        type Arg = SettingsPage;
+        type Fx = AppFx;
+        type Msg = AppMsg;
+        type Elem = u32;
+        type Views<'a> = ();
+        type Init = NoInit;
+        type Memory = PageMemory;
+    }
+    const ENTRY: EntryId = EntryId(66);
+    const INSTANCE: InstanceId = InstanceId(67);
     use plx_machine::machine::{FocusRead, PressRead, Stamped, Tick};
     use plx_machine::present::Present;
     use plx_ui::fixture::FixtureMeasure;
 
-    fn arg(scope: FindScope, for_libraries: bool) -> FindMenuArg {
-        FindMenuArg { host: InstanceId(1), scope, pane: FindPane::Moods, filter: FindFilter::default(), history_unavailable: false, for_libraries }
+    fn arg(scope: FindScope) -> FindMenuArg {
+        FindMenuArg { host: InstanceId(1), scope, pane: FindPane::Moods, filter: FindFilter::default(), history_unavailable: false }
     }
 
     /// One event through the panel; what it queued.
@@ -541,8 +542,8 @@ mod tests {
 
     #[test]
     fn a_page_with_no_list_hears_the_choice_as_the_panel_closes() {
-        for (scope, kind) in [(FindScope::Shows, Some(SecKind::Show)), (FindScope::Movies, Some(SecKind::Movie)), (FindScope::Home, None)] {
-            let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(scope, true));
+        for (scope, kind) in [(FindScope::ShowsLibrary, Some(SecKind::Show)), (FindScope::MoviesLibrary, Some(SecKind::Movie)), (FindScope::Home, None)] {
+            let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(scope));
             let filter = picked(scope);
             let mut sink: Vec<Stamped<ReqHost>> = Vec::new();
             panel.apply(filter.clone(), None, &mut Effects::new(&mut sink, MachineId::Instance(INSTANCE), &mut Present::new()));
@@ -557,11 +558,11 @@ mod tests {
 
     #[test]
     fn closing_with_nothing_chosen_asks_for_nothing_and_a_page_with_a_list_hears_each_choice() {
-        let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(FindScope::Shows, true));
+        let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(FindScope::ShowsLibrary));
         assert!(step(&mut panel, ScreenEvent::Closing).is_empty());
 
         let mut out: Vec<Stamped<ReqHost>> = Vec::new();
-        let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(FindScope::Shows, false));
+        let mut panel = FindScreen::new(ENTRY, INSTANCE, arg(FindScope::Shows));
         panel.apply(picked(FindScope::Shows), None, &mut Effects::new(&mut out, MachineId::Instance(INSTANCE), &mut Present::new()));
         assert!(out.iter().any(|s| matches!(&s.fx, Fx::Deliver(_, Delivery::Screen(ScreenEvent::App(AppMsg::FindApply(_)))))));
         assert!(step(&mut panel, ScreenEvent::Closing).is_empty(), "the page already has it");

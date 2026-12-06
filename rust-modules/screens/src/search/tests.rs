@@ -1692,9 +1692,9 @@ fn the_pills_refine_and_moods_open_the_panel() {
     for (key, pane) in [(TAB_KEY_REFINE, FindPane::Refine), (TAB_KEY_MOODS, FindPane::Moods)] {
         let (_, out, _) = deliver(&mut screen, &fixture, None, ScreenEvent::Activate(key));
         let asked: Vec<_> = out.iter().filter_map(|e| match &e.fx {
-            Fx::App(AppFx::Content(ContentReq::Find(arg))) => Some((arg.scope, arg.pane, arg.for_libraries)),
+            Fx::App(AppFx::Content(ContentReq::Find(arg))) => Some((arg.scope, arg.pane)),
             _ => None,
         }).collect();
-        assert_eq!(asked, [(FindScope::Home, pane, true)]);
+        assert_eq!(asked, [(FindScope::Home, pane)]);
     }
 }

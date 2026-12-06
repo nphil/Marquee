@@ -11,6 +11,11 @@ pub(super) fn scope_of(kind: SecKind) -> FindScope {
     if kind == SecKind::Show { FindScope::Shows } else { FindScope::Movies }
 }
 
+/// The panel's scope from a page of `kind`'s library that lists no titles itself.
+pub(super) fn libraries_scope_of(kind: SecKind) -> FindScope {
+    if kind == SecKind::Show { FindScope::ShowsLibrary } else { FindScope::MoviesLibrary }
+}
+
 impl LibraryScreen {
     /// Only the full grid narrows: the Collections and Recommended pages list other things.
     pub(super) fn takes_find(&self) -> bool {
@@ -49,12 +54,12 @@ impl LibraryScreen {
         // The Collections page lists collections, not titles: the panel opens as the grid's does and
         // its choice narrows the library's grid.
         if !self.takes_find() {
-            crate::find_menu::open_from_bar(self.instance, self.find_scope(), pane.key(), fx);
+            crate::registry::find::open_from_bar(self.instance, libraries_scope_of(self.kind), pane.key(), fx);
             return Handled::Yes;
         }
         let arg = FindMenuArg {
             host: self.instance, scope: self.find_scope(), pane,
-            filter: self.find_filter(cx), history_unavailable: false, for_libraries: false,
+            filter: self.find_filter(cx), history_unavailable: false,
         };
         fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
         Handled::Yes

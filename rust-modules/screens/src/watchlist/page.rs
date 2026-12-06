@@ -1255,7 +1255,7 @@ impl WatchlistScreen {
             RETRY_ELEM => self.route(WatchlistOut::Retry, fx),
             PILL_ELEM => self.route(WatchlistOut::OpenOptions, fx),
             elem if FindPane::of_key(elem).is_some() => {
-                crate::find_menu::open_from_bar(self.instance, FindScope::Home, elem, fx);
+                crate::registry::find::open_from_bar(self.instance, FindScope::Home, elem, fx);
             }
             elem if elem >= plx_ui::dispatch::STRIP_BASE => match Self::strip_press(elem) {
                 Some(Some(out)) => self.route(out, fx),

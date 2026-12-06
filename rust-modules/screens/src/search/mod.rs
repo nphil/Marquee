@@ -282,7 +282,7 @@ impl SearchScreen {
                 // This page has no list of its own to narrow: the panel opens as Home's does.
                 TAB_KEY_REFINE | TAB_KEY_MOODS => {
                     self.keyboard(false, true, fx);
-                    crate::find_menu::open_from_bar(self.instance, crate::registry::find::FindScope::Home, elem, fx);
+                    crate::registry::find::open_from_bar(self.instance, crate::registry::find::FindScope::Home, elem, fx);
                     return Handled::Yes;
                 }
                 TAB_KEY_CHIP => SearchReq::Account,

@@ -1640,11 +1640,10 @@ fn the_find_panel_opens_and_closes_in_the_item_menus_duration_without_overshoot(
     step(&mut d, &mut rig);
     open_find_menu(&mut d, plx_screens::registry::find::FindMenuArg {
         host: plx_machine::machine::InstanceId(1),
-        scope: plx_screens::registry::find::FindScope::Shows,
+        scope: plx_screens::registry::find::FindScope::ShowsLibrary,
         pane: plx_screens::registry::find::FindPane::Refine,
         filter: Default::default(),
         history_unavailable: false,
-        for_libraries: true,
     });
     step(&mut d, &mut rig);
     let panel = |d: &Dispatcher<AppHost>| d.nav.modals.top().map(|s| (s.style, s.phase, s.motion.appear));

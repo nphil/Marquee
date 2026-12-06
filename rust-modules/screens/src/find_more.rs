@@ -83,8 +83,8 @@ impl FindMore {
         let tvs: &[bool] = match scope {
             FindScope::Home if shows_too => &[false, true],
             FindScope::Home => &[false],
-            FindScope::Shows => &[true],
-            FindScope::Movies | FindScope::Discover => &[false],
+            FindScope::Shows | FindScope::ShowsLibrary => &[true],
+            FindScope::Movies | FindScope::MoviesLibrary | FindScope::Discover => &[false],
         };
         self.lanes = tvs.iter().map(|&tv| Lane { tv, read: 0, more: true, asked: false, cards: Vec::new() }).collect();
         self.settled = false;

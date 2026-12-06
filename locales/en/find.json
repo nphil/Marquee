@@ -11,6 +11,10 @@
     "value": "Genre, years, score, length and language also narrow your library. Themes and score sources only narrow More to download.",
     "description": "Note under the Refine list on a library tab: which choices narrow the library's own titles and which only narrow More to download."
   },
+  "find.library_note_tv": {
+    "value": "Genre, years, score and language also narrow your library. Themes only narrow More to download.",
+    "description": "The library note for the TV Shows tab, whose Refine list has no Length row and no score sources."
+  },
   "find.nothing_owned": {
     "value": "Nothing in your library matches.",
     "description": "Line above More to download when a filter matches nothing in the library."

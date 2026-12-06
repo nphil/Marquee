@@ -375,6 +375,6 @@ fn the_pills_refine_and_moods_open_the_panel_for_this_libraries_kind() {
     for (key, pane) in [(TAB_KEY_REFINE, FindPane::Refine), (TAB_KEY_MOODS, FindPane::Moods)] {
         let fx = effects_of(&mut page, &fixture, &engine, ScreenEvent::Activate(key));
         let [Fx::App(AppFx::Content(ContentReq::Find(arg)))] = fx.as_slice() else { panic!("one panel request, got {}", fx.len()) };
-        assert_eq!((arg.scope, arg.pane, arg.for_libraries), (FindScope::Movies, pane, true));
+        assert_eq!((arg.scope, arg.pane), (FindScope::MoviesLibrary, pane));
     }
 }

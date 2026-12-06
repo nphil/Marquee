@@ -1,6 +1,7 @@
 //! What the Refine and Moods panels edit, shared by the pages that follow a filter and the panel
 //! that sets it: the filter itself, the themes it lists without typing, and the ready-made moods.
-use plx_machine::machine::InstanceId;
+use crate::registry::{AppFx, ContentLike, ContentReq};
+use plx_machine::machine::{Effects, Fx, InstanceId};
 use plx_platform::i18n::msg;
 use plx_plex::plex::refine::Refine;
 use plx_plex::plex::seerr::{Browse, Keyword};
@@ -12,12 +13,33 @@ pub enum FindScope {
     Movies,
     Shows,
     Discover,
+    /// The Movies or TV Shows library, asked from one of its pages that holds no list of its own
+    /// (Collections, Recommended): the panel keeps the choice and, as it closes, the library opens
+    /// narrowed by it. Home, Search and the Watchlist do the same with `Home`.
+    MoviesLibrary,
+    ShowsLibrary,
 }
 
 impl FindScope {
     /// Whether the filter's Seerr side lists shows rather than films.
     pub fn tv(self) -> bool {
-        self == FindScope::Shows
+        matches!(self, FindScope::Shows | FindScope::ShowsLibrary)
+    }
+
+    /// The page behind has no list to narrow, so the choice waits for the panel to close and then
+    /// opens the library of [`kind`](Self::kind) (either, for `Home`).
+    pub fn for_libraries(self) -> bool {
+        matches!(self, FindScope::Home | FindScope::MoviesLibrary | FindScope::ShowsLibrary)
+    }
+
+    /// The library kind the scope names, `None` for Home and Discover.
+    pub fn kind(self) -> Option<plx_data::browse::SecKind> {
+        use plx_data::browse::SecKind;
+        match self {
+            FindScope::Movies | FindScope::MoviesLibrary => Some(SecKind::Movie),
+            FindScope::Shows | FindScope::ShowsLibrary => Some(SecKind::Show),
+            FindScope::Home | FindScope::Discover => None,
+        }
     }
 }
 
@@ -142,10 +164,6 @@ pub struct FindMenuArg {
     pub filter: FindFilter,
     /// plex.tv's watch history cannot be read, so "Hide watched" only knows what was marked here.
     pub history_unavailable: bool,
-    /// The page behind has no list of its own to narrow (Home, Search, the Watchlist, a library's
-    /// Collections and Recommended pages): the choice is held here and, when the panel closes, the
-    /// library of the scope's kind opens narrowed by it.
-    pub for_libraries: bool,
 }
 
 impl plx_machine::machine::LogicalState for FindMenuArg {
@@ -162,7 +180,7 @@ impl plx_machine::machine::LogicalState for FindMenuArg {
             .u32(u32::from(b.floors.imdb.unwrap_or(0))).u32(u32::from(b.floors.tomatoes.unwrap_or(0)))
             .u32(u32::from(b.floors.metacritic.unwrap_or(0)))
             .str(b.language.unwrap_or("")).str(self.filter.genre_name.as_deref().unwrap_or(""))
-            .bool(self.filter.hide_watched).bool(self.history_unavailable).bool(self.for_libraries);
+            .bool(self.filter.hide_watched).bool(self.history_unavailable);
     }
     fn probe(&self, out: &mut String) {
         out.push_str("find_menu_arg");
@@ -314,6 +332,17 @@ pub fn of_family(family: &Family) -> impl Iterator<Item = usize> + '_ {
 /// the one that lists its theme.
 pub fn mood_of_family(family: &Family) -> impl Iterator<Item = usize> + '_ {
     MOODS.iter().enumerate().filter(|(_, mood)| family.themes.iter().any(|(id, _)| *id == mood.theme)).map(|(n, _)| n)
+}
+
+/// Refine or Moods pressed on a page with no list of its own to narrow (Home, Search, the
+/// Watchlist, a library's Collections and Recommended pages): the panel opens in `scope`, so the pill
+/// is the same on every page, and its choice opens the library narrowed by it when it closes.
+/// `false` when `elem` is not one of the two glyphs.
+pub fn open_from_bar<H: ContentLike>(host: InstanceId, scope: FindScope, elem: u32, fx: &mut Effects<'_, H>) -> bool {
+    let Some(pane) = FindPane::of_key(elem) else { return false };
+    let arg = FindMenuArg { host, scope, pane, filter: FindFilter::default(), history_unavailable: false };
+    fx.push(Fx::App(AppFx::Content(ContentReq::Find(arg))));
+    true
 }
 
 #[cfg(test)]
