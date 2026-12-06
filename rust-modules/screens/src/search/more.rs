@@ -2,7 +2,7 @@
 //! words that the library does not hold, as one shelf after the library's own results. A projection
 //! of Seerr's answer (`find_more`), so none of it is canon.
 use super::*;
-use crate::find_more::MoreSource;
+use crate::registry::MoreSource;
 use plx_data::search::SearchScope;
 use plx_machine::machine::Measure;
 use plx_ui::cards::{CardSource, TileLabel, Tile};

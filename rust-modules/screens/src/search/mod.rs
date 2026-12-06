@@ -102,7 +102,7 @@ pub struct SearchScreen {
     render: render::Resources,
     /// "More to download": Seerr's titles for the typed words that the library lacks, and the
     /// words and tab they were asked for. Not canon: a projection of Seerr's answer.
-    more: crate::find_more::FindMore,
+    more: crate::registry::FindMore,
     more_key: Option<(String, plx_data::search::SearchScope)>,
     /// Diagnostic-only counter, not part of [`LogicalState::write`]/the state hash — how many
     /// `Search` `StoreChanged` deliveries this instance has seen. It carries the same name
@@ -125,7 +125,7 @@ impl SearchScreen {
             recent_clear_pending: false, publication: None, content_dirty: true,
             fade: plx_ui::xfade::Xfade::new(), ground: plx_ui::widgets::PageGround::new(),
             owner_row: None, owner: String::new(), owner_alpha: Spring::at(0.0), restored: None, render: Default::default(),
-            more: crate::find_more::FindMore::new(), more_key: None,
+            more: crate::registry::FindMore::new(), more_key: None,
             notices: 0, page_sent: [None; 5] }
     }
     fn key(&self, elem: u32) -> FocusKey<u32> { FocusKey { entry: self.entry, elem } }

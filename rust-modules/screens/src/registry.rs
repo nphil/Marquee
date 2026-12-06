@@ -397,6 +397,8 @@ pub use crate::item_menu::has_actions as item_has_menu;
 /// The player's subtitle texture cache, which Settings > Subtitles draws its live preview with: the
 /// real renderer, not a lookalike. Reached here rather than by naming the sibling `player`.
 pub use crate::player::ass_subtitles::{AssSubtitles, Mapping};
+/// The More to download row's state and source, shared by the Library and Search pages.
+pub use crate::find_more::{FindMore, MoreSource};
 /// The item menu's action vocabulary, for a screen that builds one (the Detail disc's press).
 pub use crate::item_menu::Action as ItemMenuAction;
 /// Where an item menu stands beside its anchor: shared with any page that opens a menu of its own.

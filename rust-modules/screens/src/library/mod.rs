@@ -343,7 +343,7 @@ pub struct LibraryScreen {
     /// the library lacks that match it. Session-only, so not canon: the grid it narrows is the
     /// store's, and the "More to download" cards are a projection of Seerr's answer.
     find: crate::registry::find::FindFilter,
-    more: crate::find_more::FindMore,
+    more: crate::registry::FindMore,
     more_shelf: plx_ui::cards::Shelf,
     /// The library's Unwatched switch as the last sync saw it: Hide watched, on the Refine dot.
     hiding: bool,
