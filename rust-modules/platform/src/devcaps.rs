@@ -157,15 +157,24 @@ pub const APP_DECODED: &[AppDecoded] = &[
     // Opus: always 48 kHz inside, so stereo 48 kHz PCM is its own rate and the rate bound never fires
     // ([`audio_rate_bounded`]). The set's pipeline feeds it natively where the set is known to take it
     // ([`PIPELINE_ONLY_AUDIO`]); this row is for a Load that pipeline refuses, and for Force Direct Play on a set
-    // with no Opus path. Unmeasured. The bundled FFmpeg carries the decoder since v0.18.0: FFmpeg's `opus` decoder
+    // with no Opus path. The bundled FFmpeg carries the decoder since v0.18.0: FFmpeg's `opus` decoder
     // depends on libswresample, which `ci/build-ffmpeg.sh` used to build with `--disable-swresample`, so
     // `--enable-decoder=opus` was silently dropped (U5 2026-12: the demuxer logged "this FFmpeg has no opus decoder").
-    // Off on a read table until the TV has measured it and the evidence is recorded here.
-    AppDecoded { id: "opus", codecs: &["opus"], decoders: &["opus"], lossy: true, measured: None },
+    // Enabled on a read table: measured on the LG C4 (webOS 10).
+    AppDecoded {
+        id: "opus",
+        codecs: &["opus"],
+        decoders: &["opus"],
+        lossy: true,
+        measured: Some(
+            "U5 2026-12: Opus decode on the C4 (webOS 10), whole app 6.1% of one core of three, \
+             system 13% busy, fps held",
+        ),
+    },
     // TrueHD (S4-5): up to eight channels (FFmpeg's `truehd` decodes the 7.1 bed; an Atmos object
     // substream is not rendered), mixed by layout to stereo 48 kHz. The only lossy entry without a rate
     // bound beside DTS, because the app's resampler (`speed_audio::Resampler`) low-passes high rates ([`audio_rate_bounded`]).
-    // Unmeasured, like Opus.
+    // Unmeasured.
     AppDecoded { id: "truehd", codecs: &["truehd"], decoders: &["truehd"], lossy: true, measured: None },
 ];
 
@@ -2299,7 +2308,7 @@ mod tests {
     }
 
     /// The policy is one predicate over the table: a read table admits exactly the rows with recorded
-    /// evidence (DTS, MP3 and Vorbis today), the assumed fallback none, the debug trigger every lossy row, and a lossless
+    /// evidence (DTS, MP3, Vorbis and Opus today), the assumed fallback none, the debug trigger every lossy row, and a lossless
     /// row is never a lossy one whatever the policy.
     #[test]
     fn a_read_table_enables_only_measured_lossy_rows() {
@@ -2318,10 +2327,10 @@ mod tests {
         for spelling in ["dts", "dca", "DTS"] {
             assert!(read.app_may_decode_lossy(spelling), "{spelling}: measured");
         }
-        for codec in ["mp3", "vorbis"] {
+        for codec in ["mp3", "vorbis", "opus"] {
             assert!(read.app_may_decode_lossy(codec), "{codec}: measured on the C4");
         }
-        for codec in ["opus", "truehd", "flac", "ac3", "mlp"] {
+        for codec in ["truehd", "flac", "ac3", "mlp"] {
             assert!(!read.app_may_decode_lossy(codec), "{codec}: unmeasured, lossless or not ours");
             assert_eq!(read.clone().with_app_lossy_for(codec), read, "{codec}: nothing to put in force");
         }
