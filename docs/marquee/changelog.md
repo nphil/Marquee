@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0
+
 - Videos whose sound is xHE-AAC (some web releases, for example the Bolt release of One-Punch Man season 3, which played silently) now play with sound. The TV cannot decode xHE-AAC, so Marquee detects it when the file opens and decodes the sound itself, in stereo; the same file starts straight that way the next time. Other AAC is unchanged, and a server conversion is unaffected.
 
 ## 0.16.1
