@@ -1,6 +1,6 @@
 {
   "id": "com.beb.plxnative",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "vendor": "beb",
   "type": "native",
   "main": "plxnative",
