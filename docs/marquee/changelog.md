@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Videos whose sound is xHE-AAC (some web releases, for example the Bolt release of One-Punch Man season 3, which played silently) now play with sound. The TV cannot decode xHE-AAC, so Marquee detects it when the file opens and decodes the sound itself, in stereo; the same file starts straight that way the next time. Other AAC is unchanged, and a server conversion is unaffected.
+
 ## 0.16.1
 
 - A failed trailer no longer stops trailers working app-wide, and falls back to the next source. No trailer plays below 720p, so a YouTube 1080p trailer replaces a poor Plex copy, and the 360p file is gone.

@@ -430,6 +430,8 @@ const LOSSY_CASES: &[LossyCase] = &[
     LossyCase { file: "mp3-mono.mkv", codec: "libmp3lame", extra: &["-b:a", "96k"], rate: 44_100, channels: 1, left_only: false },
     LossyCase { file: "vorbis-48k.mkv", codec: "vorbis", extra: &["-strict", "-2", "-b:a", "192k"], rate: 48_000, channels: 2, left_only: true },
     LossyCase { file: "vorbis-44k.mkv", codec: "vorbis", extra: &["-strict", "-2", "-b:a", "192k"], rate: 44_100, channels: 2, left_only: true },
+    // Opus is 48 kHz inside whatever it was encoded from, so one rate is its whole case.
+    LossyCase { file: "opus-48k.mkv", codec: "opus", extra: &["-strict", "-2", "-b:a", "192k"], rate: 48_000, channels: 2, left_only: true },
 ];
 
 fn lossy_source(scratch: &Path, c: &LossyCase) -> PathBuf {
@@ -448,14 +450,14 @@ fn lossy_source(scratch: &Path, c: &LossyCase) -> PathBuf {
     encode(scratch, c.file, S16, c.rate, c.channels, &samples, c.codec, c.extra)
 }
 
-/// **MP3 and Vorbis decode to the one lossy shape** (S4-4) through the real `mp3` and `vorbis`
+/// **MP3, Vorbis and Opus decode to the one lossy shape** (S4-4) through the real `mp3`, `vorbis` and `opus`
 /// decoders of the bundled component list, at the rates they ship in: stereo 48 kHz S16, about as
 /// long as the source, a left-only sine still on the left, a mono source on both sides equally, and a
 /// file declared as anything else refused. Neither accepts `core_only` (a DTS option), which is
 /// recorded and harmless.
 #[test]
 #[ignore = "requires the bundled host FFmpeg and the ffmpeg tool; run make check-ffmpeg"]
-fn mp3_and_vorbis_decode_to_stereo_48k_through_the_bundled_ffmpeg() {
+fn mp3_vorbis_and_opus_decode_to_stereo_48k_through_the_bundled_ffmpeg() {
     let _g = plx_base::testlock::serial();
     if skip() {
         return;
