@@ -920,6 +920,9 @@ pub(crate) struct SpeedDecoder {
     frame: *mut c_void,
     audio: crate::speed_audio::SpeedAudio,
     logged: bool,
+    /// Some for xHE-AAC, which decodes only from an independent frame (`xheaac::RandomAccess`): the packets
+    /// before one after the open or a seek would decode to noise, so they are dropped.
+    random_access: Option<xheaac::RandomAccess>,
 }
 
 impl SpeedDecoder {
@@ -947,13 +950,34 @@ impl SpeedDecoder {
             }
             return None;
         }
-        Some(SpeedDecoder { ctx, frame, audio: crate::speed_audio::SpeedAudio::new(permille), logged: false })
+        Some(SpeedDecoder {
+            ctx,
+            frame,
+            audio: crate::speed_audio::SpeedAudio::new(permille),
+            logged: false,
+            random_access: xheaac::par_is_xhe_aac(cp).then(xheaac::RandomAccess::armed),
+        })
+    }
+
+    /// The demuxer sought. An xHE-AAC decode is flushed and waits for an independent frame again, as at the open;
+    /// any other codec's decode runs on as it always has.
+    pub(crate) fn seeked(&mut self) {
+        if let Some(gate) = self.random_access.as_mut() {
+            unsafe { avcodec_flush_buffers(self.ctx) };
+            gate.rearm();
+        }
     }
 
     /// Decode one packet whose content time is `pts_ns`; returns the PCM AUs now complete, each
-    /// with its CONTENT pts. A packet the decoder rejects yields nothing (the stretch bridges it).
+    /// with its CONTENT pts. A packet the decoder rejects yields nothing (the stretch bridges it), and so
+    /// does an xHE-AAC packet before the first independent frame.
     pub(crate) unsafe fn decode(&mut self, pkt: *const AVPacket, pts_ns: i64) -> Vec<(i64, Vec<u8>)> {
         let mut aus = Vec::new();
+        if let Some(gate) = self.random_access.as_mut() {
+            if matches!(gate.admit_packet(pkt), xheaac::Admit::Drop | xheaac::Admit::Dead) {
+                return aus;
+            }
+        }
         if avcodec_send_packet(self.ctx, pkt) < 0 {
             return aus;
         }
@@ -9824,15 +9848,7 @@ pub fn demux(
                 // that declared no PCM the stream is refused and the pump reloads with the PCM Load
                 // (`xheaac`); under that Load it is decoded in the app below, and ADTS framing (an LC
                 // header over USAC) must never apply to it.
-                let xhe_aac = ai >= 0 && {
-                    let acp = stream_codecpar(*streams.add(ai as usize));
-                    let extradata = if (*acp).extradata.is_null() || (*acp).extradata_size <= 0 {
-                        &[][..]
-                    } else {
-                        std::slice::from_raw_parts((*acp).extradata, (*acp).extradata_size as usize)
-                    };
-                    xheaac::is_xhe_aac((*acp).codec_id, (*acp).profile, extradata)
-                };
+                let xhe_aac = ai >= 0 && xheaac::par_is_xhe_aac(stream_codecpar(*streams.add(ai as usize)));
                 let aac_adts: Option<(u8, u8)> = if ai >= 0 && !xhe_aac {
                     let acp = stream_codecpar(*streams.add(ai as usize));
                     if (*acp).codec_id == AV_CODEC_ID_AAC {
@@ -10255,6 +10271,9 @@ pub fn demux(
                         annexb_wait_key = (nal_input == NalInput::StartCodes).then_some(0u32);
                         if let Some(dec) = pcm_dec.as_mut() {
                             dec.reset_stream();
+                        }
+                        if let Some(dec) = speed_dec.as_mut() {
+                            dec.seeked();
                         }
                         if let Some(batch) = pcm_batch.as_mut() {
                             batch.clear();

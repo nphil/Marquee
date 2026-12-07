@@ -25,6 +25,7 @@ use crate::ff::{
     AVCodecContext, AVCodecParameters, AVPacket, OFF_AFRAME_NB_CHANNELS, OFF_AFRAME_NB_SAMPLES,
     OFF_AFRAME_SAMPLE_RATE, OFF_FRAME_DATA, OFF_FRAME_FORMAT,
 };
+use crate::ff::xheaac::{Admit, RandomAccess};
 use crate::speed_audio::{self, Resampler, SampleFormat};
 
 /// `av_opt_set`'s `search_flags`: look in the object's children (the decoder's private options,
@@ -83,6 +84,11 @@ pub struct PcmDecoder {
     /// and held by a host test; the decode works without it, only costlier.
     core_only: bool,
     errors: ErrorBudget,
+    /// Packets a lossy stream failed to decode and skipped, over the decoder's life ([`ErrorBudget`] counts only the run).
+    bad_packets: u64,
+    /// Some for xHE-AAC (USAC), which can be decoded only from an independent frame: the packets before the first one
+    /// after the open or a seek are dropped, not decoded ([`RandomAccess`]). None for every other codec, which pays nothing.
+    random_access: Option<RandomAccess>,
     /// The pts of the packet being decoded until its first frame is converted (a later frame of the same
     /// packet follows the converter's own clock), and the stamp of the first block of it the converter produced.
     packet_pts: Option<i64>,
@@ -359,7 +365,8 @@ impl PcmDecoder {
             out.resamples().then(|| PcmConverter::resampled(out))
         };
         Ok(PcmDecoder {
-            ctx, frame, out, buf: Vec::new(), conv, lossy, core_only, errors: ErrorBudget::default(),
+            ctx, frame, out, buf: Vec::new(), conv, lossy, core_only, errors: ErrorBudget::default(), bad_packets: 0,
+            random_access: crate::ff::xheaac::par_is_xhe_aac(par).then(RandomAccess::armed),
             packet_pts: None, stamp: None,
         })
     }
@@ -372,6 +379,17 @@ impl PcmDecoder {
     /// Whether the decoder is a lossy one running its core only (see the field).
     pub fn core_only(&self) -> bool {
         self.core_only
+    }
+
+    /// Packets a lossy stream failed to decode and skipped, since the decoder was opened.
+    pub fn bad_packets(&self) -> u64 {
+        self.bad_packets
+    }
+
+    /// Packets an xHE-AAC stream dropped unread since the open or the last seek, because the decoder cannot
+    /// start before an independent frame ([`RandomAccess`]). Always 0 for another codec.
+    pub fn dropped_packets(&self) -> u32 {
+        self.random_access.map_or(0, |gate| gate.dropped())
     }
 
     /// Decode one packet (stamped `pts`, content time in ns) into interleaved little-endian PCM of the declared
@@ -394,13 +412,34 @@ impl PcmDecoder {
     /// A LOSSY stream (DTS, MP3, Vorbis, TrueHD) skips a packet or frame that fails, as the speed decoder does, and
     /// ends only after [`MAX_CONSECUTIVE_DECODE_ERRORS`] in a row; a lossless one, bit-exact or resampled, is whole
     /// or nothing, so its first failure ends it.
+    ///
+    /// **xHE-AAC starts at an independent frame** ([`RandomAccess`]): after the open and after
+    /// [`reset_stream`](PcmDecoder::reset_stream), a packet that is not one is dropped unread, with no PCM and no
+    /// failure counted, instead of failing or decoding to noise. A stream with none in
+    /// [`MAX_PACKETS_BEFORE_INDEPENDENT`](crate::ff::xheaac::MAX_PACKETS_BEFORE_INDEPENDENT) packets ends.
     pub unsafe fn decode(&mut self, pkt: *const AVPacket, pts: i64) -> Result<(i64, &[u8]), String> {
         self.buf.clear();
         self.packet_pts = Some(pts);
         self.stamp = None;
+        if let Some(gate) = self.random_access.as_mut() {
+            match gate.admit_packet(pkt) {
+                Admit::Decode => {}
+                Admit::Resume(dropped) => crate::player::log(&format!(
+                    "ff: xHE-AAC decoding starts at an independent frame, {dropped} packets in"
+                )),
+                Admit::Drop => return Ok((pts, &self.buf)),
+                Admit::Dead => {
+                    return Err(format!(
+                        "no independent frame in {} packets",
+                        crate::ff::xheaac::MAX_PACKETS_BEFORE_INDEPENDENT
+                    ))
+                }
+            }
+        }
         match self.decode_packet(pkt) {
             Ok(()) => self.errors.ok(),
             Err(why) if self.lossy && self.errors.skip() => {
+                self.bad_packets += 1;
                 crate::player::log(&format!("ff: a packet was skipped — {why}"));
             }
             Err(why) => return Err(why),
@@ -429,11 +468,14 @@ impl PcmDecoder {
     /// sound at the new one is not blended with the last of the old. The decoder is flushed
     /// (`avcodec_flush_buffers`: a DTS synthesis filter bank or an MP3 bit reservoir carries state from frame
     /// to frame, which is a click at every seek), the frame buffer emptied, the error count started again and a converter's
-    /// filter tail and clock forgotten ([`PcmConverter::reset`]).
+    /// filter tail and clock forgotten ([`PcmConverter::reset`]). An xHE-AAC stream waits for an independent frame again.
     pub fn reset_stream(&mut self) {
         unsafe { crate::ff::avcodec_flush_buffers(self.ctx) };
         self.buf.clear();
         self.errors = ErrorBudget::default();
+        if let Some(gate) = self.random_access.as_mut() {
+            gate.rearm();
+        }
         if let Some(conv) = self.conv.as_mut() {
             conv.reset();
         }

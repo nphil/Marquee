@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- xHE-AAC sound now starts cleanly when playback starts or jumps. In 0.18.0 the first second or so after a start or a jump could be a burst of loud noise, and after some jumps the sound stopped for the rest of the video. xHE-AAC can only begin at certain points in the track, so Marquee now waits for the next one and stays quiet until then: on a real episode that was 0.8 seconds on average and never more than 2 seconds. The same applies at a playback speed other than 1x. Other sound formats are unchanged.
+
 ## 0.18.0
 
 - On a TV that has no sound decoder for MP3, Vorbis or Opus audio tracks, Force Direct Play now plays them: Marquee decodes the sound itself, in stereo. It was checked on an LG C4 and used between a twentieth and an eighth of one processor core with the picture smooth. TrueHD is still not decoded by Marquee.
