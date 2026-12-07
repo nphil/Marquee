@@ -5,9 +5,10 @@
 //! DTS core the set cannot play.
 //!
 //! **Plex cannot tell the two apart**: it sends `codec="aac"` and no profile for xHE, exactly as for
-//! AAC-LC. Only the container knows (`AVCodecParameters::profile`), so the demuxer finds out when the
-//! file is opened ([`is_xhe_aac`], [`publish_found`]) and the pump reloads the same direct play with
-//! the PCM Load (`pump::retry_xhe_aac`, `route::note_xhe_aac`). That costs one extra Load, so the
+//! AAC-LC. Only the file knows: its AudioSpecificConfig names object type 42 and FFmpeg turns that into
+//! profile 41 (`AVCodecParameters::profile`, [`is_xhe_aac`]), so the demuxer finds out when the file is
+//! opened ([`publish_found`]) and the pump reloads the same direct play with the PCM Load
+//! (`pump::retry_xhe_aac`, `route::note_xhe_aac`). That costs one extra Load, so the
 //! finding is remembered for the process ([`remember`]): a replay, a resume or the next attempt of the
 //! same track loads the PCM Load at once (`route::adopt_remembered_xhe_aac`). The decision is made once
 //! per Load, here and in the Load's declaration; nothing looks at a packet's profile.
@@ -15,13 +16,32 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-/// FFmpeg's `AV_PROFILE_AAC_USAC`: what `AVCodecParameters::profile` says of an xHE-AAC stream.
-const PROFILE_USAC: i32 = 42;
+/// FFmpeg's `AV_PROFILE_AAC_USAC` (`libavcodec/defs.h`). An AAC profile number is the audio object type
+/// minus one (`AV_PROFILE_AAC_LC` 1 is object type 2, `AV_PROFILE_AAC_HE` 4 is 5), so USAC, object
+/// type [`OBJECT_TYPE_USAC`], is **41**. v0.17.0 compared the profile with 42 and never matched.
+const PROFILE_USAC: i32 = 41;
 
-/// Whether a stream with this codec id and profile is xHE-AAC (USAC), which the set cannot decode.
-/// AAC-LC and HE-AAC (and every other profile) are the television's own.
-pub(crate) fn is_xhe_aac(codec_id: i32, profile: i32) -> bool {
-    codec_id == crate::ff::AV_CODEC_ID_AAC && profile == PROFILE_USAC
+/// The audio object type of USAC (xHE-AAC), as an AudioSpecificConfig spells it.
+const OBJECT_TYPE_USAC: u32 = 42;
+
+/// The audio object type an AudioSpecificConfig opens with: 5 bits, and 31 escapes to `32 + the next 6
+/// bits` (ISO/IEC 14496-3, 1.6.2.1). `None` for a config too short to say.
+pub(crate) fn audio_object_type(asc: &[u8]) -> Option<u32> {
+    let first = u32::from(*asc.first()?) >> 3;
+    if first != 31 {
+        return Some(first);
+    }
+    let (a, b) = (*asc.first()?, *asc.get(1)?);
+    Some(32 + ((u32::from(a & 0b111) << 3) | (u32::from(b) >> 5)))
+}
+
+/// Whether an opened stream is xHE-AAC: the codec is AAC and either FFmpeg reports the USAC profile
+/// or the stream's own AudioSpecificConfig (`extradata`) names object type 42. The config is the
+/// ground truth the profile is derived from, and it is there even when the profile is still unset
+/// (`AV_PROFILE_UNKNOWN`), so asking both leaves no open the answer depends on probing.
+pub(crate) fn is_xhe_aac(codec_id: i32, profile: i32, extradata: &[u8]) -> bool {
+    codec_id == crate::ff::AV_CODEC_ID_AAC
+        && (profile == PROFILE_USAC || audio_object_type(extradata) == Some(OBJECT_TYPE_USAC))
 }
 
 /// Whether the stream `avcodec_get_name` calls `name` is one the app decodes ONLY because the Load
@@ -101,14 +121,53 @@ pub(crate) fn is_remembered(key: u64) -> bool {
 mod tests {
     use super::*;
 
+    /// The AudioSpecificConfig of a real xHE-AAC track (One Punch Man S03E09, 48 kHz stereo, Matroska
+    /// `CodecPrivate`): the first bytes of the 77 the demuxer hands over. `f9 46` is the escape (31),
+    /// then `32 + 10`: object type 42.
+    const USAC_ASC: [u8; 12] = [0xf9, 0x46, 0x43, 0x22, 0x3c, 0xc0, 0xd3, 0xc9, 0xe0, 0x20, 0x00, 0x00];
+    /// AAC-LC, 44.1 kHz stereo (what `ffmpeg -c:a aac` writes): object type 2.
+    const LC_ASC: [u8; 2] = [0x12, 0x10];
+    /// AAC-LC, 48 kHz stereo.
+    const LC_48K_ASC: [u8; 2] = [0x11, 0x90];
+    /// HE-AAC (explicit SBR signalling): object type 5.
+    const HE_ASC: [u8; 4] = [0x2b, 0x11, 0x88, 0x00];
+
+    #[test]
+    fn the_object_type_is_read_from_the_first_five_bits_and_the_escape() {
+        assert_eq!(audio_object_type(&LC_ASC), Some(2));
+        assert_eq!(audio_object_type(&LC_48K_ASC), Some(2));
+        assert_eq!(audio_object_type(&HE_ASC), Some(5));
+        assert_eq!(audio_object_type(&USAC_ASC), Some(42), "31 = escape, then 32 + 10");
+        assert_eq!(audio_object_type(&[0xf8, 0x00]), Some(32), "the smallest escaped type");
+        assert_eq!(audio_object_type(&[0xff, 0xe0]), Some(32 + 63), "the largest");
+        assert_eq!(audio_object_type(&[]), None);
+        assert_eq!(audio_object_type(&[0xf9]), None, "an escape with its second byte missing");
+    }
+
+    #[test]
+    fn ffmpegs_usac_profile_is_the_object_type_minus_one() {
+        // `AV_PROFILE_AAC_USAC` (libavcodec/defs.h) is 41 and the object type is 42. v0.17.0 compared
+        // the profile with 42, so no real xHE-AAC track was ever recognized.
+        assert_eq!(PROFILE_USAC, 41);
+        assert_eq!(OBJECT_TYPE_USAC, 42);
+        assert_eq!(PROFILE_USAC + 1, OBJECT_TYPE_USAC as i32);
+    }
+
     #[test]
     fn only_usac_aac_is_xhe() {
         let aac = crate::ff::AV_CODEC_ID_AAC;
-        assert!(is_xhe_aac(aac, 42));
-        for lc_he_and_unknown in [0, 1, 2, 4, 5, 28, -99] {
-            assert!(!is_xhe_aac(aac, lc_he_and_unknown), "profile {lc_he_and_unknown}");
+        // The profile FFmpeg reports once it has probed the stream, with or without the config.
+        assert!(is_xhe_aac(aac, 41, &USAC_ASC));
+        assert!(is_xhe_aac(aac, 41, &[]));
+        // The profile still unset (`AV_PROFILE_UNKNOWN`, -99): the config alone decides.
+        assert!(is_xhe_aac(aac, -99, &USAC_ASC));
+        for profile in [-99, 0, 1, 2, 3, 4, 5, 28, 42] {
+            assert!(!is_xhe_aac(aac, profile, &[]), "profile {profile} with no config");
+            assert!(!is_xhe_aac(aac, profile, &LC_ASC), "profile {profile} with an AAC-LC config");
+            assert!(!is_xhe_aac(aac, profile, &LC_48K_ASC), "profile {profile} with an AAC-LC config");
+            assert!(!is_xhe_aac(aac, profile, &HE_ASC), "profile {profile} with an HE-AAC config");
         }
-        assert!(!is_xhe_aac(crate::ff::AV_CODEC_ID_H264, 42), "a profile number of another codec");
+        assert!(!is_xhe_aac(crate::ff::AV_CODEC_ID_H264, 41, &USAC_ASC), "another codec");
     }
 
     #[test]

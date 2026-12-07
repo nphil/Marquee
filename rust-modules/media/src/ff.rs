@@ -9814,7 +9814,12 @@ pub fn demux(
                 // header over USAC) must never apply to it.
                 let xhe_aac = ai >= 0 && {
                     let acp = stream_codecpar(*streams.add(ai as usize));
-                    xheaac::is_xhe_aac((*acp).codec_id, (*acp).profile)
+                    let extradata = if (*acp).extradata.is_null() || (*acp).extradata_size <= 0 {
+                        &[][..]
+                    } else {
+                        std::slice::from_raw_parts((*acp).extradata, (*acp).extradata_size as usize)
+                    };
+                    xheaac::is_xhe_aac((*acp).codec_id, (*acp).profile, extradata)
                 };
                 let aac_adts: Option<(u8, u8)> = if ai >= 0 && !xhe_aac {
                     let acp = stream_codecpar(*streams.add(ai as usize));
@@ -10808,3 +10813,7 @@ mod eof_seek_tests;
 #[cfg(test)]
 #[path = "ff_body_heal_tests.rs"]
 mod body_heal_tests;
+#[cfg(test)]
+#[path = "ff_xheaac_tests.rs"]
+mod xheaac_tests;
+
