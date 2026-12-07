@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.18.0
+
+- On a TV that has no sound decoder for MP3, Vorbis or Opus audio tracks, Force Direct Play now plays them: Marquee decodes the sound itself, in stereo. It was checked on an LG C4 and used between a twentieth and an eighth of one processor core with the picture smooth. TrueHD is still not decoded by Marquee.
+- Videos whose sound is xHE-AAC now really play with sound. Version 0.17.0 was meant to do this, but its check for that sound format never matched a real file, so those videos still played silently. The check now reads the format from the file's own sound settings and was run against a real xHE-AAC file on a computer and on an LG C4, where it used about a tenth of one processor core with the picture smooth. For about the first second after playback starts or jumps, the sound is silent while the decoder settles. A video the Plex server converts is unchanged: the server's own sound is what plays.
+- Marquee now carries the Opus decoder (the package is about 0.13 MB larger, about 70 KB more to download).
+
 ## 0.17.0
 
 - Videos whose sound is xHE-AAC (some web releases, for example the Bolt release of One-Punch Man season 3, which played silently) now play with sound. The TV cannot decode xHE-AAC, so Marquee detects it when the file opens and decodes the sound itself, in stereo; the same file starts straight that way the next time. Other AAC is unchanged, and a server conversion is unaffected.

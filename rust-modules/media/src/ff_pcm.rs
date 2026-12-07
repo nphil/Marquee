@@ -132,8 +132,9 @@ impl Clock {
 /// stream above the PCM input's table to the table's top rate as S32 LE: the frame is read to f64 exactly,
 /// `i16 / 2^15`, `i32 / 2^31`, mono through the stereo kernel with one channel kept, and written as
 /// `round(v * 2^31)` saturated to `i32`, at unity gain, no dither, no limiter). The resample is the
-/// [`Resampler`] (linear up to the output rate, a Kaiser windowed-sinc low-pass decimator from above it; the bundled
-/// FFmpeg is built without swresample), kept across frames so their edges are seamless.
+/// [`Resampler`] (linear up to the output rate, a Kaiser windowed-sinc low-pass decimator from above it; the app's
+/// own, not libswresample, which ships only because FFmpeg's Opus decoder needs it), kept across frames so their
+/// edges are seamless.
 ///
 /// The converter owns the output's content time ([`Clock`]): it is anchored at the first block's pts and stamps each
 /// block it returns with `anchor + frames written / rate`. A block whose pts is more than [`AU_GAP_TOLERANCE_NS`] from where

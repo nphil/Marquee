@@ -10,14 +10,14 @@
 # name, and that prefix is the literal `/plx` (see ci/build-ffmpeg.sh — it is a stand-in chosen so
 # no build path leaks into the shipped libraries). `/plx/lib/libavutil-plx.61.dylib` does not
 # exist, so dyld fails to resolve libavcodec's reference to libavutil and the whole chain refuses
-# to load. On Linux the app sidesteps this by opening the three in dependency order with
+# to load. On Linux the app sidesteps this by opening them in dependency order with
 # RTLD_GLOBAL; that does NOT work on macOS, where dyld resolves by install name rather than
 # through a global namespace, so the names must be rewritten. `@loader_path` rather than `@rpath`
 # because these are opened by dlopen from an arbitrary executable, which has no rpath to inherit.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PREFIX="$ROOT/vendor/ffmpeg-prefix-host"
-LIBS='libavutil-plx.61 libavcodec-plx.63 libavformat-plx.63 libswscale-plx.10'
+LIBS='libavutil-plx.61 libswresample-plx.7 libavcodec-plx.63 libavformat-plx.63 libswscale-plx.10'
 name=$1
 
 src=$(ls "$PREFIX/lib/$name".*.*.dylib 2>/dev/null | head -1)

@@ -192,13 +192,13 @@ fn first_audio_and_video_bytes_before_it(path: &Path) -> (f64, u64) {
 /// A loopback HTTP server over one file that honours `Range: bytes=a-[b]` — what the AVIO's
 /// `seek_cb` reopens with when libavformat reads the Cues at the end of the file. One thread per
 /// connection; everything stops when the value drops.
-struct FileServer {
-    port: u16,
+pub(super) struct FileServer {
+    pub(super) port: u16,
     stop: std::sync::Arc<AtomicBool>,
 }
 
 impl FileServer {
-    fn start(path: &Path) -> FileServer {
+    pub(super) fn start(path: &Path) -> FileServer {
         let body = std::sync::Arc::new(std::fs::read(path).expect("read the fixture"));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
@@ -272,14 +272,14 @@ fn serve(s: &mut std::net::TcpStream, body: &[u8], stop: &AtomicBool) {
 }
 
 /// What `ff::demux` left in the lanes by the deadline.
-struct Observed {
+pub(super) struct Observed {
     /// pts (ns) of the first AU popped from the AUDIO lane, if one arrived in time.
-    first_audio_pts_ns: Option<i64>,
+    pub(super) first_audio_pts_ns: Option<i64>,
     /// pts (ns) of the last AU popped from the AUDIO lane by the deadline; minus the first, the
     /// span of audio the demuxer managed to push.
-    last_audio_pts_ns: Option<i64>,
+    pub(super) last_audio_pts_ns: Option<i64>,
     /// How many audio AUs were popped.
-    audio_aus: usize,
+    pub(super) audio_aus: usize,
     /// Bytes sitting in the video lane at that moment — the demuxer's read-ahead of video.
     video_lane_bytes: i64,
 }
@@ -287,7 +287,7 @@ struct Observed {
 /// A running `ff::demux` over the lanes, torn down however the test leaves: the lanes are aborted
 /// (which is what `engine::teardown` does first) and the thread is joined with a bound, so a
 /// demuxer that will not stop fails the test instead of hanging the binary.
-struct DemuxRun {
+pub(super) struct DemuxRun {
     video: Box<AuQueue>,
     audio: Box<AuQueue>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -296,7 +296,7 @@ struct DemuxRun {
 
 impl DemuxRun {
     /// `acodec` is the audio codec the Load payload names.
-    fn start(port: u16, acodec: &'static str) -> DemuxRun {
+    pub(super) fn start(port: u16, acodec: &'static str) -> DemuxRun {
         let (video_cap, audio_cap) = crate::player::engine::aq_caps();
         let mut video = crate::aq::aq_new(video_cap as c_long);
         let mut audio = crate::aq::aq_new(audio_cap as c_long);
@@ -316,7 +316,7 @@ impl DemuxRun {
     }
 
     /// Whether the demux thread has returned (end of file, a failure, or a stop).
-    fn finished(&self) -> bool {
+    pub(super) fn finished(&self) -> bool {
         self.thread.as_ref().is_none_or(|t| t.is_finished())
     }
 
@@ -334,7 +334,7 @@ impl DemuxRun {
     /// first's) or the deadline passes. **The video lane is never popped**, exactly as on the
     /// television before the clock starts: the engine feeds video only up to `MAX_FEED_AHEAD_NS`
     /// past a presented position that cannot move until audio has been fed.
-    fn observe(&mut self, deadline: Duration, want_span_ns: i64) -> Observed {
+    pub(super) fn observe(&mut self, deadline: Duration, want_span_ns: i64) -> Observed {
         let until = Instant::now() + deadline;
         let mut first_audio_pts_ns = None;
         let mut last_audio_pts_ns = None;

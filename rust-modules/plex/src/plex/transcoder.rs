@@ -1723,19 +1723,22 @@ mod tests {
 
     /// **Force Direct Play offers the lossy codec the policy enabled even where the set has no decoder
     /// for it**, because the app decodes it: a profile without `dca` would have MDE answer that Load with
-    /// a transcode, and the play would end as `ForcedFailure::Unauthorized`. A codec nothing enabled
-    /// (MP3, Vorbis, Opus, TrueHD: unmeasured) stays off, `dca` is listed once where the table has the row as
-    /// well, and Auto's profile does not move with the policy at all.
+    /// a transcode, and the play would end as `ForcedFailure::Unauthorized`. The same goes for MP3, Vorbis and Opus,
+    /// which the TV has measured (v0.18.0). A codec nothing enabled (TrueHD: unmeasured) stays off, `dca`
+    /// is listed once where the table has the row as well, and Auto's profile does not move with the policy at all.
     #[test]
     fn the_forced_profile_offers_an_enabled_lossy_codec_the_set_cannot_decode() {
         use plx_platform::devcaps::AppLossy;
         let rowless = Caps { app_lossy: AppLossy::Measured, ..Caps::assumed() };
         let forced = super::forced_direct_profile_for(&rowless);
-        assert_eq!(list_of(&forced, "audioCodec="), ["aac", "ac3", "eac3", "dca"], "{forced}");
+        assert_eq!(list_of(&forced, "audioCodec="), ["aac", "ac3", "eac3", "dca", "opus", "mp3", "vorbis"], "{forced}");
         let mut native = rowless.clone();
         native.audio.push_str(",dts");
         native.audio_channels.insert("dts".into(), 6);
-        assert_eq!(list_of(&super::forced_direct_profile_for(&native), "audioCodec="), ["aac", "ac3", "eac3", "dca"]);
+        assert_eq!(
+            list_of(&super::forced_direct_profile_for(&native), "audioCodec="),
+            ["aac", "ac3", "eac3", "dca", "opus", "mp3", "vorbis"]
+        );
         assert_eq!(
             list_of(&super::forced_direct_profile_for(&Caps::assumed()), "audioCodec="),
             ["aac", "ac3", "eac3"],

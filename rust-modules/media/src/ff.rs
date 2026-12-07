@@ -530,6 +530,16 @@ plx_base::dynlib! {
     ) -> *const AVDictionaryEntry;
 }}
 plx_base::dynlib! {
+    swresample: [
+        // The ELF the app SHIPS, and the Mach-O the desktop simulator builds beside it, as for the
+        // libraries above. Nothing in the app CALLS it: libavcodec's `opus` decoder links it, so it
+        // is bound here only so that it is open, under its SONAME, before libavcodec names it.
+        "libswresample-plx.so.7",
+        "libswresample-plx.7.dylib",
+    ] {
+    fn swresample_version() -> c_uint;
+}}
+plx_base::dynlib! {
     swscale: [
         // The ELF the app SHIPS, and the Mach-O the desktop simulator builds beside it
         // (`HOST=1 ci/build-ffmpeg.sh` — same version, same component list). A candidate
@@ -1548,8 +1558,9 @@ fn load_libraries() -> bool {
     // a bare SONAME there could open the television's copy instead of ours.
     let dir = Some(plx_base::paths::app_dir());
 
-    // DEPENDENCY ORDER, and it is load-bearing. libavformat NEEDs libavcodec NEEDs libavutil by
-    // SONAME, and these libraries carry no rpath (FFmpeg's configure evals its flags, so
+    // DEPENDENCY ORDER, and it is load-bearing. libavformat NEEDs libavcodec NEEDs libswresample NEEDs
+    // libavutil by SONAME (libavcodec needs libswresample for its Opus decoder), and these libraries
+    // carry no rpath (FFmpeg's configure evals its flags, so
     // -Wl,-rpath,$ORIGIN does not survive — see ci/build-ffmpeg.sh). Loading a dependency FIRST
     // with RTLD_GLOBAL puts it in the global scope under its SONAME, so when the next library
     // names it the loader finds the one we just opened rather than searching the system paths and
@@ -1557,6 +1568,7 @@ fn load_libraries() -> bool {
     let mut ok = true;
     for (what, verdict) in [
         ("avutil", avutil::load(dir)),
+        ("swresample", swresample::load(dir)),
         ("avcodec", avcodec::load(dir)),
         ("avformat", avformat::load(dir)),
     ] {
@@ -9814,7 +9826,12 @@ pub fn demux(
                 // header over USAC) must never apply to it.
                 let xhe_aac = ai >= 0 && {
                     let acp = stream_codecpar(*streams.add(ai as usize));
-                    xheaac::is_xhe_aac((*acp).codec_id, (*acp).profile)
+                    let extradata = if (*acp).extradata.is_null() || (*acp).extradata_size <= 0 {
+                        &[][..]
+                    } else {
+                        std::slice::from_raw_parts((*acp).extradata, (*acp).extradata_size as usize)
+                    };
+                    xheaac::is_xhe_aac((*acp).codec_id, (*acp).profile, extradata)
                 };
                 let aac_adts: Option<(u8, u8)> = if ai >= 0 && !xhe_aac {
                     let acp = stream_codecpar(*streams.add(ai as usize));
@@ -10801,6 +10818,10 @@ mod pcm_decode_tests;
 #[cfg(test)]
 #[path = "ff_late_audio_tests.rs"]
 mod late_audio_tests;
+
+#[cfg(test)]
+#[path = "ff_xheaac_tests.rs"]
+mod xheaac_tests;
 
 #[cfg(test)]
 #[path = "ff_eof_seek_tests.rs"]
