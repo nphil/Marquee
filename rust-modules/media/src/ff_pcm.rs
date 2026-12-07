@@ -295,12 +295,16 @@ impl PcmDecoder {
     /// or whose codec is not one of the app-decoded set.
     pub unsafe fn open(par: *const AVCodecParameters, out: PcmOut) -> Result<PcmDecoder, String> {
         let name = std::ffi::CStr::from_ptr(crate::ff::avcodec_get_name((*par).codec_id)).to_string_lossy();
-        let Some(entry) = plx_platform::devcaps::app_decoded_by_ffmpeg_name(&name) else {
-            return Err(format!("{name} is not an app-decoded codec"));
+        // AAC is no row of the table: it reaches this decoder only through the lossy PCM Load that
+        // xHE-AAC gets (`ff::xheaac`), and is converted like any lossy row.
+        let lossy = match plx_platform::devcaps::app_decoded_by_ffmpeg_name(&name) {
+            Some(entry) => entry.lossy,
+            None if crate::ff::xheaac::app_decodes(&name) => true,
+            None => return Err(format!("{name} is not an app-decoded codec")),
         };
         // A lossless stream must be the declared shape (a wrong rate is wrong pitch); a lossy one
         // is converted to its one output shape whatever the source is.
-        if entry.lossy {
+        if lossy {
             if out != STEREO_48K {
                 return Err(format!("{name} is converted to stereo 48 kHz but the Load declared {out:?}"));
             }
@@ -330,7 +334,7 @@ impl PcmDecoder {
         }
         let r = crate::ff::avcodec_parameters_to_context(ctx, par);
         let mut core_only = false;
-        if r >= 0 && entry.lossy {
+        if r >= 0 && lossy {
             // DTS: the 5.1 core only. The extensions (XLL, XBR, X96) are costly and the output is
             // stereo anyway; best-effort, so an FFmpeg without the option still decodes the core.
             // MP3, Vorbis and TrueHD have no such option: `av_opt_set` fails, `core_only` stays false.
@@ -348,13 +352,13 @@ impl PcmDecoder {
             crate::ff::avcodec_free_context(&mut ctx);
             return Err("av_frame_alloc failed".into());
         }
-        let conv = if entry.lossy {
+        let conv = if lossy {
             Some(PcmConverter::lossy())
         } else {
             out.resamples().then(|| PcmConverter::resampled(out))
         };
         Ok(PcmDecoder {
-            ctx, frame, out, buf: Vec::new(), conv, lossy: entry.lossy, core_only, errors: ErrorBudget::default(),
+            ctx, frame, out, buf: Vec::new(), conv, lossy, core_only, errors: ErrorBudget::default(),
             packet_pts: None, stamp: None,
         })
     }

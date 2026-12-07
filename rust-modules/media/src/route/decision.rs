@@ -358,6 +358,12 @@ pub struct PlaybackSession {
     /// `Some` only while [`Self::cur_audio`] is the TrueHD track the carrier plays;
     /// [`fall_back_from_truehd`] swaps it in.
     truehd_backup: Option<CarriedAudio>,
+    /// The Plex stream id of the audio track found to be xHE-AAC (`0`: the server's default track),
+    /// which the set cannot decode: while it is the track playing on a direct play, the Load declares
+    /// the lossy PCM and the demuxer decodes it ([`xhe_aac_decoded`], [`crate::ff::xheaac`]). Set by
+    /// [`note_xhe_aac`] (the demuxer found it) or [`adopt_remembered_xhe_aac`] (an earlier Load did);
+    /// cleared with a new request.
+    xhe_aac_sid: Option<i64>,
     /// current subtitle selection (0 = none) — the picked Plex stream id, regardless of how it
     /// renders: burned into any TRANSCODE (our client profile advertises no soft-sub support, so
     /// Plex's decision is burn), or client-rendered from the demuxer on direct play
@@ -615,6 +621,7 @@ impl PlaybackSession {
         cur_sid: ServerId::UNSET,
         cur_audio: None,
         truehd_backup: None,
+        xhe_aac_sid: None,
         cur_sub_sid: 0,
         selection_known: false,
         carried_selection: None,
@@ -709,6 +716,7 @@ impl PlaybackSession {
             cur_sid,
             cur_audio,
             truehd_backup,
+            xhe_aac_sid,
             cur_sub_sid,
             selection_known,
             carried_selection,
@@ -785,6 +793,7 @@ impl PlaybackSession {
             cur_sid: *cur_sid,
             cur_audio: cur_audio.clone(),
             truehd_backup: truehd_backup.clone(),
+            xhe_aac_sid: *xhe_aac_sid,
             cur_sub_sid: *cur_sub_sid,
             selection_known: *selection_known,
             carried_selection: *carried_selection,
@@ -850,6 +859,8 @@ impl PlaybackSession {
     pub(super) fn begin_attempt(&mut self, caps: std::sync::Arc<plx_platform::devcaps::Caps>) {
         crate::ff::lossless::new_request();
         crate::truehd::new_request();
+        crate::ff::xheaac::new_request();
+        self.xhe_aac_sid = None;
         self.recovery = Some(crate::player::recovery::OpenRecovery::new(caps));
     }
 
@@ -6101,8 +6112,63 @@ pub fn stream_pcm(ps: &PlaybackSession) -> Option<Result<PcmFormat, String>> {
 /// stereo only: a surround track, and one whose width is unknown, is not mixed down
 /// (`Caps::app_may_mix_down`), so this reads false there and the Load stays native.
 pub fn stream_pcm_is_lossy(ps: &PlaybackSession) -> bool {
+    xhe_aac_decoded(ps) || stream_pcm_is_lossy_by_policy(ps)
+}
+
+/// [`stream_pcm_is_lossy`] for a codec the attempt's policy decodes in the app (`devcaps::APP_DECODED`).
+fn stream_pcm_is_lossy_by_policy(ps: &PlaybackSession) -> bool {
     let (channels, rate) = carried_audio_of_stream(ps).map_or((0, 0), |a| (a.channels, a.sample_rate));
     ps.attempt_caps().app_decodes_lossy_track(&ps.stream_acodec, channels, rate, forced_direct_play(ps))
+}
+
+/// The audio track this Plex stream id names now, `0` for the server's default.
+fn playing_audio_sid(ps: &PlaybackSession) -> i64 {
+    ps.cur_audio.as_ref().map_or(0, |a| a.sid)
+}
+
+/// Whether the track playing is AAC the set cannot decode (xHE-AAC, [`PlaybackSession::xhe_aac_sid`])
+/// on a direct play: the Load declares the lossy PCM and the app decodes it. A transcode stays native:
+/// the server's own AAC output is the set's to decode. AAC-LC and HE-AAC never set the fact.
+fn xhe_aac_decoded(ps: &PlaybackSession) -> bool {
+    ps.xhe_aac_sid == Some(playing_audio_sid(ps))
+        && plx_platform::devcaps::audio_codec_id(&ps.stream_acodec) == "aac"
+        && !is_transcoding(ps)
+}
+
+/// What names the track playing in [`crate::ff::xheaac`]'s memory, `None` while the item is not known.
+fn xhe_aac_key(ps: &PlaybackSession) -> Option<u64> {
+    (!ps.cur_rk.is_empty())
+        .then(|| crate::ff::xheaac::key(ps.cur_sid, &ps.cur_rk, ps.cur_media_index, playing_audio_sid(ps)))
+}
+
+/// The demuxer found the track playing to be xHE-AAC under a Load that declared it natively: from the
+/// next Load on it is decoded in the app, and the finding is remembered for this process so the next
+/// play of the same track starts that way. `false` when the Load was not one the finding applies to (a
+/// transcode, another codec) or the fact was already known, so the caller leaves the failure to the
+/// ladder rather than reload into the same Load again.
+pub fn note_xhe_aac(ps: &mut PlaybackSession) -> bool {
+    if is_transcoding(ps)
+        || plx_platform::devcaps::audio_codec_id(&ps.stream_acodec) != "aac"
+        || xhe_aac_decoded(ps)
+    {
+        return false;
+    }
+    ps.xhe_aac_sid = Some(playing_audio_sid(ps));
+    if let Some(key) = xhe_aac_key(ps) {
+        crate::ff::xheaac::remember(key);
+    }
+    true
+}
+
+/// A Load is about to start: the track playing is one an earlier Load of this process found to be
+/// xHE-AAC, so this one declares the PCM at once and no demux-then-reload is paid.
+pub fn adopt_remembered_xhe_aac(ps: &mut PlaybackSession) {
+    if ps.xhe_aac_sid.is_none()
+        && plx_platform::devcaps::audio_codec_id(&ps.stream_acodec) == "aac"
+        && xhe_aac_key(ps).is_some_and(crate::ff::xheaac::is_remembered)
+    {
+        ps.xhe_aac_sid = Some(playing_audio_sid(ps));
+    }
 }
 
 /// PURE half of [`stream_pcm`]: the carried track must be the same codec, with a stated rate and
@@ -6202,6 +6268,104 @@ mod pcm_format_tests {
         for (spelling, id) in [("alac", "alac"), ("pcm_s24le", "pcm"), ("pcm_s32be", "pcm"), ("pcm_s16le", "pcm")] {
             assert_eq!(pcm_format_of(Some(&track(spelling, 96_000)), id), fmt(48_000, 32, 2, 96_000), "{spelling}");
         }
+    }
+
+    /// An AAC track of the given Plex stream id.
+    fn aac(sid: i64) -> CarriedAudio {
+        CarriedAudio { sid, codec: "aac".into(), ..flac(2, 48_000, 0) }
+    }
+
+    /// A direct-play session playing AAC track `sid` of item `rk`.
+    fn aac_session(forced: bool, rk: &str, sid: i64) -> PlaybackSession {
+        let mut ps = PlaybackSession::IDLE;
+        ps.direct_play_mode = if forced { DirectPlayMode::Forced } else { DirectPlayMode::Auto };
+        ps.begin_attempt(std::sync::Arc::new(plx_platform::devcaps::Caps::assumed()));
+        ps.cur_rk = rk.into();
+        set_stream_codecs(&mut ps, "h264", "aac");
+        set_carried_audio_for_test(&mut ps, aac(sid));
+        ps
+    }
+
+    /// **xHE-AAC is decoded in the app, AAC-LC and HE-AAC are not.** Plex cannot say which AAC a track
+    /// is, so every AAC track is native until the demuxer finds a USAC one ([`note_xhe_aac`]); from then
+    /// on, in Auto and in Force Direct Play alike, the Load declares the lossy stereo 48 kHz PCM. A
+    /// transcode stays native (the server's own AAC), another track of the file is judged on its own,
+    /// and the finding ends with the request.
+    #[test]
+    fn xhe_aac_declares_stereo_48k_once_found_on_a_direct_play_and_native_aac_does_not() {
+        for forced in [false, true] {
+            let mut ps = aac_session(forced, "xhe-decl", 7);
+            assert_eq!(stream_pcm(&ps), None, "forced={forced}: AAC-LC and HE-AAC, every AAC until found, are the set's own");
+            assert!(!stream_pcm_is_lossy(&ps) && !stream_audio(&ps).unwrap().app_decoded_lossy);
+
+            assert!(note_xhe_aac(&mut ps), "forced={forced}: the demuxer found USAC");
+            assert_eq!(stream_pcm(&ps), Some(Ok(PcmFormat::STEREO_48K)), "forced={forced}");
+            assert!(stream_pcm_is_lossy(&ps));
+            assert!(stream_audio(&ps).unwrap().app_decoded_lossy, "the ladder's fact: the app already decodes it");
+            assert!(!note_xhe_aac(&mut ps), "known already: the failure is the ladder's, never a second reload");
+
+            set_carried_audio_for_test(&mut ps, aac(8));
+            assert_eq!(stream_pcm(&ps), None, "forced={forced}: another track of the file is its own question");
+            set_carried_audio_for_test(&mut ps, aac(7));
+            assert!(stream_pcm_is_lossy(&ps));
+
+            set_stream_codecs(&mut ps, "h264", "ac3");
+            assert_eq!(stream_pcm(&ps), None, "the fact belongs to AAC");
+            set_stream_codecs(&mut ps, "h264", "aac");
+
+            ps.tsession = "enc".into();
+            assert_eq!(stream_pcm(&ps), None, "forced={forced}: a server session plays the server's AAC, natively");
+            assert!(!note_xhe_aac(&mut transcoding(aac_session(forced, "xhe-decl", 7))), "and finds nothing to reload");
+            ps.tsession.clear();
+
+            ps.begin_attempt(std::sync::Arc::new(plx_platform::devcaps::Caps::assumed()));
+            assert_eq!(stream_pcm(&ps), None, "forced={forced}: a new request starts native");
+        }
+    }
+
+    fn transcoding(mut ps: PlaybackSession) -> PlaybackSession {
+        ps.tsession = "enc".into();
+        ps
+    }
+
+    /// **A track found to be xHE-AAC is remembered**, so the next Load of it (a replay, a resume, the
+    /// next attempt) declares the PCM straight away and pays no demux-then-reload. Only that track:
+    /// another item, version or audio track of the same file is judged on its own, and a transcode
+    /// never adopts it.
+    #[test]
+    fn a_remembered_xhe_aac_track_is_declared_as_pcm_by_the_next_load_without_a_second_finding() {
+        let _guard = plx_base::testlock::serial();
+        let mut first = aac_session(false, "xhe-memory-1", 7);
+        adopt_remembered_xhe_aac(&mut first);
+        assert_eq!(stream_pcm(&first), None, "nothing is known yet: the first Load is native");
+        assert!(note_xhe_aac(&mut first));
+
+        let mut again = aac_session(false, "xhe-memory-1", 7);
+        assert_eq!(stream_pcm(&again), None, "a new request starts native...");
+        adopt_remembered_xhe_aac(&mut again);
+        assert_eq!(stream_pcm(&again), Some(Ok(PcmFormat::STEREO_48K)), "...and the Load adopts what was found");
+        assert!(!note_xhe_aac(&mut again), "so the demuxer finds nothing to stop for");
+
+        for (what, mut ps) in [
+            ("another item", aac_session(false, "xhe-memory-2", 7)),
+            ("another audio track", aac_session(false, "xhe-memory-1", 8)),
+        ] {
+            adopt_remembered_xhe_aac(&mut ps);
+            assert_eq!(stream_pcm(&ps), None, "{what}");
+        }
+        let mut other_version = aac_session(false, "xhe-memory-1", 7);
+        other_version.cur_media_index = 1;
+        adopt_remembered_xhe_aac(&mut other_version);
+        assert_eq!(stream_pcm(&other_version), None, "another version");
+
+        let mut transcode = transcoding(aac_session(false, "xhe-memory-1", 7));
+        adopt_remembered_xhe_aac(&mut transcode);
+        assert_eq!(stream_pcm(&transcode), None, "a server session stays native");
+
+        let mut not_aac = aac_session(false, "xhe-memory-1", 7);
+        set_stream_codecs(&mut not_aac, "h264", "ac3");
+        adopt_remembered_xhe_aac(&mut not_aac);
+        assert_eq!(not_aac.xhe_aac_sid, None);
     }
 
     /// **DTS in force** (S4 PR 2): the Load declares the SHAPE THE DECODER OUTPUTS, stereo
@@ -6320,21 +6484,21 @@ mod pcm_format_tests {
     /// **MP3 and Vorbis in force** (S4-4) declare the same one shape as DTS, only on an attempt
     /// that turned the lossy decode on, and are the ladder's "app decoded" fact then.
     #[test]
-    fn mp3_and_vorbis_declare_stereo_48k_only_when_the_attempt_has_the_gate_on() {
+    fn mp3_vorbis_and_opus_declare_stereo_48k_only_when_the_attempt_has_the_gate_on() {
         let mut ps = PlaybackSession::IDLE;
         ps.begin_attempt(std::sync::Arc::new(plx_platform::devcaps::Caps::assumed()));
-        for codec in ["mp3", "vorbis"] {
+        for codec in ["mp3", "vorbis", "opus"] {
             set_stream_codecs(&mut ps, "h264", codec);
             assert_eq!(stream_pcm(&ps), None, "{codec}: gate off");
             assert!(!stream_pcm_is_lossy(&ps) && !stream_audio(&ps).unwrap().app_decoded_lossy, "{codec}");
         }
         ps.begin_attempt(std::sync::Arc::new(plx_platform::devcaps::Caps::assumed().with_app_lossy()));
-        for codec in ["mp3", "vorbis", "MP3"] {
+        for codec in ["mp3", "vorbis", "MP3", "opus", "Opus"] {
             set_stream_codecs(&mut ps, "h264", codec);
             assert_eq!(stream_pcm(&ps), Some(Ok(PcmFormat::STEREO_48K)), "{codec}");
             assert!(stream_pcm_is_lossy(&ps) && stream_audio(&ps).unwrap().app_decoded_lossy, "{codec}");
         }
-        for other in ["mp2", "wma", "opus", "mlp"] {
+        for other in ["mp2", "wma", "mlp"] {
             set_stream_codecs(&mut ps, "h264", other);
             assert_eq!(stream_pcm(&ps), None, "{other}");
         }
@@ -9903,6 +10067,8 @@ fn apply_plan(ps: &mut PlaybackSession, meta: &mut plx_data::stores::metadata::M
             // plan names the server default, or its track list was never fetched.
             cur_audio: plan.audio,
             truehd_backup: plan.truehd_backup,
+            // what the demuxer found belongs to the request, not to the plan: a landing within it keeps it
+            xhe_aac_sid: s.xhe_aac_sid,
             // the part/show-selected subtitle (0 = none), so the menu checkmark, the timeline report
             // and any later transcode of this item all agree with what the renderer is told below
             cur_sub_sid: plan.sub_sid,

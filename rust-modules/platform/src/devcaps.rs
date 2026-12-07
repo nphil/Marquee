@@ -136,6 +136,11 @@ pub const APP_DECODED: &[AppDecoded] = &[
     // off on a read table until their U5 evidence is recorded here.
     AppDecoded { id: "mp3", codecs: &["mp3"], decoders: &["mp3"], lossy: true, measured: None },
     AppDecoded { id: "vorbis", codecs: &["vorbis"], decoders: &["vorbis"], lossy: true, measured: None },
+    // Opus: always 48 kHz inside, so stereo 48 kHz PCM is its own rate and the rate bound never fires
+    // ([`audio_rate_bounded`]). The set's pipeline feeds it natively where the set is known to take it
+    // ([`PIPELINE_ONLY_AUDIO`]); this row is for a Load that pipeline refuses, and for Force Direct Play on a set
+    // with no Opus path. Unmeasured, like MP3 and Vorbis: off on a read table until its U5 evidence is recorded here.
+    AppDecoded { id: "opus", codecs: &["opus"], decoders: &["opus"], lossy: true, measured: None },
     // TrueHD (S4-5): up to eight channels (FFmpeg's `truehd` decodes the 7.1 bed; an Atmos object
     // substream is not rendered), mixed by layout to stereo 48 kHz. The only lossy entry without a rate
     // bound beside DTS, because the app's resampler (`speed_audio::Resampler`) low-passes high rates ([`audio_rate_bounded`]).
@@ -2285,7 +2290,7 @@ mod tests {
         for spelling in ["dts", "dca", "DTS"] {
             assert!(read.app_may_decode_lossy(spelling), "{spelling}: measured");
         }
-        for codec in ["mp3", "vorbis", "truehd", "flac", "ac3", "mlp"] {
+        for codec in ["mp3", "vorbis", "opus", "truehd", "flac", "ac3", "mlp"] {
             assert!(!read.app_may_decode_lossy(codec), "{codec}: unmeasured, lossless or not ours");
             assert_eq!(read.clone().with_app_lossy_for(codec), read, "{codec}: nothing to put in force");
         }

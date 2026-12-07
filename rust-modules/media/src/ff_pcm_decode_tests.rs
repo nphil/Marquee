@@ -430,6 +430,8 @@ const LOSSY_CASES: &[LossyCase] = &[
     LossyCase { file: "mp3-mono.mkv", codec: "libmp3lame", extra: &["-b:a", "96k"], rate: 44_100, channels: 1, left_only: false },
     LossyCase { file: "vorbis-48k.mkv", codec: "vorbis", extra: &["-strict", "-2", "-b:a", "192k"], rate: 48_000, channels: 2, left_only: true },
     LossyCase { file: "vorbis-44k.mkv", codec: "vorbis", extra: &["-strict", "-2", "-b:a", "192k"], rate: 44_100, channels: 2, left_only: true },
+    // Opus is 48 kHz inside whatever it was encoded from, so one rate is its whole case.
+    LossyCase { file: "opus-48k.mkv", codec: "opus", extra: &["-strict", "-2", "-b:a", "192k"], rate: 48_000, channels: 2, left_only: true },
 ];
 
 fn lossy_source(scratch: &Path, c: &LossyCase) -> PathBuf {
@@ -448,14 +450,14 @@ fn lossy_source(scratch: &Path, c: &LossyCase) -> PathBuf {
     encode(scratch, c.file, S16, c.rate, c.channels, &samples, c.codec, c.extra)
 }
 
-/// **MP3 and Vorbis decode to the one lossy shape** (S4-4) through the real `mp3` and `vorbis`
+/// **MP3, Vorbis and Opus decode to the one lossy shape** (S4-4) through the real `mp3`, `vorbis` and `opus`
 /// decoders of the bundled component list, at the rates they ship in: stereo 48 kHz S16, about as
 /// long as the source, a left-only sine still on the left, a mono source on both sides equally, and a
 /// file declared as anything else refused. Neither accepts `core_only` (a DTS option), which is
 /// recorded and harmless.
 #[test]
 #[ignore = "requires the bundled host FFmpeg and the ffmpeg tool; run make check-ffmpeg"]
-fn mp3_and_vorbis_decode_to_stereo_48k_through_the_bundled_ffmpeg() {
+fn mp3_vorbis_and_opus_decode_to_stereo_48k_through_the_bundled_ffmpeg() {
     let _g = plx_base::testlock::serial();
     if skip() {
         return;
@@ -895,4 +897,32 @@ fn an_88k_16_bit_flac_is_resampled_to_44k_s32_at_unity() {
         eprintln!("88.2 kHz -> 44.1 kHz channel {ch}: 1 kHz {level:+.6} dB from unity");
         assert!(level.abs() <= 0.01, "channel {ch}: the 1 kHz tone is {level:+.4} dB from unity");
     }
+}
+
+/// A real xHE-AAC (USAC) track, which the set cannot decode, plays through the app's lossy decode: the bundled FFmpeg
+/// opens it as `aac`, [`PcmDecoder`] takes it under the lossy stereo 48 kHz Load, and what comes out is
+/// the stereo 48 kHz sound of the clip, not silence. The ffmpeg command line tool has no USAC encoder, so the clip is
+/// the caller's: `PLX_XHE_SAMPLE=<a short mkv/mp4 with an xHE-AAC track>`; with none the test skips, loudly.
+#[test]
+#[ignore = "requires the bundled host FFmpeg and PLX_XHE_SAMPLE, a clip with an xHE-AAC track; run make check-ffmpeg"]
+fn a_real_xhe_aac_clip_decodes_to_sound_through_the_lossy_app_decode() {
+    let _g = plx_base::testlock::serial();
+    let Some(clip) = std::env::var_os("PLX_XHE_SAMPLE") else {
+        assert!(std::env::var_os("CI").is_none(), "CI must have the xHE-AAC clip");
+        eprintln!("SKIPPED: PLX_XHE_SAMPLE is not set");
+        return;
+    };
+    let _ffmpeg = bind_host_ffmpeg();
+    let pcm = unsafe { decode_file(Path::new(&clip), crate::ff_pcm::STEREO_48K) }.expect("the xHE-AAC clip decodes");
+    assert_eq!(pcm.len() % 4, 0, "whole S16 stereo frames");
+    let samples: Vec<f64> = pcm.chunks_exact(2).map(|b| f64::from(i16::from_le_bytes([b[0], b[1]]))).collect();
+    let rms = (samples.iter().map(|s| s * s).sum::<f64>() / samples.len() as f64).sqrt();
+    let peak = samples.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+    eprintln!("xHE-AAC clip: {:.2} s of stereo 48 kHz, RMS {rms:.1}, peak {peak:.0} (of 32768)", samples.len() as f64 / 96_000.0);
+    let clipped = samples.iter().filter(|s| s.abs() >= 32_767.0).count();
+    let per_second: Vec<String> =
+        samples.chunks(96_000).map(|c| format!("{:.0}", (c.iter().map(|s| s * s).sum::<f64>() / c.len() as f64).sqrt())).collect();
+    eprintln!("xHE-AAC clip: {clipped} clipped samples; RMS per second: {}", per_second.join(" "));
+    assert!(samples.len() as f64 / 96_000.0 > 1.0, "a clip's worth of frames");
+    assert!(rms > 50.0, "the decode is sound, not silence (RMS {rms})");
 }

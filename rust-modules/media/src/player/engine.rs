@@ -2218,6 +2218,8 @@ fn start_bufferfeed_inner(
             // LG's pipeline names E-AC3 "AC3 PLUS" (Dolby Digital Plus), NOT "EAC3" — the
             // wrong string leaves the audio ES unconfigured, and with audioSync the video
             // sink slaves to the dead audio clock and stalls (verified: video-only plays).
+            // A track an earlier Load found to be xHE-AAC is declared as the app's PCM from the start.
+            crate::route::adopt_remembered_xhe_aac(ps);
             let mut codec = crate::route::stream_acodec(ps);
             // A TrueHD pick is the carrier's, or, when the chain stopped carrying it since the plan
             // or the sink hook cannot go in before the Load builds its pipeline, the track it
@@ -8907,11 +8909,12 @@ mod pcm_info_tests {
         serde_json::from_str::<serde_json::Value>(&on).unwrap();
     }
 
-    /// MP3 and Vorbis in force (S4-4) are declared exactly as DTS is: `PCM`, stereo 48 kHz S16.
+    /// MP3, Vorbis and Opus in force (S4-4) are declared exactly as DTS is: `PCM`, stereo 48 kHz S16. Opus has a
+    /// payload name of its own (`OPUS`), which in force it gives up for `PCM`.
     #[test]
-    fn app_decoded_mp3_and_vorbis_are_declared_as_pcm_and_native_ones_are_refused() {
+    fn app_decoded_mp3_vorbis_and_opus_are_declared_as_pcm_and_native_ones_are_refused() {
         let mut ps = crate::route::PlaybackSession::IDLE;
-        for codec in ["mp3", "vorbis"] {
+        for codec in ["mp3", "vorbis", "opus"] {
             crate::route::set_stream_codecs(&mut ps, "h264", codec);
             let off = crate::route::stream_pcm(&ps).and_then(Result::ok);
             assert_eq!(off, None, "{codec}: gate off");
@@ -8920,7 +8923,7 @@ mod pcm_info_tests {
         crate::route::begin_attempt_for_test(
             &mut ps, std::sync::Arc::new(plx_platform::devcaps::Caps::assumed().with_app_lossy()),
         );
-        for codec in ["mp3", "vorbis"] {
+        for codec in ["mp3", "vorbis", "opus"] {
             crate::route::set_stream_codecs(&mut ps, "h264", codec);
             let shape = crate::route::stream_pcm(&ps).and_then(Result::ok);
             assert_eq!(shape, Some(crate::route::PcmFormat::STEREO_48K), "{codec}");
