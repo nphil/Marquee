@@ -1674,7 +1674,7 @@ mod tests {
         assert!(!auto.contains("scopeName=dca&type=upperBound&name=audio.samplingRate"), "no rate bound on the core: {auto}");
         assert!(!auto.contains("dts"), "{auto}");
         let forced = super::forced_direct_profile_for(&on);
-        assert_eq!(list_of(&forced, "audioCodec="), ["aac", "ac3", "eac3", "dca", "mp3", "vorbis", "truehd"], "{forced}");
+        assert_eq!(list_of(&forced, "audioCodec="), ["aac", "ac3", "eac3", "dca", "opus", "mp3", "vorbis", "truehd"], "{forced}");
         assert_eq!(super::profile_for(&off), super::profile_for(&Caps::assumed()));
     }
 
@@ -1699,7 +1699,7 @@ mod tests {
         }
         assert!(!auto.contains("scopeName=dca&type=upperBound&name=audio.samplingRate"), "a DTS core still is not: {auto}");
         let forced = list_of(&super::forced_direct_profile_for(&on), "audioCodec=");
-        assert_eq!(forced, ["aac", "ac3", "eac3", "dca", "mp3", "vorbis", "truehd"]);
+        assert_eq!(forced, ["aac", "ac3", "eac3", "dca", "opus", "mp3", "vorbis", "truehd"]);
     }
 
     /// **TrueHD in both profiles under the gate** (S4-5): announced up to eight channels, in the
@@ -1718,13 +1718,13 @@ mod tests {
         assert!(!auto.contains("scopeName=truehd&type=upperBound&name=audio.samplingRate"), "no rate bound: {auto}");
         assert!(!list_of(target_of(&auto), "audioCodec=").contains(&"truehd".into()), "never a transcode target");
         let forced = list_of(&super::forced_direct_profile_for(&on), "audioCodec=");
-        assert_eq!(forced, ["aac", "ac3", "eac3", "dca", "mp3", "vorbis", "truehd"]);
+        assert_eq!(forced, ["aac", "ac3", "eac3", "dca", "opus", "mp3", "vorbis", "truehd"]);
     }
 
     /// **Force Direct Play offers the lossy codec the policy enabled even where the set has no decoder
     /// for it**, because the app decodes it: a profile without `dca` would have MDE answer that Load with
     /// a transcode, and the play would end as `ForcedFailure::Unauthorized`. A codec nothing enabled
-    /// (MP3, Vorbis, TrueHD: unmeasured) stays off, `dca` is listed once where the table has the row as
+    /// (MP3, Vorbis, Opus, TrueHD: unmeasured) stays off, `dca` is listed once where the table has the row as
     /// well, and Auto's profile does not move with the policy at all.
     #[test]
     fn the_forced_profile_offers_an_enabled_lossy_codec_the_set_cannot_decode() {
