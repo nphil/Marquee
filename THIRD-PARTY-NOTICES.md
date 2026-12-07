@@ -34,7 +34,7 @@ they no longer do, because the TV's version moves with the firmware (libavformat
 
 | Shipped file | Upstream | Licence |
 |---|---|---|
-| `libavutil-plx.so.61`, `libavcodec-plx.so.63`, `libavformat-plx.so.63` | FFmpeg **9.0.2**, unmodified | LGPL-2.1-or-later |
+| `libavutil-plx.so.61`, `libswresample-plx.so.7`, `libavcodec-plx.so.63`, `libavformat-plx.so.63` | FFmpeg **9.0.2**, unmodified | LGPL-2.1-or-later |
 
 **These libraries are covered by the GNU Lesser General Public License, version 2.1 or later.** A
 complete copy of that licence is supplied with this package at `licenses/LGPL-2.1.txt`.
@@ -57,7 +57,7 @@ component is present. Only demuxers, parsers, bitstream filters, *subtitle* deco
 LGPL audio decoders the app runs itself and the H.264 and HEVC video decoders are enabled — video
 and, in the ordinary case, audio are decoded by the television's hardware, not by FFmpeg. FLAC, ALAC and LPCM are decoded by the app
 because the television's player has no input for them; the result is fed to it as PCM. The DTS core is decoded
-by the app (`dca`) where Force Direct Play has no native path for it or a refused open falls back to it. The H.264 and
+by the app (`dca`) where Force Direct Play has no native path for it or a refused open falls back to it. MP3 and Vorbis are decoded by the app too, and the Opus decoder is built in. FFmpeg's Opus decoder needs `libswresample`, which is the only reason that library is built and shipped; the application never calls it. The H.264 and
 HEVC decoders turn single keyframes of a film at 1080p or below into seek-preview stills when its server keeps none. The one external library enabled is **zlib**,
 the television's own `libz.so.1` (not redistributed — see section 3), which the Matroska demuxer
 needs to inflate compressed subtitle tracks.

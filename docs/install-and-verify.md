@@ -183,7 +183,7 @@ There is deliberately nowhere on the television to type a server address — con
 
 ## The bundled FFmpeg
 
-The package contains three FFmpeg shared libraries — `libavformat-plx.so.63`, `libavcodec-plx.so.63`, and `libavutil-plx.so.61` — built from **FFmpeg 9.0**, unmodified, and licensed **LGPL-2.1-or-later**.
+The package contains four FFmpeg shared libraries — `libavformat-plx.so.63`, `libavcodec-plx.so.63`, `libavutil-plx.so.61`, and `libswresample-plx.so.7` (needed by FFmpeg's Opus decoder) — built from **FFmpeg 9.0**, unmodified, and licensed **LGPL-2.1-or-later**.
 
 They contain demuxers, parsers, bitstream filters, subtitle decoders, and audio decoders only: video is decoded by the television's own hardware, and so is audio except FLAC, ALAC and LPCM, and the DTS core where Force Direct Play or a refused open asks the app for it, which are decoded in the app and fed to the television as PCM, and any audio while a playback speed other than 1x is chosen, which the app decodes and time-stretches.
 

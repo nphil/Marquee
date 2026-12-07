@@ -87,11 +87,14 @@ which is the point.
 Consequences to check in any FFmpeg-touching diff:
 
 * the candidate lists are `libavformat-plx.so.63`, `libavcodec-plx.so.63`, `libavutil-plx.so.61`,
-  `libswscale-plx.so.10`, and `ff::boot()` refuses to demux unless the majors are exactly
+  `libswresample-plx.so.7`, `libswscale-plx.so.10`, and `ff::boot()` refuses to demux unless the majors are exactly
   **`(63, 63, 61)`**. A diff that changes the FFmpeg build must change both, together.
-* **load order is `avutil` → `avcodec` → `avformat`, under `RTLD_GLOBAL`, and it is load-bearing**
+* **load order is `avutil` → `swresample` → `avcodec` → `avformat`, under `RTLD_GLOBAL`, and it is load-bearing**
   — these libraries carry no rpath, so a dependency loaded first is what the next one finds
   instead of the television's copy.
+* **swresample IS required** (it ships in every build, `RELEASE=1` included, because libavcodec's Opus
+  decoder NEEDs it by SONAME, so it must be open before `avcodec`). Its major is not graded: the app reads
+  no swresample struct and calls none of its functions.
 * **swscale is deliberately NOT required.** `RELEASE=1` drops it from the package (only the dev
   capture stream uses it), so folding it into the all-or-nothing loop reports failure and refuses
   to play anything *in the configuration users receive and no configuration tested here*. If a

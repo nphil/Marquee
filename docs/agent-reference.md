@@ -988,7 +988,8 @@ its own and PINS it.** This doc used to file FFmpeg beside curl and ACB as "SONA
 55→57→58→59→60", which is the wrong mental model to carry into any FFmpeg change today.
 `ci/build-ffmpeg.sh` cross-compiles FFmpeg **9.0** with the NDK — shared, LGPL-clean (no
 `--enable-gpl`), under a `-plx` build suffix: `libavutil-plx.so.61`, `libavcodec-plx.so.63`,
-`libavformat-plx.so.63`, plus `libswscale-plx.so.10` in dev builds only. `make deploy`/`make ipk`
+`libavformat-plx.so.63`, `libswresample-plx.so.7` (built only because FFmpeg's Opus decoder depends on it;
+the app never calls it), plus `libswscale-plx.so.10` in dev builds only. `make deploy`/`make ipk`
 ship those `.so` files **beside the binary**, and `ff.rs::load_libraries` opens them by **absolute
 path out of `paths::app_dir()`**, in dependency order under `RTLD_GLOBAL` (they carry no rpath —
 FFmpeg's configure evals its flags and `$ORIGIN` does not survive), after which `boot()` refuses to
@@ -2090,7 +2091,7 @@ but skips the channel ceiling; where the set has no native path for a lossy trac
 of at most two channels only: the app never mixes a source of more than two channels down to stereo by default, so a
 surround track there is refused like any unplayable one (`Caps::app_decodes_lossy_track`, `Caps::app_may_mix_down`,
 `devcaps::app_decode_mixes_down`). The implemented Load
-strings are `H264`/`H265`/`AV1`/`VP9` (AV1 and VP9 only on a set whose table lists that decoder; elsewhere the Load is refused) and `AC3`/`AC3 PLUS`/`AAC`/`DTS`, plus `PCM` for FLAC, ALAC and LPCM decoded in the app (and for the lossy rows the attempt decodes in the app: DTS, MP3 and Vorbis where Force Direct Play has no native path (a stereo track only) or the failed-open ladder's last rung asks for it (a surround track only after the server conversions, the manual encode included, were refused), and every lossy row, Opus and TrueHD included, on a debug build with `/tmp/plxnative-appdecodelossy`; those two have no TV measurement, so a release build does not offer them, and Opus cannot decode in the bundled FFmpeg at all); these are not the firmware's whole
+strings are `H264`/`H265`/`AV1`/`VP9` (AV1 and VP9 only on a set whose table lists that decoder; elsewhere the Load is refused) and `AC3`/`AC3 PLUS`/`AAC`/`DTS`, plus `PCM` for FLAC, ALAC and LPCM decoded in the app (and for the lossy rows the attempt decodes in the app: DTS, MP3 and Vorbis where Force Direct Play has no native path (a stereo track only) or the failed-open ladder's last rung asks for it (a surround track only after the server conversions, the manual encode included, were refused), and every lossy row, Opus and TrueHD included, on a debug build with `/tmp/plxnative-appdecodelossy`; those two have no TV measurement, so a release build does not offer them; the bundled FFmpeg has carried the Opus decoder since v0.18.0, with libswresample, but it is unmeasured); these are not the firmware's whole
 vocabulary. The six AC3/EAC3/AAC combinations and H264/DTS are covered
 here, plus DV 8.1, both containers, in-place seek in each, and the FRAME-RATE axis added the same
 day (`pipe_h264_1080p5994` is the only fixture that reaches `fps_rational`'s 1001-denominator

@@ -450,6 +450,73 @@ fn lossy_source(scratch: &Path, c: &LossyCase) -> PathBuf {
     encode(scratch, c.file, S16, c.rate, c.channels, &samples, c.codec, c.extra)
 }
 
+/// One [`LOSSY_CASES`] fixture, encoded by the host `ffmpeg` and decoded by [`PcmDecoder`] to stereo 48 kHz S16:
+/// about 2 s of it, a left-only sine still on the left, a mono source on both sides equally, no clipping.
+fn assert_lossy_case_decodes(scratch: &Path, c: &LossyCase) {
+    let stereo = PcmOut::exact(48_000, 16, 2);
+    let src = lossy_source(scratch, c);
+    let got = unsafe { decode_file_with(&src, stereo, |d| assert!(!d.core_only(), "{}: core_only is a DTS option", c.file)) }
+        .unwrap_or_else(|why| panic!("{}: {why}", c.file));
+    let pcm: Vec<i16> = got.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let frames_out = pcm.len() / 2;
+    assert!((92_000..=97_500).contains(&frames_out), "{}: 2 s is ~96000 frames at 48 kHz, got {frames_out}", c.file);
+    let energy = |ch: usize| pcm.iter().skip(ch).step_by(2).map(|&v| (v as f64).powi(2)).sum::<f64>();
+    assert!(energy(0) > 1_000.0, "{}: the sine is audible", c.file);
+    if c.left_only {
+        assert!(energy(0) > 30.0 * energy(1).max(1.0), "{}: the left sine must stay on the left ({} vs {})", c.file, energy(0), energy(1));
+    } else {
+        let ratio = energy(0) / energy(1).max(1.0);
+        assert!((0.9..1.1).contains(&ratio), "{}: a mono source is centred, got {ratio}", c.file);
+    }
+    let peak = pcm.iter().map(|&v| (v as i32).abs()).max().unwrap();
+    assert!(peak < 32_000, "{}: the downmix did not clip ({peak})", c.file);
+}
+
+/// **The bundled FFmpeg has an Opus decoder**, and it decodes. `opus` depends on libswresample in FFmpeg's
+/// configure, and `--disable-swresample` made `--enable-decoder=opus` vanish without a word until v0.18.0
+/// (`CONFIG_OPUS_DECODER 0`; the demuxer logged "this FFmpeg has no opus decoder"), so this is the
+/// proof the component list now carries it: a generated Opus file decodes to stereo 48 kHz sound through
+/// the real decoder. The `devcaps::APP_DECODED` row stays off until the TV has measured it.
+#[test]
+#[ignore = "requires the bundled host FFmpeg and the ffmpeg tool; run make check-ffmpeg"]
+fn opus_decodes_to_stereo_48k_through_the_bundled_ffmpeg() {
+    let _g = plx_base::testlock::serial();
+    if skip() {
+        return;
+    }
+    let _ffmpeg = bind_host_ffmpeg();
+    let name = std::ffi::CString::new("opus").unwrap();
+    assert!(!unsafe { avcodec_find_decoder_by_name(name.as_ptr()) }.is_null(), "the bundled FFmpeg has an opus decoder");
+    let scratch = Scratch::new("lossy-opus");
+    let opus = LOSSY_CASES.iter().find(|c| c.codec == "opus").expect("an Opus case");
+    assert_lossy_case_decodes(&scratch.0, opus);
+}
+
+/// A real Opus track (a 48 kHz stereo anime rip) plays through the lossy app decode: the bundled FFmpeg opens it
+/// as `opus`, [`PcmDecoder`] takes it under the lossy stereo 48 kHz Load, and what comes out is the sound of the
+/// clip, not silence. The clip is the caller's, like the xHE-AAC one: `PLX_OPUS_SAMPLE=<a short mkv with an Opus
+/// track>`; with none the test skips, loudly (`opus_decodes_to_stereo_48k_through_the_bundled_ffmpeg` is the
+/// gate that always runs).
+#[test]
+#[ignore = "requires the bundled host FFmpeg and PLX_OPUS_SAMPLE, a clip with an Opus track; run make check-ffmpeg"]
+fn a_real_opus_clip_decodes_to_sound_through_the_lossy_app_decode() {
+    let _g = plx_base::testlock::serial();
+    let Some(clip) = std::env::var_os("PLX_OPUS_SAMPLE") else {
+        eprintln!("SKIPPED: PLX_OPUS_SAMPLE is not set");
+        return;
+    };
+    let _ffmpeg = bind_host_ffmpeg();
+    let pcm = unsafe { decode_file(Path::new(&clip), crate::ff_pcm::STEREO_48K) }.expect("the Opus clip decodes");
+    assert_eq!(pcm.len() % 4, 0, "whole S16 stereo frames");
+    let samples: Vec<f64> = pcm.chunks_exact(2).map(|b| f64::from(i16::from_le_bytes([b[0], b[1]]))).collect();
+    let rms = (samples.iter().map(|s| s * s).sum::<f64>() / samples.len() as f64).sqrt();
+    let peak = samples.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+    let seconds = samples.len() as f64 / 96_000.0;
+    eprintln!("Opus clip: {seconds:.2} s of stereo 48 kHz, RMS {rms:.1}, peak {peak:.0} (of 32768)");
+    assert!(seconds > 1.0, "a clip's worth of frames, got {seconds:.2} s");
+    assert!(rms > 50.0, "the decode is sound, not silence (RMS {rms})");
+}
+
 /// **MP3, Vorbis and Opus decode to the one lossy shape** (S4-4) through the real `mp3`, `vorbis` and `opus`
 /// decoders of the bundled component list, at the rates they ship in: stereo 48 kHz S16, about as
 /// long as the source, a left-only sine still on the left, a mono source on both sides equally, and a
@@ -464,24 +531,8 @@ fn mp3_vorbis_and_opus_decode_to_stereo_48k_through_the_bundled_ffmpeg() {
     }
     let _ffmpeg = bind_host_ffmpeg();
     let scratch = Scratch::new("lossy-mp3-vorbis");
-    let stereo = PcmOut::exact(48_000, 16, 2);
     for c in LOSSY_CASES {
-        let src = lossy_source(&scratch.0, c);
-        let got = unsafe { decode_file_with(&src, stereo, |d| assert!(!d.core_only(), "{}: core_only is a DTS option", c.file)) }
-            .unwrap_or_else(|why| panic!("{}: {why}", c.file));
-        let pcm: Vec<i16> = got.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-        let frames_out = pcm.len() / 2;
-        assert!((92_000..=97_500).contains(&frames_out), "{}: 2 s is ~96000 frames at 48 kHz, got {frames_out}", c.file);
-        let energy = |ch: usize| pcm.iter().skip(ch).step_by(2).map(|&v| (v as f64).powi(2)).sum::<f64>();
-        assert!(energy(0) > 1_000.0, "{}: the sine is audible", c.file);
-        if c.left_only {
-            assert!(energy(0) > 30.0 * energy(1).max(1.0), "{}: the left sine must stay on the left ({} vs {})", c.file, energy(0), energy(1));
-        } else {
-            let ratio = energy(0) / energy(1).max(1.0);
-            assert!((0.9..1.1).contains(&ratio), "{}: a mono source is centred, got {ratio}", c.file);
-        }
-        let peak = pcm.iter().map(|&v| (v as i32).abs()).max().unwrap();
-        assert!(peak < 32_000, "{}: the downmix did not clip ({peak})", c.file);
+        assert_lossy_case_decodes(&scratch.0, c);
     }
     for c in [&LOSSY_CASES[0], &LOSSY_CASES[4]] {
         let src = scratch.0.join(c.file);

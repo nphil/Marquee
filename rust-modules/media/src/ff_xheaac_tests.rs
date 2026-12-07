@@ -8,8 +8,9 @@
 //! file and asked whether the demuxer noticed. These do.
 //!
 //! The ffmpeg command line has no USAC encoder, so the clip is the caller's:
-//! `PLX_XHE_SAMPLE=<a short mkv with an xHE-AAC track>` (the CI image carries one; with none a
-//! developer run skips, loudly). Like its siblings it needs the host FFmpeg libraries and is
+//! `PLX_XHE_SAMPLE=<a short mkv with an xHE-AAC track>`. With none a developer run skips, loudly, and a run
+//! under `CI` fails (a gate that skips is not running; the opt-in macOS job has no clip yet, as for
+//! `ff::pcm_decode_tests`' older xHE-AAC decode test). Like its siblings it needs the host FFmpeg libraries and is
 //! `#[ignore]`d in the plain suite:
 //! `cd rust-modules && PLX_FFMPEG_DIR=<dir holding libav*-plx.so.*> PLX_XHE_SAMPLE=<clip> CARGO_INCREMENTAL=0
 //! cargo test --lib -p plx_media ff::xheaac_tests -- --ignored --test-threads=1`.

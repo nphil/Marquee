@@ -34,8 +34,8 @@
 # NO RPATH, DELIBERATELY. The obvious way to make our libavformat find our libavcodec is
 # -Wl,-rpath,$ORIGIN, and it does not survive: FFmpeg's configure evals its flags, so `$$ORIGIN`
 # becomes the shell's PID and `\$$ORIGIN` becomes nothing. Both produce a library that silently
-# loads a DIFFERENT libavcodec. Instead ff.rs dlopens the four in dependency order with
-# RTLD_GLOBAL — libavutil, then libavcodec, then libavformat — so each is already in the global
+# loads a DIFFERENT libavcodec. Instead ff.rs dlopens them in dependency order with
+# RTLD_GLOBAL — libavutil, libswresample, libavcodec, then libavformat — so each is already in the global
 # scope by SONAME when the next one names it. That is ordinary loader behaviour, it needs no build
 # flag to survive quoting, and unlike an rpath it can be asserted from inside the app.
 #
@@ -175,14 +175,21 @@ fi
 #              them and feeds the TV PCM (`devcaps::APP_DECODED` names the decoders, and a test
 #              holds that list to this one); DTS (`dca`) joins them in a release build where Force Direct Play
 #              has no native path for it or a refused open falls back to it (its decode is measured),
-#              and MP3, Vorbis, Opus and TrueHD only behind the debug-only `appdecodelossy` trigger, until the
-#              TV has measured what each costs. (2) Every audio format, those included, while the viewer has picked a speed
+#              and MP3 and Vorbis likewise (each measured on the TV), while Opus and TrueHD stay behind the
+#              debug-only `appdecodelossy` trigger until the TV has measured what each costs. (2) Every audio format, those included, while the viewer has picked a speed
 #              other than 1x: LG's pipeline cannot change rate itself (see
 #              docs/parity-gaps.md, Playback Speed), so the app decodes the sound, time-stretches
 #              it (rust-modules/media/src/speed_audio.rs) and feeds it as PCM. All are LGPL; the
 #              AC-3 patents have expired.
 #   encoder/   mpeg1video + mpegts are the DEV capture stream only, dropped by RELEASE=1 along
 #   muxer      with swscale, which nothing else uses.
+#   swresample is BUILT AND SHIPPED (libswresample-plx.so.N) for ONE reason: FFmpeg's `opus` decoder lists it
+#              as a dependency (`opus_decoder_deps="swresample"` in configure), and `--enable-decoder=opus`
+#              is silently dropped when it is missing (CONFIG_OPUS_DECODER 0, so `avcodec_find_decoder` finds
+#              no Opus and the app logs "this FFmpeg has no opus decoder"). Nothing in the app calls
+#              swresample itself (the app resamples with its own `speed_audio::Resampler`), so ff.rs only
+#              has to load it BEFORE libavcodec, which NEEDs it by SONAME. Every other decoder here is
+#              unchanged by it.
 #
 # `--disable-autodetect` is NOT redundant beside `--disable-everything`, which governs the
 # component registry and says nothing about EXTERNAL libraries. Without it configure goes looking
@@ -224,7 +231,7 @@ set -- "$@" \
   --enable-shared --disable-static --enable-pic \
   --extra-cflags='-Dstatic_assert=_Static_assert' \
   --disable-programs --disable-doc --disable-avdevice --disable-avfilter \
-  --disable-network --disable-swresample \
+  --disable-network \
   --disable-debug --enable-small \
   --disable-everything \
   --disable-autodetect \
@@ -497,7 +504,7 @@ mkdir -p "$PREFIX"
 cp -R "$WORK/destdir/plx/." "$PREFIX/"
 # Strip each real ELF, then prove the exact strip transformation against its link receipt.
 if [ -z "$HOST" ]; then
-  for elf in "$SRC"/libavutil/libavutil-plx.so.* "$SRC"/libavcodec/libavcodec-plx.so.* "$SRC"/libavformat/libavformat-plx.so.* "$SRC"/libswscale/libswscale-plx.so.*; do
+  for elf in "$SRC"/libavutil/libavutil-plx.so.* "$SRC"/libavcodec/libavcodec-plx.so.* "$SRC"/libavformat/libavformat-plx.so.* "$SRC"/libswresample/libswresample-plx.so.* "$SRC"/libswscale/libswscale-plx.so.*; do
     case "$elf" in *.link.*) continue ;; esac
     [ -f "$elf" ] && [ ! -L "$elf" ] || continue
     target="$PREFIX/lib/$(basename "$elf")"

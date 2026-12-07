@@ -157,10 +157,10 @@ pub const APP_DECODED: &[AppDecoded] = &[
     // Opus: always 48 kHz inside, so stereo 48 kHz PCM is its own rate and the rate bound never fires
     // ([`audio_rate_bounded`]). The set's pipeline feeds it natively where the set is known to take it
     // ([`PIPELINE_ONLY_AUDIO`]); this row is for a Load that pipeline refuses, and for Force Direct Play on a set
-    // with no Opus path. Unmeasured, and the bundled FFmpeg cannot decode it at all: FFmpeg's `opus` decoder
-    // depends on libswresample, which `ci/build-ffmpeg.sh` builds with `--disable-swresample`, so
-    // `--enable-decoder=opus` is silently dropped (U5 2026-12: the demuxer logs "this FFmpeg has no opus decoder").
-    // Off on a read table until the build carries swresample and its U5 evidence is recorded here.
+    // with no Opus path. Unmeasured. The bundled FFmpeg carries the decoder since v0.18.0: FFmpeg's `opus` decoder
+    // depends on libswresample, which `ci/build-ffmpeg.sh` used to build with `--disable-swresample`, so
+    // `--enable-decoder=opus` was silently dropped (U5 2026-12: the demuxer logged "this FFmpeg has no opus decoder").
+    // Off on a read table until the TV has measured it and the evidence is recorded here.
     AppDecoded { id: "opus", codecs: &["opus"], decoders: &["opus"], lossy: true, measured: None },
     // TrueHD (S4-5): up to eight channels (FFmpeg's `truehd` decodes the 7.1 bed; an Atmos object
     // substream is not rendered), mixed by layout to stereo 48 kHz. The only lossy entry without a rate
