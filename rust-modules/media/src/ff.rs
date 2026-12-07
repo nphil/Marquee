@@ -2006,6 +2006,8 @@ mod reconnect;
 pub(crate) mod native_audio;
 #[path = "ff_lossless.rs"]
 pub(crate) mod lossless;
+#[path = "ff_xheaac.rs"]
+pub(crate) mod xheaac;
 #[path = "ff_subside.rs"]
 pub(crate) mod subside;
 #[path = "ff_seekprev.rs"]
@@ -9806,7 +9808,15 @@ pub fn demux(
                 // AAC needs ADTS framing for LG's decoder (mp4/mkv carry raw AAC). Precompute the
                 // per-frame ADTS fields (freq index + channel config) for the selected audio stream;
                 // None => not AAC (or a non-standard rate) => fed verbatim.
-                let aac_adts: Option<(u8, u8)> = if ai >= 0 {
+                // xHE-AAC (USAC) is not the set's to decode: decided once here, never per packet. Under a Load
+                // that declared no PCM the stream is refused and the pump reloads with the PCM Load
+                // (`xheaac`); under that Load it is decoded in the app below, and ADTS framing (an LC
+                // header over USAC) must never apply to it.
+                let xhe_aac = ai >= 0 && {
+                    let acp = stream_codecpar(*streams.add(ai as usize));
+                    xheaac::is_xhe_aac((*acp).codec_id, (*acp).profile)
+                };
+                let aac_adts: Option<(u8, u8)> = if ai >= 0 && !xhe_aac {
                     let acp = stream_codecpar(*streams.add(ai as usize));
                     if (*acp).codec_id == AV_CODEC_ID_AAC {
                         adts_params(acp)
@@ -9845,12 +9855,23 @@ pub fn demux(
                     )).to_string_lossy();
                     // A lossy codec is the app's only when the Load declared PCM for it (the attempt
                     // decodes it in the app); otherwise it is native audio and the set's decoder takes it.
-                    plx_platform::devcaps::app_decoded_by_ffmpeg_name(&name)
-                        .filter(|c| !c.lossy || pcm_lossy())
-                        .map(|_| name.into_owned())
+                    let by_table = plx_platform::devcaps::app_decoded_by_ffmpeg_name(&name)
+                        .is_some_and(|c| !c.lossy || pcm_lossy());
+                    (by_table || (pcm_lossy() && xheaac::app_decodes(&name))).then(|| name.into_owned())
                 } else {
                     None
                 };
+                // The Load declared the set's own AAC for a track it cannot decode: stop before anything
+                // is fed, and say why, so the pump reloads with the PCM Load rather than play silence.
+                let xhe_refused = xhe_aac && pcm_out().is_none() && FEED_AUDIO.load(Ordering::Relaxed);
+                xheaac::publish_found(xhe_refused);
+                if xhe_refused {
+                    crate::player::log("ff: xHE-AAC audio — the set cannot decode it; reloading with the app decode");
+                    SHARED.fail_demux(DemuxExitClass::Other);
+                    avformat_close_input(&mut fmt);
+                    free_avio(avio);
+                    break;
+                }
                 // The Load said PCM but this stream has no app decoder (float or 8-bit LPCM under
                 // PMS's `pcm`): refuse it the way an open refusal ends. Fed raw, the TV would play
                 // it as the declared S16/S32 — noise, with no error to recover from.

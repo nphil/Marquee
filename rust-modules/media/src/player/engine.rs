@@ -2218,6 +2218,8 @@ fn start_bufferfeed_inner(
             // LG's pipeline names E-AC3 "AC3 PLUS" (Dolby Digital Plus), NOT "EAC3" — the
             // wrong string leaves the audio ES unconfigured, and with audioSync the video
             // sink slaves to the dead audio clock and stalls (verified: video-only plays).
+            // A track an earlier Load found to be xHE-AAC is declared as the app's PCM from the start.
+            crate::route::adopt_remembered_xhe_aac(ps);
             let mut codec = crate::route::stream_acodec(ps);
             // A TrueHD pick is the carrier's, or, when the chain stopped carrying it since the plan
             // or the sink hook cannot go in before the Load builds its pipeline, the track it

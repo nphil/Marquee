@@ -827,7 +827,8 @@ enum OpenRecoveryRun {
     /// A refused open that was fed audio whole, DTS-HD ([`crate::ff::lossless`]) or TrueHD in its carrier
     /// ([`crate::truehd`]): the same direct play, reloaded at `offset_ns` with the audio the pipeline took
     /// before (the DTS core, the track the TrueHD pick displaced). No flight and no rung of the ladder:
-    /// the whole feed is the one new thing in the open, so it is the first thing taken back.
+    /// the whole feed is the one new thing in the open, so it is the first thing taken back. Also an
+    /// open that found xHE-AAC ([`retry_xhe_aac`]): reloaded with the app decoding it.
     CoreAudio { offset_ns: i64 },
     /// Nothing to recover with: the Engine failed for good and the viewer has the read-out.
     Failed,
@@ -1050,6 +1051,9 @@ fn recover_failed_open(
     if let Some(run) = retry_truehd(ps, refusal, crate::truehd::carried()) {
         return run;
     }
+    if let Some(run) = retry_xhe_aac(ps) {
+        return run;
+    }
     let facts = open_facts(ps, native_audio);
     let run = drive_open_recovery(ps, super::recovery::RecoveryEvent::Refused { refusal, facts }, why);
     match run {
@@ -1095,6 +1099,20 @@ fn retry_truehd(
         return None;
     }
     super::log(&format!("open recovery: the TrueHD carrier was refused ({refusal}); reloading with the track it displaced"));
+    Some(OpenRecoveryRun::CoreAudio { offset_ns: SHARED.playpos_ns.load(Relaxed) })
+}
+
+/// The demuxer opened an xHE-AAC track under a Load that declared the set's own AAC ([`crate::ff::xheaac`]):
+/// the set cannot decode it, so reload the same direct play at the playhead with the app decoding it. Not a
+/// refusal of anything, so before the ladder and off the learned list. The finding is recorded on the session
+/// ([`crate::route::note_xhe_aac`]) and remembered, so the reload's Load declares the PCM and the next play of
+/// the track starts that way; with the fact already known, or a server session, or a picture shown, the
+/// ladder has the failure. `None` when the demuxer found nothing.
+fn retry_xhe_aac(ps: &mut crate::route::PlaybackSession) -> Option<OpenRecoveryRun> {
+    if !crate::ff::xheaac::take_found() || SHARED.frames.load(Relaxed) != 0 || !crate::route::note_xhe_aac(ps) {
+        return None;
+    }
+    super::log("open recovery: the audio is xHE-AAC, which the set cannot decode; reloading with the app decode");
     Some(OpenRecoveryRun::CoreAudio { offset_ns: SHARED.playpos_ns.load(Relaxed) })
 }
 
@@ -3206,6 +3224,42 @@ mod tests {
         assert_eq!(SHARED.desired_audio_idx.load(Relaxed), 2);
         assert!(super::retry_truehd(&mut ps, LoadRefusal::Stalled, true).is_none(), "nothing left to take back: the ladder's");
         SHARED.desired_audio_idx.store(was_idx, Relaxed);
+    }
+
+    /// **An open that found xHE-AAC reloads with the app decoding it, once, before the ladder.** Only
+    /// what the demuxer found, only before a picture, only for a direct play whose fact is new; the
+    /// reload's own Load then declares the PCM, and a second finding is the ladder's.
+    #[test]
+    fn an_open_that_found_xhe_aac_reloads_with_the_app_decode_and_nothing_else_does() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let _guard = plx_base::testlock::serial();
+        let mut ps = crate::route::PlaybackSession::IDLE;
+        crate::route::set_stream_codecs(&mut ps, "h264", "aac");
+        SHARED.frames.store(0, Relaxed);
+        SHARED.playpos_ns.store(5_000, Relaxed);
+        crate::ff::xheaac::new_request();
+
+        assert!(super::retry_xhe_aac(&mut ps).is_none(), "the demuxer found nothing");
+
+        crate::ff::xheaac::publish_found(true);
+        SHARED.frames.store(1, Relaxed);
+        assert!(super::retry_xhe_aac(&mut ps).is_none(), "a picture was shown");
+        SHARED.frames.store(0, Relaxed);
+
+        crate::ff::xheaac::publish_found(true);
+        let run = super::retry_xhe_aac(&mut ps);
+        assert_eq!(run, Some(super::OpenRecoveryRun::CoreAudio { offset_ns: 5_000 }));
+        assert_eq!(crate::route::stream_pcm(&ps), Some(Ok(crate::route::PcmFormat::STEREO_48K)), "the reload's Load declares the PCM");
+        assert!(!crate::ff::xheaac::take_found(), "the finding was collected");
+
+        crate::ff::xheaac::publish_found(true);
+        assert!(super::retry_xhe_aac(&mut ps).is_none(), "already decoded in the app: a failure now is the ladder's, never a loop");
+
+        let mut other = crate::route::PlaybackSession::IDLE;
+        crate::route::set_stream_codecs(&mut other, "h264", "ac3");
+        crate::ff::xheaac::publish_found(true);
+        assert!(super::retry_xhe_aac(&mut other).is_none(), "not AAC");
+        crate::ff::xheaac::new_request();
     }
 
     /// **Who settles a failed Load: the Load call's own synchronous result is the foreground
