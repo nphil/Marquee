@@ -12,6 +12,10 @@
 //! finding is remembered for the process ([`remember`]): a replay, a resume or the next attempt of the
 //! same track loads the PCM Load at once (`route::adopt_remembered_xhe_aac`). The decision is made once
 //! per Load, here and in the Load's declaration; nothing looks at a packet's profile.
+//!
+//! **A USAC decode starts at an independent frame** ([`RandomAccess`]): after the open and after every
+//! seek the packets before the next one are dropped, not decoded, by both app decoders
+//! (`ff_pcm::PcmDecoder`, and `SpeedDecoder` at a playback speed). Decoded, they failed or made noise.
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -44,11 +48,109 @@ pub(crate) fn is_xhe_aac(codec_id: i32, profile: i32, extradata: &[u8]) -> bool 
         && (profile == PROFILE_USAC || audio_object_type(extradata) == Some(OBJECT_TYPE_USAC))
 }
 
+/// [`is_xhe_aac`] for the stream an open demuxer holds: its codec, profile and AudioSpecificConfig.
+///
+/// # Safety
+/// `par` is a valid `AVCodecParameters`, whose `extradata` (when set) is `extradata_size` bytes.
+pub(crate) unsafe fn par_is_xhe_aac(par: *const crate::ff::AVCodecParameters) -> bool {
+    let extradata = if (*par).extradata.is_null() || (*par).extradata_size <= 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts((*par).extradata, (*par).extradata_size as usize)
+    };
+    is_xhe_aac((*par).codec_id, (*par).profile, extradata)
+}
+
 /// Whether the stream `avcodec_get_name` calls `name` is one the app decodes ONLY because the Load
 /// declared the lossy PCM for it: AAC, which gets that Load for xHE alone (`route::stream_pcm_is_lossy`).
 /// It is no row of `devcaps::APP_DECODED`, which is policy for codecs the set may decode itself.
 pub(crate) fn app_decodes(name: &str) -> bool {
     name == "aac"
+}
+
+/// How many packets in a row a decoder drops while it waits for an independent frame ([`RandomAccess`]) before
+/// the stream is called dead (a failure, like the budget of bad packets). The independent frames of a real
+/// xHE-AAC track are at most 1.985 s apart (all 24 minutes of One Punch Man S03E09: 1,591 of 68,387 frames,
+/// median gap 0.75 s): 94 packets of 1024 samples at 48 kHz. This is ten times that, so only a stream with no
+/// random access points at all reaches it.
+pub(crate) const MAX_PACKETS_BEFORE_INDEPENDENT: u32 = 1024;
+
+/// PURE: whether a USAC access unit (one Matroska or MP4 audio packet) is an independent frame. The first bit of
+/// every USAC frame is `usacIndependencyFlag` (ISO/IEC 23003-3, `UsacFrame()`), and only a frame that sets it is
+/// decodable without the frames before it: the arithmetic coder's context, the stereo prediction, SBR and MPS
+/// are all reset by it. The container cannot say so: Matroska marks every audio block a keyframe.
+pub(crate) fn usac_independent(au: &[u8]) -> bool {
+    au.first().is_some_and(|b| b & 0x80 != 0)
+}
+
+/// What [`RandomAccess::admit`] decided for one packet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Admit {
+    /// Decode it.
+    Decode,
+    /// Decode it: it is the first independent frame after `n` (at least one) packets the gate dropped.
+    Resume(u32),
+    /// Drop it unread: the decoder cannot decode a frame that depends on the ones before it.
+    Drop,
+    /// No independent frame came in [`MAX_PACKETS_BEFORE_INDEPENDENT`] packets: the stream has none.
+    Dead,
+}
+
+/// PURE: **a USAC decoder starts at an independent frame.** Opened or flushed, it has nothing a later frame
+/// can lean on, so every packet before the first independent one fails (`AVERROR_PATCHWELCOME`,
+/// `AVERROR_INVALIDDATA`) or decodes to noise, up to full scale: on a real track a seek lands 0 to 2 s before the next
+/// one, 0 to 94 packets, and the decoder's failure budget (50 in a row) ran out in the long ones, which ends the audio.
+/// Those packets are not failures, so the gate drops them without calling the decoder: no noise, no failure
+/// counted, and sound from the first frame that can be decoded, the earliest the stream allows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RandomAccess {
+    waiting: bool,
+    dropped: u32,
+}
+
+impl RandomAccess {
+    /// Waiting for an independent frame, as a decoder is when it is opened.
+    pub(crate) fn armed() -> RandomAccess {
+        RandomAccess { waiting: true, dropped: 0 }
+    }
+
+    /// The decoder was flushed (the demuxer sought): wait for an independent frame again.
+    pub(crate) fn rearm(&mut self) {
+        *self = RandomAccess::armed();
+    }
+
+    /// What to do with the next packet, `au` its bytes.
+    pub(crate) fn admit(&mut self, au: &[u8]) -> Admit {
+        if !self.waiting {
+            return Admit::Decode;
+        }
+        if usac_independent(au) {
+            self.waiting = false;
+            return if self.dropped == 0 { Admit::Decode } else { Admit::Resume(self.dropped) };
+        }
+        self.dropped = self.dropped.saturating_add(1);
+        if self.dropped > MAX_PACKETS_BEFORE_INDEPENDENT {
+            Admit::Dead
+        } else {
+            Admit::Drop
+        }
+    }
+
+    /// [`admit`](RandomAccess::admit) for a demuxed packet.
+    ///
+    /// # Safety
+    /// `pkt` is a valid `AVPacket`, whose `data` (when set) is `size` bytes.
+    pub(crate) unsafe fn admit_packet(&mut self, pkt: *const crate::ff::AVPacket) -> Admit {
+        if (*pkt).data.is_null() || (*pkt).size <= 0 {
+            return self.admit(&[]);
+        }
+        self.admit(std::slice::from_raw_parts((*pkt).data, (*pkt).size as usize))
+    }
+
+    /// How many packets were dropped since the gate was last armed.
+    pub(crate) fn dropped(&self) -> u32 {
+        self.dropped
+    }
 }
 
 /// The demuxer opened an xHE-AAC track under a Load that declared it as the set's own AAC, and
@@ -168,6 +270,72 @@ mod tests {
             assert!(!is_xhe_aac(aac, profile, &HE_ASC), "profile {profile} with an HE-AAC config");
         }
         assert!(!is_xhe_aac(crate::ff::AV_CODEC_ID_H264, 41, &USAC_ASC), "another codec");
+    }
+
+    /// A USAC access unit that stands alone, and one that leans on the frames before it.
+    const INDEPENDENT: [u8; 3] = [0x80, 0x12, 0x34];
+    const DEPENDENT: [u8; 3] = [0x7f, 0x12, 0x34];
+
+    #[test]
+    fn the_first_bit_of_a_usac_frame_says_whether_it_stands_alone() {
+        assert!(usac_independent(&INDEPENDENT));
+        assert!(usac_independent(&[0xff]));
+        assert!(!usac_independent(&DEPENDENT));
+        assert!(!usac_independent(&[0x00]));
+        assert!(!usac_independent(&[]), "an empty packet is no frame at all");
+    }
+
+    #[test]
+    fn the_gate_drops_every_packet_before_the_first_independent_frame_and_then_none() {
+        let mut gate = RandomAccess::armed();
+        for n in 1..=7 {
+            assert_eq!(gate.admit(&DEPENDENT), Admit::Drop, "packet {n} cannot start the decoder");
+            assert_eq!(gate.dropped(), n);
+        }
+        assert_eq!(gate.admit(&INDEPENDENT), Admit::Resume(7), "the first frame it can start from, and how many it waited");
+        assert_eq!(gate.dropped(), 7);
+        for au in [&DEPENDENT[..], &INDEPENDENT, &DEPENDENT, &[]] {
+            assert_eq!(gate.admit(au), Admit::Decode, "once started, every packet is the decoder's to judge");
+        }
+        assert_eq!(gate.dropped(), 7, "the count is of the wait");
+    }
+
+    #[test]
+    fn a_stream_that_opens_on_an_independent_frame_waits_for_nothing() {
+        let mut gate = RandomAccess::armed();
+        assert_eq!(gate.admit(&INDEPENDENT), Admit::Decode, "no resume to report: nothing was dropped");
+        assert_eq!(gate.dropped(), 0);
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Decode);
+    }
+
+    #[test]
+    fn a_seek_makes_the_gate_wait_again_and_forgets_the_last_wait() {
+        let mut gate = RandomAccess::armed();
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Drop);
+        assert_eq!(gate.admit(&INDEPENDENT), Admit::Resume(1));
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Decode);
+        gate.rearm();
+        assert_eq!(gate.dropped(), 0);
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Drop, "after the flush the decoder has nothing to lean on");
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Drop);
+        assert_eq!(gate.admit(&INDEPENDENT), Admit::Resume(2));
+    }
+
+    #[test]
+    fn a_stream_with_no_independent_frame_is_dead_only_after_the_bound() {
+        let mut gate = RandomAccess::armed();
+        for n in 1..=MAX_PACKETS_BEFORE_INDEPENDENT {
+            assert_eq!(gate.admit(&DEPENDENT), Admit::Drop, "packet {n} is within the bound");
+        }
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Dead, "one past it");
+        assert_eq!(gate.admit(&DEPENDENT), Admit::Dead, "and it stays dead");
+        // The longest gap a real track has is 94 packets (1.985 s): the bound is far above it.
+        assert!(MAX_PACKETS_BEFORE_INDEPENDENT >= 10 * 94);
+        let mut gate = RandomAccess::armed();
+        for _ in 0..MAX_PACKETS_BEFORE_INDEPENDENT {
+            gate.admit(&DEPENDENT);
+        }
+        assert_eq!(gate.admit(&INDEPENDENT), Admit::Resume(MAX_PACKETS_BEFORE_INDEPENDENT), "the last chance still starts it");
     }
 
     #[test]
