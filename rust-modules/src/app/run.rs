@@ -665,6 +665,7 @@ unsafe fn prepare_window(app: &mut App, fr: &mut Frame) {
             }
         }
     }
+    panel_dim_tick(app, fr);
     // ---- whole-frame present gate (`plx_machine::idle`) --------------------------------------
     // A screen with nothing moving on it does not need to be re-sent to the panel. This
     // skips `glViewport`…`SDL_GL_SwapWindow` WHOLESALE — it is not dirty-RECTANGLE
@@ -768,6 +769,42 @@ unsafe fn prepare_window(app: &mut App, fr: &mut Frame) {
     // Hoisted: the frame-drop detector reads these after the gate. Seeded to the pump
     // stamp so a skipped frame reports zero draw/cap/swap rather than a stale delta.
     app.instr.seed_present_phases();
+}
+
+/// **The safety-net dim's frame step** (`plx_machine::panel_dim`), before the present decision so a
+/// fade in flight, or the HUD hiding under it, selects its frame and a settled dim selects none.
+///
+/// Dimmable is the player route with playback paused, or stopped on an error read-out or with no
+/// engine: a still picture that would otherwise stay on the OLED at full brightness (webOS never
+/// blanks a foreground app). Playing, buffering and seeking are never dimmable, and a controlled run
+/// (record, replay, harness) never dims.
+///
+/// The transport HUD is paused-pinned, so the dim holds `hud.dismissed` up for as long as it is on
+/// and puts the viewer's own value back on the wake.
+fn panel_dim_tick(app: &mut App, fr: &Frame) {
+    use plx_media::player::PlaybackState as S;
+    let dimmable = fr.player
+        && app.boot_initial.is_none()
+        && (plx_media::player::TX.paused.load(Relaxed)
+            || matches!(plx_media::player::state(&app.player.session), S::Paused | S::Error | S::Idle));
+    let step = app.panel_dim.tick(fr.now, dimmable);
+    app.dim_alpha = step.alpha;
+    let before = app.dim_hud_restore;
+    match super::bridge::player_mut(&mut app.pages) {
+        Some(player) if step.hud_hidden => {
+            app.dim_hud_restore.get_or_insert(player.hud.dismissed);
+            player.hud.dismissed = true;
+        }
+        Some(player) => {
+            if let Some(prior) = app.dim_hud_restore.take() {
+                player.hud.dismissed = prior;
+            }
+        }
+        None => app.dim_hud_restore = None,
+    }
+    if step.changed || before.is_some() != app.dim_hud_restore.is_some() {
+        plx_machine::idle::invalidate();
+    }
 }
 
 /// **The player HUD's [`HudModel`] for this frame**: every process global its presentation reads,
@@ -1175,6 +1212,22 @@ unsafe fn ingest_sdl_event_with_window(app: &mut App, fr: &mut Frame,
             app.running = false;
         }
         return;
+    }
+    // **The safety-net dim owns the press that wakes it** (`plx_machine::panel_dim`): the key, its
+    // repeats and its release are consumed here, before any arm acts, so waking the screen never
+    // pauses, resumes or navigates. Every input event also restarts the dim's dwell.
+    if is_input_event(et) {
+        let input = match et {
+            SDL_KEYDOWN | SDL_KEYUP => {
+                let (state, _, sym) = decode_key(&app.ev);
+                if (state & 0xff) == 1 { plx_machine::panel_dim::Input::KeyDown(sym) } else { plx_machine::panel_dim::Input::KeyUp(sym) }
+            }
+            _ => plx_machine::panel_dim::Input::Other,
+        };
+        if app.panel_dim.input(clock::now(), input) {
+            plx_machine::idle::invalidate();
+            return;
+        }
     }
     // INPUT while a popover holds the page frozen is the POPOVER's: every invalidate
     // such an event raises — the one below, and whatever its handler adds — is
@@ -3432,6 +3485,14 @@ pub(crate) unsafe fn draw(app: &mut App, fr: &mut Frame) -> (i32, i32, i32, i32)
                                                      // The lab upload read-out, over everything, on every route — including the
                                                      // player, where the two branches above diverge and this one must not.
                     crate::lab::draw(app.diagnostics.frame_if_shown());
+                    // The safety-net dim (`panel_dim_tick`), over everything: black, never a theme
+                    // colour. Over the bound video plane the surface is transparent, so this alpha
+                    // is what the compositor multiplies the picture by (`gfx` blend notes); over
+                    // an opaque read-out it darkens the page. Nothing is drawn while awake.
+                    if app.dim_alpha > 0.0 {
+                        let ink = plx_ui::theme::scrim_black(app.dim_alpha);
+                        plx_ui::Painter::root().rect(plx_ui::Rect::FULL, 0.0, ink, ink, 0.0);
+                    }
                     #[cfg(feature = "threadcheck")]
                     plx_ui::runtime_warning::draw(app.boot_initial.is_some());
                 });
@@ -4056,6 +4117,9 @@ mod lifecycle_regression_tests {
             dev_hud: Default::default(),
             running: Default::default(),
             window_activity: crate::app::window_activity::WindowActivity::new(),
+            panel_dim: plx_machine::panel_dim::PanelDim::new(0),
+            dim_alpha: 0.0,
+            dim_hud_restore: None,
             #[cfg(feature = "devtools")]
             buffer_flip_count: Default::default(),
             down_sym: Default::default(),

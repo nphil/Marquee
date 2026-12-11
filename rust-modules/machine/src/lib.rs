@@ -1,7 +1,7 @@
 //! plx_machine: the deterministic state-machine runtime of the Marquee application core.
 //!
 //! Machines and effects (`machine`), the present gate (`present`), the whole-frame idle/wake gate
-//! (`idle`), the landing schedule and its record/replay gate (`landing`, `landgate`) and the
+//! (`idle`), the safety-net dim of a paused player (`panel_dim`), the landing schedule and its record/replay gate (`landing`, `landgate`) and the
 //! spring integrators with their own soft-float maths (`motion`). It is the `machine` layer of
 //! `ci/module-layers.ini`: it uses `base` and nothing else, and it is not UI, though it lived under
 //! `ui/` until the split.
@@ -18,4 +18,5 @@ pub mod idle; // whole-FRAME present gating: a screen with nothing moving on it 
 pub mod landgate; // a replay delivers a landing on its RECORDED frame (spec §3.3 step 3)
 pub mod landing; // the bounded per-addressee result queue (spec §5.2)
 pub mod job; // the job lane: a machine emits a typed `Job`, the owner's runner starts it, a `Port` takes the one answer
+pub mod panel_dim; // the safety-net dim of a player left paused: time in, overlay alpha out
 pub mod motion; // the spring integrators' own exp/sin_cos + the soft-float table (spec §4.2)

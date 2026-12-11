@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A video left paused, or stopped on an error screen, now dims the whole screen after 2 minutes without a button press, so a forgotten pause no longer leaves a still picture at full brightness on the OLED. The picture fades to a fifth of its brightness over one second and the pause controls hide as it starts. Any button brings it straight back (in about a tenth of a second) and does nothing else, so the first press never resumes or navigates. Playing video never dims.
+
 ## 0.18.1
 
 - xHE-AAC sound now starts cleanly when playback starts or jumps. In 0.18.0 the first second or so after a start or a jump could be a burst of loud noise, and after some jumps the sound stopped for the rest of the video. xHE-AAC can only begin at certain points in the track, so Marquee now waits for the next one and stays quiet until then: on a real episode that was 0.8 seconds on average and never more than 2 seconds. The same applies at a playback speed other than 1x. Other sound formats are unchanged.

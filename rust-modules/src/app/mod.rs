@@ -255,6 +255,15 @@ pub(crate) struct App {
     dev_hud: plx_appkit::player_hud::loaded::DevHud,
     running: bool,
     window_activity: window_activity::WindowActivity,
+    /// The safety-net dim of a player left paused or stopped (`plx_machine::panel_dim`): ticked in
+    /// `run::prepare_window`, drawn as the loop's last overlay, and asked about every input event
+    /// in `run::ingest_sdl_event_with_window`, where the press that wakes the screen is consumed.
+    panel_dim: plx_machine::panel_dim::PanelDim,
+    /// The black overlay's alpha this frame (`panel_dim`'s step), `0.0` when the panel is not dimmed.
+    dim_alpha: f32,
+    /// What the player's `hud.dismissed` was when the dim hid the transport, to put back on the
+    /// wake; `None` while the dim is not holding the transport down.
+    dim_hud_restore: Option<bool>,
     #[cfg(feature = "devtools")]
     buffer_flip_count: u8,
     /// The sym we believe is PHYSICALLY DOWN right now — set by a fresh key-down, cleared by its

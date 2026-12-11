@@ -1547,6 +1547,7 @@ pub(crate) unsafe fn construct(
     // our UI still at full brightness on the panel. webOS does not blank a foreground native
     // app, and nothing reachable from SDL changes that. The line stays because it costs
     // nothing and states the intent; it is not what keeps the screensaver away.
+    // What spares the panel on a paused or failed player is our own dim (`machine::panel_dim`).
     SDL_SetHint(c"SDL_VIDEO_ALLOW_SCREENSAVER".as_ptr(), c"0".as_ptr());
     webos3_cursor_sleep_hint();
     if SDL_Init(SDL_INIT_VIDEO) != 0 {
@@ -2489,6 +2490,9 @@ pub(crate) unsafe fn construct(
         dev_hud: Default::default(),
         running,
         window_activity: super::window_activity::WindowActivity::new(),
+        panel_dim: plx_machine::panel_dim::PanelDim::new(last_input),
+        dim_alpha: 0.0,
+        dim_hud_restore: None,
         #[cfg(feature = "devtools")]
         buffer_flip_count,
         down_sym,

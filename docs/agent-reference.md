@@ -2211,6 +2211,15 @@ path. Never run only this one before a release. `tests/README.md` has the tier t
   post-unbind (the failure read-out, teardown) player frames are gated exactly like Home, which is
   why `PlayerScreen::clock_fingerprint` exists: every clock-driven player animator reports motion
   through it once the route no longer gets a free pass.
+- **A player left paused, or stopped on an error read-out, DIMS the panel** (`plx_machine::panel_dim`,
+  ticked by `run::panel_dim_tick`, drawn as the last overlay of `run::draw`; the TV never blanks a
+  foreground app, see the `SDL_VIDEO_ALLOW_SCREENSAVER` note in `app/boot.rs`). After 2 minutes
+  with no input it fades a black overlay to alpha 0.80 (panel at 20% of its picture, over the video
+  plane too) in 1 s; the paused HUD hides at the start; nothing moves. Any key or pointer event
+  wakes it (150 ms) and is CONSUMED in `ingest_sdl_event_with_window` with its repeats and release, so
+  the waking press never toggles play. Playing, buffering and seeking never dim, nor does a
+  controlled (record/replay/harness) run. Once settled the overlay is static, so `idle` stops
+  presenting except the 2 s keepalive. Tests are on a fake clock in `panel_dim.rs`.
 - **The heartbeat's WIRE ORDER, since phase 11** (`rust-modules/base/src/diag/heartbeat.rs::heartbeat_tail` is the one
   definition; anything here that disagrees with it is this file being stale):
   `loop= route= [overlay=] [section=] [pos= play=] [vtick= vgap=] fps= [load= snap= period=] [worstframe=
