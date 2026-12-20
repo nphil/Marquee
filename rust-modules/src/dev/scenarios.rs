@@ -1271,6 +1271,7 @@ fn settings_boot_arm(app: &mut App, fr: &mut Frame) {
                 "player-hud" => plx_screens::family::SettingsPage::PlayerHud,
                 "tour" => plx_screens::family::SettingsPage::Tour(true),
                 "audio" => plx_screens::family::SettingsPage::AudioSubtitles,
+                "mray" => plx_screens::family::SettingsPage::Mray,
                 _other => {
                     #[cfg(feature = "devtriggers")]
                     plx_base::eventlog::log(&format!("BADTRIGGER settings-boot target {_other:?} unknown; opened root instead"));
