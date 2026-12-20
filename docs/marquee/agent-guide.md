@@ -135,7 +135,10 @@ his profile.
   `screens/src/player/mray.rs` (answers keys first while it holds focus; hides with the HUD, so the
   panel dim covers it). Requests go only through `PreferenceCmd::MrayScene`, which the app drops
   unless the plugin is ready. Reduced motion reads `PLX_REDUCED_MOTION` (no app setting exists yet).
-  Simulator: `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`.
+  When the service errors or times out (4 s) the model sets `wants_fallback`; the layer then fills the cast
+  row from the loaded `Detail.cast` (the title, or the show for an episode) and OK opens Plex's own person
+  page. Simulator: `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`; scenes `mray-loading`
+  (700 ms settle: the 10 Hz reply poll never lets it rest longer) and `mray-own-cast` (`borrow_cast_photos`).
 
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript

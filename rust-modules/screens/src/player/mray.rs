@@ -31,11 +31,23 @@ struct Pending {
 pub struct Layer {
     pub model: Model,
     pending: Option<Pending>,
+    /// The people of the title's own cast row ([`Self::model`]'s `own_cast`), in row order: what
+    /// Plex's person page opens from.
+    own: Vec<OwnPerson>,
+}
+
+/// One person of the title's own cast: the Detail page's `Role[]` identity.
+struct OwnPerson {
+    sid: plx_plex::plex::ServerId,
+    key: String,
+    guid: String,
+    name: String,
+    thumb: String,
 }
 
 impl Layer {
     pub fn new() -> Self {
-        Self { model: Model::new(false), pending: None }
+        Self { model: Model::new(false), pending: None, own: Vec::new() }
     }
     /// Nothing drawn, nothing asked, nothing waiting.
     fn dormant(&self) -> bool {
@@ -108,6 +120,12 @@ impl PlayerScreen {
             self.mray.pending = Some(Pending { rk: a.rk.clone(), position_ms: a.position_ms, rx });
             fx.push(Fx::App(AppFx::Preferences(PreferenceCmd::MrayScene { item: a.rk, position_ms: a.position_ms, reply: tx })));
         }
+        if self.mray.model.wants_fallback() {
+            // no request: the cast the title page already holds
+            let (cast, own) = own_cast(H::metadata(cx).current(), &[rk.as_str(), plx_media::route::cur_show_rk(ps)]);
+            self.mray.own = own;
+            self.mray.model.use_own_cast(cast, tick.ms);
+        }
         let mut present = fx.present();
         self.mray.model.motion.step(*tick, &mut present);
         let m = &self.mray.model;
@@ -153,7 +171,13 @@ impl PlayerScreen {
                 Key::Ok => {
                     if edge == Edge::Down {
                         if let Keyed::Person(id) = self.mray.model.press(now) {
-                            if let Ok(tmdb) = u32::try_from(id) {
+                            if self.mray.model.own_cast() {
+                                let at = if let Focus::Cast(i) = self.mray.model.focus { i } else { usize::MAX };
+                                if let Some(o) = self.mray.own.get(at) {
+                                    let arg = ContentArg::Person { sid: o.sid, key: o.key.clone(), guid: o.guid.clone(), name: o.name.clone(), thumb: o.thumb.clone() };
+                                    fx.push(Fx::App(AppFx::Content(ContentReq::Present(arg))));
+                                }
+                            } else if let Ok(tmdb) = u32::try_from(id) {
                                 fx.push(Fx::App(AppFx::Content(ContentReq::Present(ContentArg::RequestPerson { tmdb }))));
                             }
                         }
@@ -282,6 +306,23 @@ impl PlayerScreen {
             draw_hint(p.alpha(ha * m_alpha(7)), measure, z.hint, &hint);
         }
     }
+}
+
+/// The title's own cast as the cast row's people, when the loaded page is the playing item (or,
+/// for an episode, its show): the
+/// actors with a headshot and something to open, in billing order, plus what opens each.
+fn own_cast(detail: Option<&plx_data::metadata::Detail>, titles: &[&str]) -> (Vec<Person>, Vec<OwnPerson>) {
+    let Some(d) = detail.filter(|d| titles.contains(&d.rk.as_str())) else { return (Vec::new(), Vec::new()) };
+    d.cast
+        .iter()
+        .filter(|c| !c.thumb.is_empty() && !c.tag.is_empty() && !c.person_key().is_empty())
+        .take(plx_plex::plex::mray::MAX_CAST)
+        .map(|c| {
+            let person = Person { tmdb: 0, name: c.tag.clone(), character: c.role.clone(), headshot: c.thumb.clone() };
+            let open = OwnPerson { sid: d.sid, key: c.person_key(), guid: c.tag_key.clone(), name: c.tag.clone(), thumb: c.thumb.clone() };
+            (person, open)
+        })
+        .unzip()
 }
 
 fn focus_amount(m: &Model, which: Focus, now: u32) -> f32 {
@@ -559,6 +600,22 @@ mod tests {
         let mut present = plx_machine::present::Present::new();
         let r = page.mray_key(key, Edge::Down, now, false, &mut Effects::<TestHost>::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present));
         (r, out.into_iter().filter_map(|e| match e.fx { Fx::App(a) => Some(a), _ => None }).collect())
+    }
+
+    #[test]
+    fn the_titles_own_cast_keeps_billing_order_and_drops_people_without_a_headshot_or_an_id() {
+        let cast = |tag: &str, thumb: &str, id: i64| plx_data::metadata::Cast { tag: tag.into(), role: format!("as {tag}"), thumb: thumb.into(), id, tag_key: String::new() };
+        let d = plx_data::metadata::Detail {
+            rk: "7".into(),
+            cast: vec![cast("A", "/a.jpg", 1), cast("B", "", 2), cast("C", "/c.jpg", 0), cast("D", "/d.jpg", 4)],
+            ..Default::default()
+        };
+        let (people, open) = own_cast(Some(&d), &["7"]);
+        assert_eq!(people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["A", "D"]);
+        assert_eq!(open.iter().map(|o| o.key.as_str()).collect::<Vec<_>>(), ["1", "4"]);
+        assert!(own_cast(Some(&d), &["8", ""]).0.is_empty(), "another title's page is not this title's cast");
+        assert!(own_cast(None, &["7"]).0.is_empty());
+        assert_eq!(own_cast(Some(&d), &["9", "7"]).0.len(), 2, "an episode falls back on its show's cast");
     }
 
     #[test]

@@ -94,12 +94,39 @@ fn no_faces_falls_back_to_the_cast_row_and_nothing_at_all_leaves_the_screen_alon
 }
 
 #[test]
-fn unavailable_and_errors_show_nothing() {
+fn an_error_or_an_unavailable_reply_asks_for_the_titles_own_cast() {
+    for reply in [Err(MrayError::Unreachable), Ok(Scene { phase: Phase::Unavailable, faces: vec![], cast: vec![], trivia: vec![] })] {
+        let mut m = Model::new(false);
+        m.tick(input(0));
+        m.tick(input(DELAY_MS));
+        m.deliver("42", 61_000, reply, 1200);
+        assert_eq!(m.view(), View::None);
+        assert!(m.wants_fallback() && m.timers_pending(1200));
+        m.use_own_cast((1..=4).map(person).collect(), 1210);
+        assert_eq!((m.view(), m.cast_open(), m.own_cast(), m.wants_fallback()), (View::Cast, true, true, false));
+        assert_eq!(m.focus, Focus::Cast(0));
+        assert!(m.trivia().is_empty() && m.faces().is_empty());
+    }
+}
+
+#[test]
+fn an_unavailable_reply_that_kept_its_cast_shows_that_cast() {
     let mut m = Model::new(false);
     m.tick(input(0));
     m.tick(input(DELAY_MS));
-    m.deliver("42", 61_000, Err(MrayError::Unreachable), 1200);
-    assert_eq!(m.view(), View::None);
+    let kept = Scene { phase: Phase::Unavailable, faces: vec![], cast: (1..=3).map(person).collect(), trivia: vec![] };
+    m.deliver("42", 61_000, Ok(kept), 1200);
+    assert_eq!((m.view(), m.wants_fallback(), m.own_cast()), (View::Cast, false, false));
+}
+
+#[test]
+fn a_title_without_cast_leaves_the_pause_screen_alone() {
+    let mut m = Model::new(false);
+    m.tick(input(0));
+    m.tick(input(DELAY_MS));
+    m.deliver("42", 61_000, Err(MrayError::Failed), 1200);
+    m.use_own_cast(vec![], 1210);
+    assert_eq!((m.view(), m.wants_fallback()), (View::None, false));
 }
 
 #[test]
@@ -248,6 +275,7 @@ fn loading_gives_up_after_the_timeout_and_stops_asking() {
     assert!(m.timers_pending(DELAY_MS + LOAD_TIMEOUT_MS));
     assert!(m.tick(input(DELAY_MS + LOAD_TIMEOUT_MS)).is_none());
     assert_eq!(m.view(), View::None);
+    assert!(m.wants_fallback(), "the timeout falls back to the titles own cast");
     let late = Scene { phase: Phase::Ready, faces: vec![], cast: vec![], trivia: vec![] };
     m.deliver("42", 61_000, Ok(late), DELAY_MS + LOAD_TIMEOUT_MS + 1);
     assert_eq!(m.view(), View::None, "a late reply is dropped");

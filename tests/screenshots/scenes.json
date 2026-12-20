@@ -167,6 +167,17 @@
       "outputs": [{"file": "mray-tags.jpg", "size": "1920x1080"}]
     },
     {
+      "name": "mray-loading",
+      "state": "The pause screen with M-Ray on while the service is still working out the faces: the Cast dock and a 'Finding who's on screen' pill.",
+      "mray_link": true,
+      "mray_mode": "loading",
+      "settle_ms": 700,
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "expect_http": [{"path": "/v1/scene"}],
+      "outputs": [{"file": "mray-loading.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "mray-fallback",
       "state": "The pause screen with M-Ray on when no face is found: the cast row stands where the tags would be.",
       "mray_link": true,
@@ -175,6 +186,16 @@
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "expect_http": [{"path": "/v1/scene"}],
       "outputs": [{"file": "mray-fallback.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "mray-own-cast",
+      "state": "The pause screen with M-Ray on when the service answers with an error: the cast row built from the title's own Plex cast, no request for it.",
+      "mray_link": true,
+      "mray_mode": "down",
+      "borrow_cast_photos": 102,
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "outputs": [{"file": "mray-own-cast.jpg", "size": "1920x1080"}]
     },
     {
       "name": "mray-settings",

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- M-Ray, a new plugin (Settings > Integrations, off by default): about a second after pausing, name tags appear beside the faces on screen, with a Cast dock, a trivia pill and a glyph-only key hint. If the service has not answered after 4 seconds the pill gives up and the pause screen stays as it was. OK on a person opens their page and Back returns to the same frame. The 2-minute pause dim covers it. With the plugin off, nothing is requested and the pause screen is unchanged.
+- M-Ray, a new plugin (Settings > Integrations, off by default): about a second after pausing, name tags appear beside the faces on screen, with a Cast dock, a trivia pill and a glyph-only key hint. If the service errors, or has not answered after 4 seconds, the pill gives up and the Cast dock opens on the title's own Plex cast (people with a headshot, in billing order, from the page already loaded; no extra request); a title with no such cast leaves the pause screen as it was. OK on a person opens their page and Back returns to the same frame. The 2-minute pause dim covers it. With the plugin off, nothing is requested and the pause screen is unchanged.
 
 ## 0.19.0
 

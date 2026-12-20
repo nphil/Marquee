@@ -379,6 +379,11 @@ pub struct Model {
     cast_open: bool,
     /// The user hid M-Ray with the glyph; lasts until playback resumes.
     hidden: bool,
+    /// The service gave nothing usable (timeout, error, unavailable): the page is asked for the
+    /// title's own cast, see [`Self::use_own_cast`].
+    fallback_due: bool,
+    /// The cast row on show is the title's own, so its people open Plex's person page.
+    own_cast: bool,
     /// Back closed M-Ray; the next Back is the player's.
     trivia_i: usize,
     last_key: u32,
@@ -401,6 +406,8 @@ impl Model {
             last_tag: None,
             cast_open: false,
             hidden: false,
+            fallback_due: false,
+            own_cast: false,
             trivia_i: 0,
             last_key: 0,
             focus_at: 0,
@@ -514,6 +521,7 @@ impl Model {
         if self.view == View::Loading && i.now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS {
             self.view = View::None;
             self.load = Load::Done;
+            self.fallback_due = true;
             ask = None;
         }
         let want = self.view != View::None && !self.hidden && i.shown;
@@ -536,23 +544,43 @@ impl Model {
                     self.cache.put(rk, bucket(position_ms), s.clone());
                     self.adopt(s, now);
                 }
-                Phase::Unavailable => {
-                    self.view = View::None;
-                    self.load = Load::Done;
-                }
+                // an `error` reply keeps the cast it had resolved; any other has none
+                Phase::Unavailable if !s.cast.is_empty() => self.adopt(s, now),
+                Phase::Unavailable => self.give_up(),
             },
-            Err(_) => {
-                self.view = View::None;
-                self.load = Load::Done;
-            }
+            Err(_) => self.give_up(),
         }
+    }
+
+    fn give_up(&mut self) {
+        self.view = View::None;
+        self.load = Load::Done;
+        self.fallback_due = true;
+    }
+
+    /// The service gave nothing usable and the page should offer the title's own cast.
+    pub fn wants_fallback(&self) -> bool {
+        self.fallback_due
+    }
+    /// Answers [`Self::wants_fallback`]: the cast row from the title's own Plex cast, no request
+    /// made. Empty leaves the pause screen as it was.
+    pub fn use_own_cast(&mut self, cast: Vec<Person>, now: u32) {
+        self.fallback_due = false;
+        if cast.is_empty() {
+            return;
+        }
+        self.adopt(Scene { phase: Phase::NoFaces, faces: Vec::new(), cast, trivia: Vec::new() }, now);
+        self.own_cast = true;
+    }
+    pub fn own_cast(&self) -> bool {
+        self.own_cast
     }
 
     pub fn awaiting_reply(&self) -> bool {
         self.load == Load::Inflight
     }
     pub fn timers_pending(&self, now: u32) -> bool {
-        if self.view == View::Loading && now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS {
+        if self.fallback_due || (self.view == View::Loading && now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS) {
             return true;
         }
         match self.load {
@@ -565,6 +593,8 @@ impl Model {
     fn drop_scene(&mut self) {
         self.scene = None;
         self.view = View::None;
+        self.fallback_due = false;
+        self.own_cast = false;
         self.cast_open = false;
         self.focus = Focus::Transport;
         self.last_tag = None;
@@ -574,6 +604,7 @@ impl Model {
     fn reset(&mut self, _now: u32) {
         if self.load != Load::Idle || self.view != View::None || self.hidden {
             self.load = Load::Idle;
+            self.fallback_due = false;
             self.key = None;
             self.hidden = false;
             // keep `scene` drawn while it fades out; it is dropped once gone

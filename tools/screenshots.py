@@ -275,6 +275,13 @@ def capture(binary, scene, defaults, hero, keep, *, prepare=None, assets=None):
             prepare(pms, rt)
         if scene.get("mray_mode"):
             pms.mray.mode = scene["mray_mode"]
+        if scene.get("borrow_cast_photos"):
+            # The demo's Sintel cast has no portraits (the catalog gives them to other titles' people);
+            # lend it the served portraits so a scene can show a cast row that needs headshots.
+            rk = int(scene["borrow_cast_photos"])
+            donors = [p["thumb"] for p in pms.lib.people.values() if p.get("thumb")]
+            for role, thumb in zip(pms.lib.items[rk]["Role"], donors):
+                role["thumb"] = thumb
         if "seerr_browse_page_size" in scene:
             # Keep normal shelves intact while exercising paging in the sorted movie grid.
             pms.seerr.browse_page_size = scene["seerr_browse_page_size"]
