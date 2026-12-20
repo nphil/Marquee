@@ -449,6 +449,7 @@ fn draw_loading(p: Painter, m: &dyn Measure, r: Rect, now: u32) {
     let budget = r.w - 40.0 - Spinner::inline_gutter() - 20.0;
     let line = m.fit_line(&s.to_string_lossy(), budget, theme::size::BODY, false);
     let x = r.x + 28.0;
+    // placeholder-exempt: an inline busy NOTE beside one line of pill text, not a content stand-in
     Spinner::leading(x, r.cy()).phase(now).tint(theme::TEXT_SECONDARY).draw(&Env::inert(), p);
     p.text(line.as_ptr(), x + Spinner::inline_gutter(), plx_gfx::text::text_vcenter_y(theme::size::BODY, 0, r.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 0);
 }
