@@ -523,6 +523,7 @@ fn mount_page(
         SettingsPage::Sonarr => Box::new(arr::ArrPage::new(plx_plex::plex::session::ArrKind::Sonarr, entry)),
         SettingsPage::NzbGet => Box::new(nzbget::NzbGetPage::new(entry)),
         SettingsPage::Yattee => Box::new(yattee::YatteePage::new(entry)),
+        SettingsPage::Mray => Box::new(mray::MrayPage::new(entry)),
         SettingsPage::Seerr => Box::new(seerr::SeerrPage::new(entry)),
         SettingsPage::Mdblist => Box::new(mdblist::MdblistPage::new(entry)),
         SettingsPage::SpeechDock => Box::new(speechdock::SpeechDockPage::new(entry)),
@@ -1046,6 +1047,7 @@ enum RootId {
     Sonarr,
     NzbGet,
     Yattee,
+    Mray,
     /// Shown only while a deletion has clean-up that failed and can be tried again.
     FinishCleanup,
     SpeechDock,
@@ -1096,6 +1098,7 @@ impl FormId for RootId {
             RootId::FinishCleanup => 26,
             RootId::NzbGet => 27,
             RootId::Yattee => 29,
+            RootId::Mray => 30,
             RootId::PlaybackTrace => 15,
             RootId::TraceExport => 16,
             RootId::TraceDelete => 17,
@@ -1174,6 +1177,8 @@ struct RootState {
     nzbget_host: String,
     /// The Yattee Server's host while YouTube trailers are on, as its row says it.
     yattee_host: String,
+    /// M-Ray's host while it is on, as its row says it.
+    mray_host: String,
     /// Radarr's and Sonarr's host and the title whose clean-up waits, as their rows say them.
     arr_rows: [String; 3],
     /// Each unencrypted-connection switch, in row order. Written to the canon only when there is
@@ -1205,6 +1210,9 @@ impl LogicalState for RootState {
         }
         if !self.yattee_host.is_empty() {
             w.u8(0xd8).str(&self.yattee_host);
+        }
+        if !self.mray_host.is_empty() {
+            w.u8(0xd9).str(&self.mray_host);
         }
         for (tag, row) in [0xd4u8, 0xd5, 0xd6].into_iter().zip(&self.arr_rows) {
             if !row.is_empty() {
@@ -1275,6 +1283,7 @@ struct RootInputs {
     seerr: plx_plex::plex::session::SeerrLink,
     nzbget: plx_plex::plex::session::NzbGetLink,
     yattee: plx_plex::plex::session::YatteeLink,
+    mray: plx_plex::plex::session::MrayLink,
     arr: ArrRoot,
     /// Unencrypted-connection switches, in row order — empty when signed out or when nobody has
     /// an answered/offered plaintext question.
@@ -1505,6 +1514,15 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
                 .value(yattee::summary(&inputs.yattee))
                 .chevron(true),
         )
+        .item(
+            RootId::Mray,
+            RowKind::Nav(SettingsPage::Mray),
+            Action::Door,
+            Row::new(plx_platform::i18n::msg::mray_title())
+                .detail(plx_platform::i18n::msg::mray_root_detail())
+                .value(mray::summary(&inputs.mray))
+                .chevron(true),
+        )
         .item_if(
             inputs.arr.cleanup.is_some(),
             RootId::FinishCleanup,
@@ -1611,6 +1629,7 @@ impl RootPage {
                 seerr_host: String::new(),
                 nzbget_host: String::new(),
                 yattee_host: String::new(),
+                mray_host: String::new(),
                 arr_rows: Default::default(),
                 plaintext: Vec::new(),
                 trace: plx_platform::playback_trace::Status::Off,
@@ -1662,13 +1681,15 @@ impl RootPage {
         self.state.nzbget_host = nzbget.host().map(str::to_string).filter(|_| nzbget.is_complete()).unwrap_or_default();
         let yattee = sess.yattee();
         self.state.yattee_host = yattee.host().map(str::to_string).filter(|_| yattee.is_ready()).unwrap_or_default();
+        let mray = sess.mray();
+        self.state.mray_host = mray.host().map(str::to_string).filter(|_| mray.is_ready()).unwrap_or_default();
         let plaintext = if signed_in { self.plaintext_inputs() } else { Vec::new() };
         let form = root_form(&RootInputs {
             trace: self.state.trace,
             signed_in, multi_user, library_count: directory.pinned_count() as i64,
             auto_sign_in, trailer_autoplay, spoiler_protection, resolution, resolution_offered, language: self.state.language,
             under_posters: self.state.under_posters, plaintext,
-            subtitle_preset: self.state.subtitle_preset, bazarr, seerr, nzbget, yattee, arr,
+            subtitle_preset: self.state.subtitle_preset, bazarr, seerr, nzbget, yattee, mray, arr,
         });
         let keep = self.form.selected_id().cloned();
         self.form.table.compact = false;
@@ -2039,6 +2060,8 @@ mod arr;
 mod nzbget;
 #[path = "settings_yattee.rs"]
 mod yattee;
+#[path = "settings_mray.rs"]
+mod mray;
 #[path = "settings_seerr.rs"]
 mod seerr;
 #[path = "settings_mdblist.rs"]

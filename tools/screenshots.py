@@ -9,7 +9,8 @@ the published `scenes`; `review_scenes` require explicit `--only` and `--out`. F
   2. makes a fresh instance root and arms the scene's triggers. The driver sets `token` (mock
      placeholder), `plextv` and `discover` (both go to the mock), and `stillclock` (freezes
      animation). For `requests_link` it also sets `reqlink` to the same loopback mock, and for
-     `mdblist_link` the `mdblist` trigger, which points MDBList at it too;
+     `mdblist_link` the `mdblist` trigger, which points MDBList at it too, and for `mray_link` the `mray`
+     trigger (the mock M-Ray service; `mray_mode` picks its answer: `loading` or `faces`);
   3. runs the simulator with `PLXNATIVE_SHOT_SETTLE`: the app itself writes one PNG once its
      screen has been at rest for the scene's settle time, and exits. The driver waits on that
      process — an artifact, never a sleep — under a ceiling timeout;
@@ -272,6 +273,8 @@ def capture(binary, scene, defaults, hero, keep, *, prepare=None, assets=None):
     try:
         if prepare is not None:
             prepare(pms, rt)
+        if scene.get("mray_mode"):
+            pms.mray.mode = scene["mray_mode"]
         if "seerr_browse_page_size" in scene:
             # Keep normal shelves intact while exercising paging in the sorted movie grid.
             pms.seerr.browse_page_size = scene["seerr_browse_page_size"]
@@ -286,6 +289,10 @@ def capture(binary, scene, defaults, hero, keep, *, prepare=None, assets=None):
         if scene.get("mdblist_link"):
             # The simulator-only MDBList key and list: the same loopback mock, which answers for MDBList too.
             triggers["mdblist"] = "on"
+        if scene.get("mray_link"):
+            # The simulator-only M-Ray link: the same loopback mock, which answers for the service too.
+            triggers["reqlink"] = f"http://127.0.0.1:{port}"
+            triggers["mray"] = "on"
         for name, value in triggers.items():
             (rt / f"plxnative-{name}").write_text(value)
         shot = rt / "shot.png"

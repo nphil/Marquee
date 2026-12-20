@@ -29,6 +29,7 @@ pub mod hud_format; // the HUD plugin package format 1.0: descriptor table, stri
 pub mod held_key; // the key-hold half of hold-to-scrub, shared by the player HUD and the trailer transport
 pub mod info_panel;
 pub mod list_pop; // the library's menu panel for a choice a page hosts itself (a title's themes, a Download's seasons)
+pub mod mray; // M-Ray: the pause screen's cast tags, dock and trivia as a pure model (placement, focus, motion, cache)
 pub mod more_menu; // the player's `…` overflow popover (holds the Stats for nerds toggle)
 pub mod player_hud;
 pub mod season_pick; // the season choice of a show's Download

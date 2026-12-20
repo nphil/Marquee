@@ -2768,6 +2768,9 @@ class MockPms:
         self.seerr = None
         # The MDBList stand-in (tests/mock_mdblist.py); it rates the Seerr stand-in's titles.
         self.mdblist = None
+        # The M-Ray stand-in (tests/mock_mray.py); the pause-screen scenes turn it on with the `mray` trigger.
+        import mock_mray
+        self.mray = mock_mray.MrayFixture()
         if not isinstance(lib, CatalogLibrary):  # the demo catalog's recorded guids are pinned by fixtures
             self.discover.bind(lib)
         # `--home-hubs N` (#395): `/hubs` answers exactly N hubs; 0 keeps the library's own.
@@ -3118,6 +3121,9 @@ class MockPms:
                 return j({"error": "invalid JSON body"}, 400)
             status, obj = self.discover.configure(patch, self.lib)
             return j(obj, status)
+        answered = self.mray.handle(method, p, q, headers, body)
+        if answered is not None:
+            return answered
         if self.seerr is not None:
             answered = self.seerr.handle(method, p, q, headers, body)
             if answered is None and self.mdblist is not None:

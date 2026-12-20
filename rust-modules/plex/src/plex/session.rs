@@ -67,7 +67,9 @@ pub mod sim_link;
 pub use arr_link::{ArrChange, ArrKind, ArrLink};
 mod nzbget_link;
 pub use nzbget_link::{NzbGetChange, NzbGetLink};
+mod mray_link;
 mod yattee_link;
+pub use mray_link::{MrayChange, MrayLink};
 pub use yattee_link::{YatteeChange, YatteeLink};
 mod link_import;
 pub use link_import::import_once as import_link_files;
@@ -2675,6 +2677,26 @@ impl Session {
             next.extensions.0.remove(YatteeLink::key());
         } else {
             next.extensions.0.insert(YatteeLink::key().into(), link.to_value());
+        }
+        next
+    }
+
+    /// The M-Ray link (Settings > Integrations > M-Ray); empty and off until the viewer set it.
+    pub fn mray(&self) -> MrayLink {
+        #[cfg(all(feature = "hostsim", feature = "devtriggers", not(all(target_os = "linux", target_arch = "arm"))))]
+        if let Some(link) = sim_link::mray() {
+            return link;
+        }
+        self.extensions.0.get(MrayLink::key()).map(MrayLink::from_value).unwrap_or_default()
+    }
+
+    /// Preserve every other session field when saving or clearing the M-Ray link.
+    pub fn with_mray(&self, link: &MrayLink) -> Self {
+        let mut next = self.clone();
+        if link.is_empty() {
+            next.extensions.0.remove(MrayLink::key());
+        } else {
+            next.extensions.0.insert(MrayLink::key().into(), link.to_value());
         }
         next
     }

@@ -103,6 +103,44 @@
       "outputs": [{"file": "player.jpg", "size": "1600x900"}]
     },
     {
+      "name": "mray-loading",
+      "state": "The pause screen with M-Ray on, while the service is still finding who is on screen: the Cast dock and the finding pill with its spinner.",
+      "mray_link": true,
+      "mray_mode": "loading",
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "expect_http": [{"path": "/v1/scene"}],
+      "outputs": [{"file": "mray-loading.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "mray-tags",
+      "state": "The pause screen with M-Ray on: name tags beside the three faces of the frame, the Cast dock bottom-left and a trivia pill bottom-right.",
+      "mray_link": true,
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "expect_http": [{"path": "/v1/scene"}],
+      "outputs": [{"file": "mray-tags.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "mray-fallback",
+      "state": "The pause screen with M-Ray on when no face is found: the cast row stands where the tags would be.",
+      "mray_link": true,
+      "mray_mode": "faces",
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "expect_http": [{"path": "/v1/scene"}],
+      "outputs": [{"file": "mray-fallback.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "mray-settings",
+      "state": "Settings > Integrations > M-Ray, switched on and connected to the service.",
+      "mray_link": true,
+      "triggers": {"settings": "mray"},
+      "expect": ["overlay=mray"],
+      "expect_http": [{"path": "/v1/status"}],
+      "outputs": [{"file": "mray-settings.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "site-fan",
       "state": "The website's libraries card fans three posters, supersampled 3x: the library-grid scene (Movies, All grid, focus on the third card of the first row), cropped to the first row's first, fourth and fifth cards, which are unfocused and so at rest size. Cards at rest are 250x375 canvas pixels, the first row at y 244 to 619 (since the Library redesign moved the grid up 88 px; a crop left at the old y 336 started 92 px down each poster and ran 83 px past its foot, onto the card's dark body). Crops in canvas pixels sit 4 px inside each card, past its rounded corner, so the card's own background never shows; the page rounds them again.",
       "triggers": {"library": "0", "libgrid": "0,2"},

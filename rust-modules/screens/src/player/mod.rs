@@ -27,6 +27,7 @@ mod seek_jump;
 pub mod input;
 pub mod overlay;
 mod prefetch;
+mod mray;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]
@@ -238,6 +239,8 @@ pub struct PlayerScreen {
     pub compiled: std::sync::Arc<plx_appkit::hud_format::compile::Compiled>,
     /// The early Bazarr search for the playing item — see [`prefetch`].
     prefetch: prefetch::Prefetch,
+    /// M-Ray, the pause screen's cast layer: dormant (and free) while the plugin is off.
+    mray: mray::Layer,
 }
 
 impl PlayerScreen {
@@ -270,6 +273,7 @@ impl PlayerScreen {
             model: HudModel::default(),
             compiled,
             prefetch: prefetch::Prefetch::default(),
+            mray: mray::Layer::new(),
         }
     }
 
@@ -627,6 +631,7 @@ impl PlayerScreen {
         mix(plx_media::player::stall_notice() as u64 + 16 * u64::from(self.stall_offer_hidden));
         mix(plx_media::player::active_bitmap_key(pos).unwrap_or(0) as u64);
         mix(u64::from(hud_up));
+        mix(self.mray.fingerprint(now));
         // a style picker's sample line follows the picks it previews
         if self.hud_policy == HudPolicy::Preview {
             mix(0x5A17 + (u64::from(self.model.sub_size.index()) << 8) + (u64::from(self.model.sub_position.index()) << 16)
@@ -948,6 +953,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                 self.hold_the_transport_for_a_target(tick.ms);
                 self.publish();
                 self.step_prefetch(tick, cx, fx);
+                self.step_mray(tick, cx, fx);
                 Handled::Yes
             }
             ScreenEvent::Unmount => {
@@ -1280,6 +1286,10 @@ impl PlayerScreen {
             }
             // Swallowed either way: that is what "the read-out owns the frame" means.
             return Handled::Yes;
+        }
+        // M-Ray answers first while it holds focus, and takes focus back on Up off the transport's top.
+        if let Some(handled) = self.mray_key(key, edge, now, plx_appkit::chapters_panel::has_chapters(meta), fx) {
+            return handled;
         }
         // FAST-FORWARD and REWIND under a MODAL page drive a bar the page has taken the middle from: they do nothing
         // (the overlay's panel ignored them: they are not D-pad arrows). An inline page leaves the bar live.
@@ -2681,6 +2691,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Screen<H> for PlayerScreen {
         // terminal `Error` (which is not `is_busy()`, so it does not pin the HUD) keeps its message
         // instead of vanishing with the 4.5 s linger. AFTER the transport, so it is never dimmed by
         // the scrim; BEFORE the overlay panels, which the container draws above this page.
+        self.draw_mray(f, ps, now);
         plx_appkit::player_hud::classic::draw_readout(ps, self.busy, now, self.failure_sel, f.measure);
         if self.repair_alert.visible() {
             self.repair_alert.draw_scrim();

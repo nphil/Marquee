@@ -84,6 +84,11 @@ pub struct HudModel {
     /// `plx_media::seekprev::take`: a picture the generator made since the last call. Injected,
     /// like `bitmap_by_key`.
     pub take_still: fn() -> Option<plx_media::seekprev::Picture>,
+    /// M-Ray is switched on and linked, read only while paused (`app/run.rs::hud_model`). The screen
+    /// asks for no scene and draws nothing of it while this is false.
+    pub mray_on: bool,
+    /// Reduced motion was asked for (`PLX_REDUCED_MOTION`): M-Ray fades in opacity only, 120 ms at most.
+    pub reduced_motion: bool,
 }
 
 /// The lookup an idle model carries: no cue.
@@ -124,6 +129,8 @@ impl Default for HudModel {
             bitmap_by_key: no_bitmap,
             seek_stills: plx_media::seekprev::Feed::default(),
             take_still: no_still,
+            mray_on: false,
+            reduced_motion: false,
         }
     }
 }

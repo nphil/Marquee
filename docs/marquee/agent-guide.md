@@ -128,6 +128,15 @@ his profile.
 
 ## Fork behaviour worth knowing before editing
 
+- **M-Ray** (pause-screen cast and trivia; plugin, off by default). Service client `plex/src/plex/mray.rs`
+  (scene and status JSON, `MIN_CONFIDENCE` 0.80), link `session/mray_link.rs` (import door
+  `marquee-mray-import.json` `{url, token}` switches it on), page `screens/src/settings_mray.rs`. Pure
+  model, tag placement and spring motion: `appkit/src/mray.rs`; the layer inside `PlayerScreen`:
+  `screens/src/player/mray.rs` (answers keys first while it holds focus; hides with the HUD, so the
+  panel dim covers it). Requests go only through `PreferenceCmd::MrayScene`, which the app drops
+  unless the plugin is ready. Reduced motion reads `PLX_REDUCED_MOTION` (no app setting exists yet).
+  Simulator: `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`.
+
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript
   (hearing-impaired flag, `.cc`/`.sdh` sidecar, or a title naming SDH, CC, Dub or Dubtitle); other

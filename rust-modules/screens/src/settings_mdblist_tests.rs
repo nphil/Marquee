@@ -185,6 +185,7 @@ fn the_root_row_opens_the_page() {
         seerr: plx_plex::plex::session::SeerrLink::default(),
         nzbget: Default::default(),
         yattee: Default::default(),
+        mray: Default::default(),
         arr: Default::default(),
         trace: plx_platform::playback_trace::Status::Off,
     }), None);

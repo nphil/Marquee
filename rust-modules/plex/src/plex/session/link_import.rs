@@ -16,12 +16,14 @@
 //! Yattee Server (YouTube trailers) takes `{"url": …, "username": …, "password": …}`, all three required, in
 //! `marquee-yattee-import.json`. As with MDBList, **an imported link also switches the feature on**.
 //!
+//! M-Ray takes `{"url": …, "token": …}` in `marquee-mray-import.json`; an imported link also switches it on.
+//!
 //! The file is read only if it is a regular file (never a link), owned by this process's user, closed to
 //! everyone else (`0600`) and small; anything else is refused and removed. It is kept, unread, while
 //! nobody is signed in, so the next start finds it. Nothing here logs an address or a key: the event log
 //! says only that a link was imported or refused, and why in a word.
 
-use super::{ArrKind, ArrLink, BazarrLink, MdbListChange, MdbListLink, NzbGetLink, Session, YatteeLink};
+use super::{ArrKind, ArrLink, BazarrLink, MdbListChange, MdbListLink, MrayLink, NzbGetLink, Session, YatteeLink};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -38,9 +40,10 @@ enum App {
     NzbGet,
     MdbList,
     Yattee,
+    Mray,
 }
 
-const APPS: [App; 6] = [App::Bazarr, App::Arr(ArrKind::Radarr), App::Arr(ArrKind::Sonarr), App::NzbGet, App::MdbList, App::Yattee];
+const APPS: [App; 7] = [App::Bazarr, App::Arr(ArrKind::Radarr), App::Arr(ArrKind::Sonarr), App::NzbGet, App::MdbList, App::Yattee, App::Mray];
 
 /// What a file held, by the kind of app it links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +54,7 @@ enum Link {
     /// MDBList's API key, already normalized.
     MdbList(String),
     Yattee(YatteeLink),
+    Mray(MrayLink),
 }
 
 impl App {
@@ -62,6 +66,7 @@ impl App {
             App::NzbGet => "nzbget",
             App::MdbList => "mdblist",
             App::Yattee => "yattee",
+            App::Mray => "mray",
         }
     }
 
@@ -73,6 +78,7 @@ impl App {
             App::NzbGet => "marquee-nzbget-import.json",
             App::MdbList => "marquee-mdblist-import.json",
             App::Yattee => "marquee-yattee-import.json",
+            App::Mray => "marquee-mray-import.json",
         }
     }
 
@@ -89,6 +95,8 @@ impl App {
             }
             // an imported link is the owner's intent to use YouTube trailers, so the feature is switched on with it
             (App::Yattee, Link::Yattee(link)) => session.with_yattee(&YatteeLink { enabled: true, ..link }),
+            // an imported link is the owner's intent to use M-Ray, so it is switched on with it
+            (App::Mray, Link::Mray(link)) => session.with_mray(&MrayLink { enabled: true, ..link }),
             // `parse` yields the kind its app takes, so no other pairing exists
             _ => session.clone(),
         }
@@ -147,6 +155,11 @@ fn parse(app: App, bytes: &[u8]) -> Result<Link, Refusal> {
         let username = YatteeLink::normalize_username(field("username")?).filter(|u| !u.is_empty()).ok_or(Refusal::Credentials)?;
         let password = YatteeLink::normalize_password(field("password")?).filter(|p| !p.is_empty()).ok_or(Refusal::Credentials)?;
         return Ok(Link::Yattee(YatteeLink { url, username, password, enabled: false }));
+    }
+    if app == App::Mray {
+        let url = MrayLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
+        let token = MrayLink::normalize_token(field("token")?).ok_or(Refusal::Key)?;
+        return Ok(Link::Mray(MrayLink { url, token, enabled: false }));
     }
     let url = BazarrLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
     let api_key = BazarrLink::normalize_key(field("api_key")?).ok_or(Refusal::Key)?;
@@ -350,6 +363,17 @@ mod tests {
         assert_eq!(ya(br#"{"url":"https://y.example.net","username":"","password":"p"}"#), Refusal::Credentials);
         assert_eq!(ya(br#"{"url":"https://y.example.net","username":"a:b","password":"p"}"#), Refusal::Credentials);
         assert_eq!(ya(br#"{"url":"http://y.example.net","username":"u","password":"p"}"#), Refusal::Address);
+    }
+
+    #[test]
+    fn an_mray_file_takes_an_address_and_token_and_switches_the_feature_on() {
+        let dir = scratch("mray");
+        let path = write_for(App::Mray, &dir, 0o600, r#"{"url":"https://mray.example.net/","token":" tok-123 "}"#);
+        let Ok(Link::Mray(link)) = read(App::Mray, &path) else { panic!("a good file") };
+        assert_eq!(link, MrayLink { url: "https://mray.example.net".into(), token: "tok-123".into(), enabled: false });
+        assert!(App::Mray.apply(&Session::default(), Link::Mray(link)).mray().is_ready());
+        assert_eq!(parse(App::Mray, br#"{"url":"https://m.example.net"}"#).unwrap_err(), Refusal::NotJson);
+        assert_eq!(parse(App::Mray, br#"{"url":"https://m.example.net","token":"a b"}"#).unwrap_err(), Refusal::Key);
     }
 
     #[test]

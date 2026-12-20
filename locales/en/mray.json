@@ -1,0 +1,158 @@
+{
+  "mray.title": {
+    "value": "M-Ray",
+    "description": "Settings > Integrations > M-Ray page. Row label on the Settings root and page title. M-Ray is a feature name; keep it."
+  },
+  "mray.root_detail": {
+    "value": "Who is on screen, when paused.",
+    "description": "Settings > Integrations > M-Ray page. Detail line under the M-Ray row on the Settings root. One short phrase."
+  },
+  "mray.copy": {
+    "value": "Shows who is on screen, the rest of the cast and trivia when a film is paused.",
+    "description": "Settings > Integrations > M-Ray page. Narrative copy beside the page. One sentence."
+  },
+  "mray.enabled": {
+    "value": "M-Ray",
+    "description": "Settings > Integrations > M-Ray page. Row label of the on/off switch. M-Ray is a feature name; keep it."
+  },
+  "mray.enabled_detail": {
+    "value": "Cast and trivia when paused",
+    "description": "Settings > Integrations > M-Ray page. Line under the switch row."
+  },
+  "mray.section_connection": {
+    "value": "Connection",
+    "description": "Settings > Integrations > M-Ray page. Section title above the server row."
+  },
+  "mray.address": {
+    "value": "NAS server",
+    "description": "Settings > Integrations > M-Ray page. Row label: the home server that runs M-Ray (its web address)."
+  },
+  "mray.address_detail": {
+    "value": "https:// or http://",
+    "description": "Settings > Integrations > M-Ray page. Line under the address row. Keep https:// and http:// as they are."
+  },
+  "mray.not_set": {
+    "value": "Not set",
+    "description": "Settings > Integrations > M-Ray page. Value of the address row while empty."
+  },
+  "mray.status_connected": {
+    "value": "Connected",
+    "description": "Settings > Integrations > M-Ray page. Status line: the server answered and took the token."
+  },
+  "mray.status_checking": {
+    "value": "Checking…",
+    "description": "Settings > Integrations > M-Ray page. Status line while the server is asked."
+  },
+  "mray.status_unreachable": {
+    "value": "Can't reach the server.",
+    "description": "Settings > Integrations > M-Ray page. Status line: nothing answered."
+  },
+  "mray.status_refused": {
+    "value": "The server refused the token.",
+    "description": "Settings > Integrations > M-Ray page. Status line: the access token was refused."
+  },
+  "mray.status_not_mray": {
+    "value": "That address is not an M-Ray server.",
+    "description": "Settings > Integrations > M-Ray page. Status line: something answered, but not M-Ray."
+  },
+  "mray.status_unset": {
+    "value": "Add the server's address, or place the import file, to connect.",
+    "description": "Settings > Integrations > M-Ray page. Status line while the link is unset."
+  },
+  "mray.status_off": {
+    "value": "Off. The pause screen is unchanged.",
+    "description": "Settings > Integrations > M-Ray page. Status line while switched off."
+  },
+  "mray.problem_scheme": {
+    "value": "The address must start with https:// or http://.",
+    "description": "Settings > Integrations > M-Ray page. Shown when the typed address has no scheme."
+  },
+  "mray.problem_plaintext": {
+    "value": "Plain http:// is only for addresses on your home network. Use https:// for any other.",
+    "description": "Settings > Integrations > M-Ray page. Shown when plain http:// is typed for a non-home address."
+  },
+  "mray.problem_host": {
+    "value": "That is not a valid address.",
+    "description": "Settings > Integrations > M-Ray page. Shown when the typed address is unusable."
+  },
+  "mray.section_recognition": {
+    "value": "Recognition",
+    "description": "Settings > Integrations > M-Ray page. Section title above the Amazon recognition rows."
+  },
+  "mray.amazon": {
+    "value": "Amazon recognition",
+    "description": "Settings > Integrations > M-Ray page. Row label. Amazon is a brand; keep it."
+  },
+  "mray.amazon_detail": {
+    "value": "Helps when the NAS is unsure",
+    "description": "Settings > Integrations > M-Ray page. Line under the Amazon recognition row."
+  },
+  "mray.amazon_on": {
+    "value": "On",
+    "description": "Settings > Integrations > M-Ray page. Value: Amazon recognition is on."
+  },
+  "mray.amazon_off": {
+    "value": "Off",
+    "description": "Settings > Integrations > M-Ray page. Value: Amazon recognition is off."
+  },
+  "mray.amazon_unset": {
+    "value": "Not set up",
+    "description": "Settings > Integrations > M-Ray page. Value: Amazon recognition is not set up on the server."
+  },
+  "mray.amazon_stopped": {
+    "value": "At the limit",
+    "description": "Settings > Integrations > M-Ray page. Value: Amazon recognition stopped at this month's limit."
+  },
+  "mray.usage": {
+    "value": "Used this month",
+    "description": "Settings > Integrations > M-Ray page. Row label: how much Amazon recognition was used this month."
+  },
+  "mray.usage_value": {
+    "value": "{used} of {limit} frames",
+    "description": "Settings > Integrations > M-Ray page. Value of the usage row. {used} and {limit} are whole numbers of video frames.",
+    "args": {
+      "limit": "str",
+      "used": "str"
+    }
+  },
+  "mray.note": {
+    "value": "With M-Ray off, the pause screen is unchanged. Recognition stops at the monthly limit and the NAS carries on alone.",
+    "description": "Settings > Integrations > M-Ray page. Footnote under the page."
+  },
+  "mray.summary_off": {
+    "value": "Off",
+    "description": "Settings > Integrations > M-Ray page. Value on the Settings root row while switched off."
+  },
+  "mray.summary_unset": {
+    "value": "Not set up",
+    "description": "Settings > Integrations > M-Ray page. Value on the Settings root row while unset."
+  },
+  "mray.dock": {
+    "value": "Cast",
+    "description": "Player > M-Ray. The dock pill at the bottom left that opens the cast row. One word."
+  },
+  "mray.finding": {
+    "value": "Finding who's on screen…",
+    "description": "Player > M-Ray. Pill shown while the scene is being analysed after pausing."
+  },
+  "mray.hint_move": {
+    "value": "Move",
+    "description": "Player > M-Ray. Key hint chip: what the left and right keys do. One word."
+  },
+  "mray.hint_open": {
+    "value": "Open",
+    "description": "Player > M-Ray. Key hint chip: what OK does on a person. One word."
+  },
+  "mray.hint_hide": {
+    "value": "Hide",
+    "description": "Player > M-Ray. Key hint chip: what Back does. One word."
+  },
+  "mray.badge_wikipedia": {
+    "value": "W",
+    "description": "Player > M-Ray. One letter in the ring that names the trivia's source (Wikipedia / Fandom)."
+  },
+  "mray.badge_fandom": {
+    "value": "F",
+    "description": "Player > M-Ray. One letter in the ring that names the trivia's source (Wikipedia / Fandom)."
+  }
+}

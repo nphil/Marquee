@@ -43,6 +43,8 @@ pub enum SettingsPage {
     NzbGet,
     /// Settings > Integrations > YouTube trailers: the Yattee Server that plays a trailer when Plex has none.
     Yattee,
+    /// Settings > Integrations > M-Ray: the service that names who is on screen when a film is paused.
+    Mray,
     /// Settings > Integrations > SpeechDock.
     SpeechDock,
     /// Settings > Integrations > Requests: whether the Requests area is on and where Seerr runs.
@@ -161,6 +163,7 @@ impl ScreenArg for SettingsPage {
             SettingsPage::Sonarr => 124,
             SettingsPage::NzbGet => 125,
             SettingsPage::Yattee => 127,
+            SettingsPage::Mray => 128,
             SettingsPage::Favourites => 101,
             SettingsPage::Privacy => 102,
             SettingsPage::Legal => 103,
@@ -209,6 +212,7 @@ impl LogicalState for SettingsPage {
             | SettingsPage::Sonarr
             | SettingsPage::NzbGet
             | SettingsPage::Yattee
+            | SettingsPage::Mray
             | SettingsPage::SpeechDock
             | SettingsPage::Seerr
             | SettingsPage::Mdblist
@@ -240,6 +244,7 @@ impl LogicalState for SettingsPage {
             SettingsPage::Sonarr => "sonarr",
             SettingsPage::NzbGet => "nzbget",
             SettingsPage::Yattee => "yattee",
+            SettingsPage::Mray => "mray",
             SettingsPage::SpeechDock => "speechdock",
             SettingsPage::Seerr => "seerr",
             SettingsPage::Mdblist => "mdblist",
@@ -412,6 +417,7 @@ mod tests {
             SettingsPage::Sonarr,
             SettingsPage::NzbGet,
             SettingsPage::Yattee,
+            SettingsPage::Mray,
             SettingsPage::SpeechDock,
             SettingsPage::Seerr,
             SettingsPage::Mdblist,

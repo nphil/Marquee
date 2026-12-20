@@ -186,6 +186,7 @@ fn the_root_rows_open_their_pages_and_finish_clean_up_shows_only_while_one_waits
             bazarr: plx_plex::plex::session::BazarrLink::default(),
             nzbget: Default::default(),
             yattee: Default::default(),
+            mray: Default::default(),
             seerr: plx_plex::plex::session::SeerrLink::default(),
             arr: ArrRoot { cleanup: cleanup.map(str::to_owned), ..Default::default() },
             trace: plx_platform::playback_trace::Status::Off,

@@ -1,0 +1,82 @@
+"""The M-Ray stand-in, for the pause-screen screenshots and the app's tests.
+
+Answers on the same loopback listener as the mock PMS (`mock_pms.MockPms.handle` asks `MrayFixture.handle`).
+Wire shapes follow the service's contract: `GET /v1/scene?item=&t=&wait=` answers `loading` on the first ask
+for a (item, time bucket) and `ready` after, `GET /v1/status` works while the service is off, and
+`POST /v1/enable|disable` answer the status. Everything is pure and pinned: no clock, no randomness. The app
+is pointed here by the scene's own setup (the `mray` trigger); nothing in the product knows this module exists.
+"""
+import json
+
+TOKEN = "demo-mray-token"
+BUCKET_MS = 10_000
+# Demo cast: (tmdb person id, name, character, people thumb id, face box x, y, w, h).
+CAST = [
+    (1001, "Halle Okafor", "Sintel", 1, 0.20, 0.26, 0.11, 0.20),
+    (1002, "Jonas Weir", "Shaman", 2, 0.62, 0.30, 0.10, 0.18),
+    (1003, "Mira Dolan", "Scales", 3, 0.43, 0.46, 0.06, 0.11),
+    (1004, "Tomas Brandt", "Guard", 4, 0, 0, 0, 0),
+    (1005, "Ines Calder", "Elder", 5, 0, 0, 0, 0),
+]
+TRIVIA = [
+    {"text": "The film was made with open-source tools only and released under a free licence.", "source": "wikipedia",
+     "url": "https://en.wikipedia.org/wiki/Sintel"},
+    {"text": "Sintel's dragon is named Scales; the voice of the young dragon was never recorded.", "source": "fandom",
+     "url": "https://example.fandom.com/wiki/Sintel"},
+]
+
+
+def _json(obj, status=200):
+    return (status, "application/json", json.dumps(obj).encode(), {})
+
+
+class MrayFixture:
+    def __init__(self, item="102"):
+        self.item = item
+        self.enabled = True
+        self.mode = "ok"  # "faces": no faces; "loading": never ready; "down": 503
+        self.asked = set()
+        self.calls = []  # (path, query) of every call, for the harness
+
+    @staticmethod
+    def _person(c, host):
+        return {"tmdb_person_id": c[0], "name": c[1], "character": c[2],
+                "headshot_url": f"http://{host}/library/metadata/people/{c[3]}/thumb/1"}
+
+    def status(self):
+        return {"ok": True, "version": "0.1.0", "enabled": self.enabled, "scan": {"state": "idle"},
+                "amazon": {"configured": True, "enabled": True, "used": 1240, "limit": 5000, "spend_usd": 1.24,
+                           "resets": "2026-12-01", "stopped": False},
+                "plex": {"ok": True}, "tmdb": {"ok": True}}
+
+    def handle(self, method, p, q, headers, body=b""):
+        """`(status, content type, bytes, extra headers)` or None when `p` is not M-Ray's."""
+        if not p.startswith("/v1/"):
+            return None
+        self.calls.append((p, dict(q)))
+        if headers.get("Authorization") != f"Bearer {TOKEN}":
+            return _json({"error": "unauthorized"}, 401)
+        if self.mode == "down":
+            return _json({"error": "unavailable"}, 503)
+        if p == "/v1/status":
+            return _json(self.status())
+        if p in ("/v1/enable", "/v1/disable") and method == "POST":
+            self.enabled = p == "/v1/enable"
+            return _json(self.status())
+        if p != "/v1/scene":
+            return None
+        host = headers.get("Host", "127.0.0.1")
+        if not self.enabled or q.get("item") != self.item:
+            return _json({"item": q.get("item"), "status": "unavailable", "reason": "disabled" if not self.enabled else "unknown_item"})
+        key = (q.get("item"), int(q.get("t", "0")) // BUCKET_MS)
+        if self.mode == "loading" or key not in self.asked:
+            self.asked.add(key)
+            return _json({"item": key[0], "status": "loading"})
+        cast = [self._person(c, host) | {"order": i} for i, c in enumerate(CAST)]
+        faces = [] if self.mode == "faces" else [
+            self._person(c, host) | {"confidence": 0.93 - 0.02 * i, "voice": False,
+                                      "box": {"x": c[4], "y": c[5], "w": c[6], "h": c[7]}}
+            for i, c in enumerate(CAST) if c[6]]
+        faces.sort(key=lambda f: -(f["box"]["w"] * f["box"]["h"]))
+        return _json({"item": key[0], "status": "ready" if faces else "no_faces", "frame": {"t": int(q.get("t", "0"))},
+                      "faces": faces, "cast": cast, "trivia": TRIVIA})

@@ -702,6 +702,7 @@ fn inputs_for(signed_in: bool) -> RootInputs {
         bazarr: plx_plex::plex::session::BazarrLink::default(),
         nzbget: Default::default(),
         yattee: Default::default(),
+        mray: Default::default(),
         seerr: plx_plex::plex::session::SeerrLink::default(),
         arr: Default::default(),
     }

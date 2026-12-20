@@ -141,6 +141,54 @@ pub(super) fn execute(command: PreferenceCmd) {
                 plx_machine::idle::invalidate();
             });
         }
+        PreferenceCmd::MrayLink { change, reply } => {
+            // the switch is the service's too: once the link is stored, tell it to follow
+            let switch = match change {
+                plx_plex::plex::session::MrayChange::Enabled(on) => Some(on),
+                _ => None,
+            };
+            plx_plex::plex::session::queue_update_settled(
+                move |current| Some(current.with_mray(&change.applied(&current.mray()))),
+                move |durable| {
+                    if let Some(on) = switch.filter(|_| durable) {
+                        let link = plx_plex::plex::session::peek().mray();
+                        if link.is_complete() {
+                            let _ = plx_base::task::spawn_small("mray-switch", move || {
+                                let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).set_enabled(on);
+                                plx_machine::idle::invalidate();
+                            });
+                        }
+                    }
+                    let _ = reply.send(durable);
+                    plx_machine::idle::invalidate();
+                },
+            );
+        }
+        PreferenceCmd::MrayRead { reply } => {
+            let link = plx_plex::plex::session::peek().mray();
+            let _ = reply.send((link.url.clone(), !link.token.is_empty(), link.enabled));
+            plx_machine::idle::invalidate();
+        }
+        PreferenceCmd::MrayStatus { reply } => {
+            let link = plx_plex::plex::session::peek().mray();
+            if !link.is_complete() {
+                return;
+            }
+            let _ = plx_base::task::spawn_small("mray-status", move || {
+                let _ = reply.send(plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).status());
+                plx_machine::idle::invalidate();
+            });
+        }
+        PreferenceCmd::MrayScene { item, position_ms, reply } => {
+            let link = plx_plex::plex::session::peek().mray();
+            if !link.is_ready() {
+                return;
+            }
+            let _ = plx_base::task::spawn_small("mray-scene", move || {
+                let _ = reply.send(plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).scene(&item, position_ms));
+                plx_machine::idle::invalidate();
+            });
+        }
         PreferenceCmd::FinishCleanup => super::delete_media::finish_cleanup(),
         PreferenceCmd::SpeechDockOrigin { origin, reply } => {
             let Ok(origin) = plx_media::player::speechdock_settings::normalize_origin(&origin) else {

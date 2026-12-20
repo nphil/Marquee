@@ -871,7 +871,17 @@ fn hud_model(
         bitmap_by_key: plx_media::player::bitmap_by_key,
         seek_stills: plx_media::seekprev::feed(),
         take_still: plx_media::seekprev::take,
+        // the session lock is taken only while paused, the one time M-Ray can ask for anything
+        mray_on: paused && plx_plex::plex::session::peek().mray().is_ready(),
+        reduced_motion: reduced_motion(),
     }
+}
+
+/// `PLX_REDUCED_MOTION` set: the app has no setting for it yet, so the environment is the one
+/// switch. Read once.
+fn reduced_motion() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PLX_REDUCED_MOTION").is_some_and(|v| v != "0"))
 }
 
 /// **The `Rig`-delegated privileged primitives** (spec §15.2, D4). `Bridge`'s `Rig` impl

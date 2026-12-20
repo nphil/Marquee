@@ -379,6 +379,17 @@ pub enum PreferenceCmd {
     /// Log in to the stored Yattee Server and search once: the app reads the stored link itself and
     /// answers with whether it worked or why not.
     YatteeTest { reply: std::sync::mpsc::Sender<Result<(), plx_plex::plex::yattee::YatteeError>> },
+    /// Settings > Integrations > M-Ray: one edit of the stored address or switch, written through the
+    /// session's ticketed update; `reply` learns whether it is durable. A switch edit also tells the
+    /// service to enable or disable itself. The token rides only in the stored link.
+    MrayLink { change: plx_plex::plex::session::MrayChange, reply: std::sync::mpsc::Sender<bool> },
+    /// The stored link as the page may know it: the address, whether a token is set, whether it is on.
+    MrayRead { reply: std::sync::mpsc::Sender<(String, bool, bool)> },
+    /// Ask the stored service for its status (it answers while switched off, too).
+    MrayStatus { reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::Status, plx_plex::plex::mray::MrayError>> },
+    /// The pause screen's scene of title `item` at `position_ms`. Answered only while the link is
+    /// switched on and complete; otherwise the app makes no request and the sender is dropped.
+    MrayScene { item: String, position_ms: u64, reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::Scene, plx_plex::plex::mray::MrayError>> },
     /// Settings > Integrations > Finish clean-up: run again only what failed after the last deletion
     /// (never the Plex delete itself) and toast how it went.
     FinishCleanup,

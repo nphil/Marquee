@@ -232,6 +232,7 @@ fn the_root_row_opens_the_page() {
         bazarr: plx_plex::plex::session::BazarrLink::default(),
         nzbget: Default::default(),
         yattee: Default::default(),
+        mray: Default::default(),
         seerr: SeerrLink::default(),
         arr: Default::default(),
         trace: plx_platform::playback_trace::Status::Off,

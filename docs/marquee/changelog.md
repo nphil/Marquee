@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- M-Ray, a new plugin (Settings > Integrations, off by default): about a second after pausing, name tags appear beside the faces on screen, with a Cast dock, a trivia pill and a key hint. OK on a person opens their page and Back returns to the same frame. The 2-minute pause dim covers it. With the plugin off, nothing is requested and the pause screen is unchanged.
+
 ## 0.19.0
 
 - A video left paused, or stopped on an error screen, now dims the whole screen after 2 minutes without a button press, so a forgotten pause no longer leaves a still picture at full brightness on the OLED. The picture fades to a fifth of its brightness over one second and the pause controls hide as it starts. Any button brings it straight back (in about a tenth of a second) and does nothing else, so the first press never resumes or navigates. Playing video never dims.

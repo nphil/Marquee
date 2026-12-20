@@ -424,6 +424,7 @@ fn text_fit_inputs() -> RootInputs {
         seerr: plx_plex::plex::session::SeerrLink::default(),
         nzbget: Default::default(),
         yattee: Default::default(),
+        mray: Default::default(),
         arr: Default::default(),
     }
 }
