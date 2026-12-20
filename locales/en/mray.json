@@ -135,18 +135,6 @@
     "value": "Finding who's on screen…",
     "description": "Player > M-Ray. Pill shown while the scene is being analysed after pausing."
   },
-  "mray.hint_move": {
-    "value": "Move",
-    "description": "Player > M-Ray. Key hint chip: what the left and right keys do. One word."
-  },
-  "mray.hint_open": {
-    "value": "Open",
-    "description": "Player > M-Ray. Key hint chip: what OK does on a person. One word."
-  },
-  "mray.hint_hide": {
-    "value": "Hide",
-    "description": "Player > M-Ray. Key hint chip: what Back does. One word."
-  },
   "mray.badge_wikipedia": {
     "value": "W",
     "description": "Player > M-Ray. One letter in the ring that names the trivia's source (Wikipedia / Fandom)."

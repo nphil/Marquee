@@ -153,6 +153,8 @@ pub(crate) struct Scenarios {
     /// An armed Pause edge: (due at, hold ms, the media position it also waits for).
     pub(crate) pause_script: Option<(u32, Option<u32>, Option<u32>)>,
     pub(crate) pause_resume_at: Option<u32>,
+    /// `mraykeys`: the next scripted key edge of the M-Ray cast-row capture, as (due at, step).
+    pub(crate) mray_keys: Option<(u32, u8)>,
     /// `/tmp/plxnative-pushbench` — see [`bench`]'s module doc. `None` unarmed; cleared to `None`
     /// once its `n` cycles are done, the same shape `content_boot` uses to stop being ticked.
     pub(crate) push_bench: Option<bench::PushBench>,
@@ -1652,11 +1654,22 @@ fn autopause_arm(app: &mut App, fr: &mut Frame) {
                     hold_ms.map_or_else(|| "forever".to_string(), |ms| ms.to_string()),
                 ));
                 app.scenarios.pause_script = None;
+                if plx_base::devtrig::flag("mraykeys") {
+                    app.scenarios.mray_keys = Some((fr.now.wrapping_add(4000), 0));
+                }
                 app.scenarios.pause_resume_at = hold_ms.map(|hold| fr.now.wrapping_add(hold));
                 #[cfg(feature = "hostsim")]
                 plx_media::player::stop_sim_clock_at(None);
                 pin_headless_hud(app, fr.now, None);
             }
+        }
+    }
+    // Down then OK on the paused screen, once M-Ray has had time to draw its tags: the cast row opened from the dock.
+    if let Some((due, step)) = app.scenarios.mray_keys {
+        if script_step_due(fr.now, due, 0) {
+            let key = if step < 2 { Key::Down } else { Key::Ok };
+            app.inputs.push(crate::app::bridge::script_key(key, Tick { ms: fr.now, dt_us: 0 })[usize::from(step % 2)].clone());
+            app.scenarios.mray_keys = (step < 3).then(|| (fr.now.wrapping_add(if step == 1 { 500 } else { 150 }), step + 1));
         }
     }
     if let Some(resume_at) = app.scenarios.pause_resume_at {

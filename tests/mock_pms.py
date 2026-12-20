@@ -3121,6 +3121,8 @@ class MockPms:
                 return j({"error": "invalid JSON body"}, 400)
             status, obj = self.discover.configure(patch, self.lib)
             return j(obj, status)
+        # Headshots are the demo catalog's own portraits, served through the photo transcoder like any picture.
+        self.mray.headshots = [x["thumb"] for x in getattr(self.lib, "people", {}).values() if "thumb" in x]
         answered = self.mray.handle(method, p, q, headers, body)
         if answered is not None:
             return answered

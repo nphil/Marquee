@@ -237,3 +237,19 @@ fn zones_stand_above_the_transport() {
     assert!(z.dock.y + z.dock.h <= 800.0 && z.trivia.y + z.trivia.h <= 800.0);
     assert_eq!(z.trivia.x + z.trivia.w, SCR_W - MARGIN_X);
 }
+
+#[test]
+fn loading_gives_up_after_the_timeout_and_stops_asking() {
+    let mut m = Model::new(false);
+    m.tick(input(0));
+    assert!(m.tick(input(DELAY_MS)).is_some());
+    assert!(m.tick(input(DELAY_MS + LOAD_TIMEOUT_MS - 1)).is_none());
+    assert_eq!(m.view(), View::Loading);
+    assert!(m.timers_pending(DELAY_MS + LOAD_TIMEOUT_MS));
+    assert!(m.tick(input(DELAY_MS + LOAD_TIMEOUT_MS)).is_none());
+    assert_eq!(m.view(), View::None);
+    let late = Scene { phase: Phase::Ready, faces: vec![], cast: vec![], trivia: vec![] };
+    m.deliver("42", 61_000, Ok(late), DELAY_MS + LOAD_TIMEOUT_MS + 1);
+    assert_eq!(m.view(), View::None, "a late reply is dropped");
+    assert!(m.tick(input(DELAY_MS + 3 * LOAD_TIMEOUT_MS)).is_none());
+}

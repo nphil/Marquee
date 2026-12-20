@@ -2456,6 +2456,7 @@ pub(crate) unsafe fn construct(
     // accepts them; a busy native transition cannot silently consume the test operation.
     let pause_script: Option<(u32, Option<u32>, Option<u32>)> = None;
     let pause_resume_at: Option<u32> = None;
+    let mray_keys: Option<(u32, u8)> = None;
     let prev_us = 0u64;
     // Home data refresh, armed on every player exit (Stop/BACK/EOS): the hubs are refetched once
     // the stop report has settled (`route::timeline_stop_landed`), so the `stopped` timeline POST
@@ -2600,6 +2601,7 @@ pub(crate) unsafe fn construct(
             pause_tried,
             pause_script,
             pause_resume_at,
+            mray_keys,
             dev: crate::dev::scenarios::DevFlags {
                 detail_osc,
                 home_osc,

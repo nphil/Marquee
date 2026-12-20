@@ -4222,6 +4222,7 @@ mod lifecycle_regression_tests {
                 pause_tried: Default::default(),
                 pause_script: Default::default(),
                 pause_resume_at: Default::default(),
+                mray_keys: Default::default(),
                 push_bench: Default::default(),
                 modal_bench: Default::default(),
                 deep_bench: Default::default(),

@@ -22,6 +22,8 @@ use plx_ui::Rect;
 pub const DELAY_MS: u32 = 1000;
 /// Re-ask period while the service says `loading`.
 pub const POLL_MS: u32 = 1000;
+/// The loading pill gives up after this long without a scene; the pause screen is then left as it was.
+pub const LOAD_TIMEOUT_MS: u32 = 4000;
 /// The key-hint chip fades this long after the last key.
 pub const HINT_MS: u32 = 6000;
 /// Scenes within one bucket of the same title share a cache entry.
@@ -368,6 +370,7 @@ pub struct Model {
     cache: Cache,
     load: Load,
     paused_at: u32,
+    loading_since: u32,
     key: Option<(String, u64)>,
     scene: Option<Scene>,
     view: View,
@@ -390,6 +393,7 @@ impl Model {
             cache: Cache::default(),
             load: Load::Idle,
             paused_at: 0,
+            loading_since: 0,
             key: None,
             scene: None,
             view: View::None,
@@ -496,6 +500,7 @@ impl Model {
                 self.adopt(s, i.now);
             } else {
                 self.view = View::Loading;
+                self.loading_since = i.now;
                 self.load = Load::Inflight;
                 ask = Some(Ask { rk: i.rk.to_owned(), position_ms: i.position_ms });
             }
@@ -505,6 +510,11 @@ impl Model {
                 self.load = Load::Inflight;
                 ask = Some(Ask { rk: i.rk.to_owned(), position_ms: i.position_ms });
             }
+        }
+        if self.view == View::Loading && i.now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS {
+            self.view = View::None;
+            self.load = Load::Done;
+            ask = None;
         }
         let want = self.view != View::None && !self.hidden && i.shown;
         self.motion.aim(want, i.now);
@@ -542,6 +552,9 @@ impl Model {
         self.load == Load::Inflight
     }
     pub fn timers_pending(&self, now: u32) -> bool {
+        if self.view == View::Loading && now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS {
+            return true;
+        }
         match self.load {
             Load::Waiting => now.saturating_sub(self.paused_at) >= DELAY_MS,
             Load::Polling(at) => now >= at,

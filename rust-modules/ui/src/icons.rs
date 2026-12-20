@@ -190,6 +190,16 @@ pub enum Icon {
     /// It negates by DRAINING to [`theme::RATING_MUTED`] rather than going hollow: a single fruit
     /// can carry an outline, but outlining every shape in a crowd is a tangle of strokes at 30px.
     Crowd,
+    /// A D-pad cross: the hint for moving between things.
+    Dpad,
+    /// A ringed dot: the hint for the OK button.
+    Select,
+    /// An eye struck through: hide what is drawn over the picture.
+    EyeSlash,
+    /// A light bulb: the mark of a trivia line.
+    Bulb,
+    /// A turn-back arrow: the hint for Back.
+    Undo,
     /// A filled star: the mark of a general audience score on a one-source line (IMDb's 7.8).
     /// Our own drawing, not the provider's logotype; the source is the glyph's job only where the
     /// line has no room for its name. One `<path>`, clockwise.
@@ -374,6 +384,11 @@ fn src(id: Icon) -> &'static str {
         Icon::TomatoCalyx => include_str!("../../../assets/icons/tomato-calyx.svg"),
         Icon::TomatoHollow => include_str!("../../../assets/icons/tomato-hollow.svg"),
         Icon::Crowd => include_str!("../../../assets/icons/crowd.svg"),
+        Icon::Dpad => include_str!("../../../assets/icons/dpad.svg"),
+        Icon::Select => include_str!("../../../assets/icons/select.svg"),
+        Icon::EyeSlash => include_str!("../../../assets/icons/eye-slash.svg"),
+        Icon::Bulb => include_str!("../../../assets/icons/bulb.svg"),
+        Icon::Undo => include_str!("../../../assets/icons/undo.svg"),
         Icon::ScoreStar => include_str!("../../../assets/icons/score-star.svg"),
         Icon::ScoreReel => include_str!("../../../assets/icons/score-reel.svg"),
         Icon::ScoreCritic => include_str!("../../../assets/icons/score-critic.svg"),

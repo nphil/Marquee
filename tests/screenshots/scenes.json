@@ -149,6 +149,15 @@
   ],
   "review_scenes": [
     {
+      "name": "mray-cast",
+      "state": "The pause screen with M-Ray on after OK on the Cast dock: the cast row open under the tags.",
+      "mray_link": true,
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020", "mraykeys": ""},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "expect_http": [{"path": "/v1/scene"}],
+      "outputs": [{"file": "mray-cast.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "mray-tags",
       "state": "The pause screen with M-Ray on: name tags beside the three faces of the frame, the Cast dock bottom-left and a trivia pill bottom-right.",
       "mray_link": true,

@@ -16,7 +16,7 @@ use plx_appkit::mray::{self as model, Dir, Focus, Input, Keyed, Model, View};
 use plx_plex::plex::mray::{MrayError, Person, Scene, Source};
 use plx_machine::machine::Measure;
 use plx_ui::consts::{MARGIN_Y, SCR_H, SCR_W};
-use plx_ui::widgets::{self, Art, CapFace, CapLook, CapMetrics, Spinner};
+use plx_ui::widgets::{self, Art, Spinner};
 use plx_ui::{theme, Env, Painter, Rect, View as _};
 
 use super::*;
@@ -350,25 +350,29 @@ fn draw_tag(p: Painter, m: &dyn Measure, r: Rect, person: &Person, sid: u16, foc
 
 fn dock_width(m: &dyn Measure, label: &CString, cast: &[Person]) -> f32 {
     let stack = 36.0 + 22.0 * (cast.len().min(3).saturating_sub(1)) as f32;
+    let people = 28.0 + 12.0;
     let more = cast.len().saturating_sub(3);
     let more_w = if more > 0 { 12.0 + m.width_str(&format!("+{more}"), theme::size::CAPTION, false) } else { 0.0 };
-    20.0 + stack + 14.0 + m.width(label, theme::size::BODY, true) + more_w + 24.0
+    20.0 + people + m.width(label, theme::size::BODY, true) + 14.0 + stack + more_w + 24.0
 }
 
 fn draw_dock(p: Painter, m: &dyn Measure, r: Rect, label: &CString, cast: &[Person], sid: u16, focus: f32) {
     let r = r.scaled(1.0 + 0.04 * focus).translate_y(-model::FOCUS_LIFT * focus);
     glass(p, r, r.h * 0.5, focus);
     let mut x = r.x + 20.0;
-    for (i, person) in cast.iter().take(3).enumerate() {
-        headshot(p, Rect::new(x + 22.0 * i as f32, r.cy() - 18.0, 36.0, 36.0), sid, person);
-    }
-    x += 36.0 + 22.0 * (cast.len().min(3).saturating_sub(1)) as f32 + 14.0;
+    plx_ui::icons::draw(p, plx_ui::icons::Icon::Crowd, Rect::new(x, r.cy() - 14.0, 28.0, 28.0), theme::TEXT_SECONDARY);
+    x += 28.0 + 12.0;
     p.text(label.as_ptr(), x, plx_gfx::text::text_vcenter_y(theme::size::BODY, 1, r.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 1);
+    let lw = m.width(label, theme::size::BODY, true);
+    let sx = x + lw + 14.0;
+    for (i, person) in cast.iter().take(3).enumerate() {
+        headshot(p, Rect::new(sx + 22.0 * i as f32, r.cy() - 18.0, 36.0, 36.0), sid, person);
+    }
     let more = cast.len().saturating_sub(3);
     if more > 0 {
-        let lw = m.width(label, theme::size::BODY, true);
         let s = cstr(&format!("+{more}"));
-        p.text(s.as_ptr(), x + lw + 12.0, plx_gfx::text::text_vcenter_y(theme::size::CAPTION, 0, r.cy()), theme::size::CAPTION, theme::TEXT_SECONDARY, 0, 0);
+        let ex = sx + 36.0 + 22.0 * (cast.len().min(3).saturating_sub(1)) as f32 + 12.0;
+        p.text(s.as_ptr(), ex, plx_gfx::text::text_vcenter_y(theme::size::CAPTION, 0, r.cy()), theme::size::CAPTION, theme::TEXT_SECONDARY, 0, 0);
     }
 }
 
@@ -434,7 +438,7 @@ fn draw_trivia(
     let r = r.scaled(1.0 + 0.04 * focus).translate_y(-model::FOCUS_LIFT * focus);
     glass(p, r, 36.0_f32.min(r.h * 0.5), focus);
     let bulb = Rect::new(r.x + 24.0, r.cy() - 14.0, 28.0, 28.0);
-    plx_ui::icons::draw(p, plx_ui::icons::Icon::Info, bulb, theme::TEXT_SECONDARY);
+    plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, theme::TEXT_SECONDARY);
     let x = bulb.x + 28.0 + 18.0;
     let sz = theme::size::CAPTION;
     match l2 {
@@ -466,45 +470,35 @@ fn draw_trivia(
 struct HintLayout {
     width: f32,
     word: CString,
-    labels: [CString; 3],
-    label_w: [f32; 3],
 }
 
-const CAP: CapLook = CapLook { ring: theme::TEXT_SECONDARY, label: theme::TEXT_PRIMARY, fill: None, metrics: CapMetrics::HINT };
+/// Glyph steps of the hint: move, then OK to a person, then Back to hide. No words, as the house style asks.
+const HINT_GLYPH: f32 = 32.0;
 
 fn hint_layout(m: &dyn Measure) -> HintLayout {
     let word = cstr("M-Ray");
-    let labels = [
-        cstr(&plx_platform::i18n::msg::mray_hint_move()),
-        cstr(&plx_platform::i18n::msg::mray_hint_open()),
-        cstr(&plx_platform::i18n::msg::mray_hint_hide()),
-    ];
     let sz = theme::size::CAPTION;
-    let label_w = [0, 1, 2].map(|i| m.width(&labels[i], sz, false));
-    let caps = widgets::key_cap_w_with(CapFace::Glyph(plx_ui::icons::Icon::ChevronLeft), CAP.metrics, m) * 2.0 + 6.0
-        + widgets::key_cap_w_with(CapFace::Label(c"OK"), CAP.metrics, m)
-        + widgets::key_cap_w_with(CapFace::Label(c"Back"), CAP.metrics, m);
-    let width = 24.0 + m.width(&word, sz, true) + 24.0 + caps + label_w.iter().sum::<f32>() + 3.0 * 10.0 + 2.0 * 22.0 + 24.0;
-    HintLayout { width, word, labels, label_w }
+    let width = 24.0 + m.width(&word, sz, true) + 24.0 + HINT_GLYPH + 26.0 + 2.0 * (HINT_GLYPH + 18.0 + HINT_GLYPH) + 26.0 + 24.0;
+    HintLayout { width, word }
 }
 
 fn draw_hint(p: Painter, m: &dyn Measure, r: Rect, h: &HintLayout) {
+    use plx_ui::icons::{draw, Icon};
     glass(p, r, r.h * 0.5, 0.0);
     let sz = theme::size::CAPTION;
     let cy = r.cy();
-    let ty = plx_gfx::text::text_vcenter_y(sz, 0, cy);
     let mut x = r.x + 24.0;
     p.text(h.word.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 1, cy), sz, theme::TEXT_PRIMARY, 0, 1);
     x += m.width(&h.word, sz, true) + 24.0;
-    x += widgets::key_cap_with(p, x, cy, CapFace::Glyph(plx_ui::icons::Icon::ChevronLeft), CAP, m) + 6.0;
-    x += widgets::key_cap_with(p, x, cy, CapFace::Glyph(plx_ui::icons::Icon::Chevron), CAP, m) + 10.0;
-    p.text(h.labels[0].as_ptr(), x, ty, sz, theme::TEXT_SECONDARY, 0, 0);
-    x += h.label_w[0] + 22.0;
-    x += widgets::key_cap_with(p, x, cy, CapFace::Label(c"OK"), CAP, m) + 10.0;
-    p.text(h.labels[1].as_ptr(), x, ty, sz, theme::TEXT_SECONDARY, 0, 0);
-    x += h.label_w[1] + 22.0;
-    x += widgets::key_cap_with(p, x, cy, CapFace::Label(c"Back"), CAP, m) + 10.0;
-    p.text(h.labels[2].as_ptr(), x, ty, sz, theme::TEXT_SECONDARY, 0, 0);
+    let g = |x: f32| Rect::new(x, cy - HINT_GLYPH * 0.5, HINT_GLYPH, HINT_GLYPH);
+    draw(p, Icon::Dpad, g(x), theme::TEXT_PRIMARY);
+    x += HINT_GLYPH + 26.0;
+    for (from, to) in [(Icon::Select, Icon::User), (Icon::Undo, Icon::EyeSlash)] {
+        draw(p, from, g(x), theme::TEXT_PRIMARY);
+        draw(p, Icon::Chevron, Rect::new(x + HINT_GLYPH + 2.0, cy - 9.0, 18.0, 18.0), theme::TEXT_SECONDARY);
+        draw(p, to, g(x + HINT_GLYPH + 18.0), theme::TEXT_PRIMARY);
+        x += 2.0 * HINT_GLYPH + 18.0 + 26.0;
+    }
 }
 
 #[cfg(test)]

@@ -38,10 +38,13 @@ class MrayFixture:
         self.asked = set()
         self.calls = []  # (path, query) of every call, for the harness
 
-    @staticmethod
-    def _person(c, host):
+    headshots = []  # people thumb paths on the demo PMS, set by mock_pms before each call
+
+    def _person(self, c, host):
+        shots = self.headshots
+        path = shots[(c[3] - 1) % len(shots)] if shots else f"/library/metadata/people/{c[3]}/thumb/1"
         return {"tmdb_person_id": c[0], "name": c[1], "character": c[2],
-                "headshot_url": f"http://{host}/library/metadata/people/{c[3]}/thumb/1"}
+                "headshot_url": f"http://{host}{path}"}
 
     def status(self):
         return {"ok": True, "version": "0.1.0", "enabled": self.enabled, "scan": {"state": "idle"},
