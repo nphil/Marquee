@@ -1252,6 +1252,152 @@ fn fail_engine_for_good() {
     super::engine::arm_failed_engine_release();
 }
 
+/// Someone else is taking the Engine down: release the restart's flight and say why.
+pub(super) fn cancel_stream_restart(pa: &mut super::adapter::PlayerAdapter, why: &str) {
+    let (ticket, pending) = pa.stream_restart().cancel();
+    if let Some(ticket) = ticket {
+        crate::route::drop_restart_flight(ticket);
+    }
+    if pending {
+        super::log(&format!("restart cancelled ({why})"));
+    }
+}
+
+/// A stream lost mid-film (`stream_restart`): observe, step the machine, carry its step
+/// out. `true` when the tick is over (the Engine was replaced, or has failed).
+fn drive_stream_restart(
+    ps: &mut crate::route::PlaybackSession,
+    pa: &mut super::adapter::PlayerAdapter,
+    now: u32,
+) -> bool {
+    use super::stream_restart::{Act, Flight, Note, Observation};
+    let playback = crate::route::playback_trace_generation();
+    let picture = SHARED.frames.load(Relaxed) > 0;
+    let lost = SHARED.stream_read_lost.load(Acquire);
+    let restart = pa.stream_restart();
+    if !lost && !restart.engaged() {
+        restart.watch(playback, picture);
+        return false;
+    }
+    let ticket = restart.ticket();
+    let Some(eng) = pa.engine() else { return false };
+    let base = SHARED.disp_base.load(Relaxed);
+    let tail = |ns: &std::sync::atomic::AtomicI64| Some(ns.load(Relaxed)).filter(|ns| *ns >= 0).map(|ns| ns + base);
+    let video_empty = eng.pending_video.is_none()
+        && eng.aq_video.as_deref().is_none_or(|q| {
+            crate::aq::aq_bytes(q as *const crate::aq::AuQueue as *mut crate::aq::AuQueue) == 0
+        });
+    let can_act = eng.stage >= Stage::Playing && !(eng.flushed && eng.rebase_pending);
+    let direct = !crate::route::is_transcoding(ps);
+    let requested = Some(TX.seek_to_ns.load(Relaxed)).filter(|t| *t >= 0);
+    // A seek no running demuxer will serve: a direct play's went with its read, and an Engine that
+    // is not up is about to be replaced by a reload that would drop the request.
+    let restart = pa.stream_restart();
+    let seek_ns = match requested {
+        Some(t) if direct || !can_act => Some(t),
+        None if lost && !restart.pending() && SHARED.seeking.load(Relaxed) => Some(SHARED.seek_display_ns.load(Relaxed)),
+        _ => None,
+    }
+    .filter(|_| !restart.opening() && (lost || restart.pending()));
+    let action = if requested.is_some() && seek_ns.is_none() && can_act {
+        Some("seek")
+    } else if can_act && crate::route::user_intent_pending() {
+        Some("track or quality change")
+    } else if ticket.is_none() && crate::route::flight_outstanding() {
+        Some("another rebuild")
+    } else {
+        None
+    };
+    let obs = Observation {
+        playback,
+        picture,
+        eligible: !crate::route::preview_request(ps) && !crate::route::original_recovery_pending(),
+        direct,
+        lost,
+        open_failed: !picture && !lost && (SHARED.demux_failed.load(Acquire) || SHARED.demux_io_failed.load(Acquire)),
+        paused: super::transport::viewer_paused(),
+        action,
+        seek_ns,
+        position_ns: SHARED.playpos_ns.load(Relaxed),
+        video_empty,
+        video_tail_ns: tail(&SHARED.hls_video_tail_ns),
+        audio_tail_ns: tail(&SHARED.hls_audio_tail_ns),
+        duration_ns: SHARED.duration_ns.load(Relaxed),
+        flight: match ticket.map(crate::route::restart_flight_status) {
+            Some(crate::route::RestartFlight::Prepared) => Flight::Prepared,
+            Some(crate::route::RestartFlight::Refused) => Flight::Refused,
+            Some(crate::route::RestartFlight::Gone) => Flight::Gone,
+            Some(crate::route::RestartFlight::Pending) | None => Flight::Pending,
+        },
+    };
+    let (act, note) = pa.stream_restart().step(now, obs);
+    // The restart owns that seek now.
+    if seek_ns.is_some() && pa.stream_restart().pending() {
+        TX.seek_to_ns.store(-1, Relaxed);
+        SHARED.rate_reload.store(false, Relaxed);
+    }
+    if let Some(note) = note {
+        let what = if direct { "direct play" } else { "conversion" };
+        super::log(&match note {
+            Note::Lost { queued_s, at_s } => {
+                let why = match SHARED.dg_transport_rc.load(Acquire) {
+                    _ if !lost => "the restarted stream did not open".to_string(),
+                    0 => "read failed".to_string(),
+                    rc => format!("curl_rc={rc}"),
+                };
+                format!("{what} lost ({why}), {queued_s} s queued, restart planned at {at_s} s")
+            }
+            Note::Moved { at_s } => format!("restart moved by a seek to {at_s} s"),
+            Note::Restarted { opened_ms, stopped_ms } => {
+                format!("{what} restarted: opened in {opened_ms} ms, picture stopped for {stopped_ms} ms")
+            }
+            Note::Cancelled(why) => format!("restart cancelled ({why})"),
+            Note::GaveUp { after_s } => format!("restart gave up after {after_s} s"),
+        });
+    }
+    match act {
+        Act::Nothing => false,
+        Act::Ask { at_ns } => {
+            match crate::route::dispatch_restart_rebase(ps, at_ns) {
+                Ok(ticket) => pa.stream_restart().asked(now, Some(ticket)),
+                Err(crate::route::SeekDispatch::Busy) => {}
+                Err(_) => pa.stream_restart().asked(now, None),
+            }
+            false
+        }
+        Act::Drop(ticket) => {
+            crate::route::drop_restart_flight(ticket);
+            false
+        }
+        Act::EndOfFilm => {
+            super::log("stream lost at the end of the film; ending normally");
+            SHARED.demux_io_failed.store(false, Release);
+            SHARED.stream_read_lost.store(false, Release);
+            false
+        }
+        Act::Reload { ticket, at_ns } => {
+            let outcome = match ticket {
+                Some(ticket) if !crate::route::install_restart_flight(ps, ticket) => {
+                    pa.stream_restart().failed(now);
+                    return false;
+                }
+                Some(_) => super::engine::reload_transcode(ps, pa, at_ns),
+                None => super::engine::reload_at(ps, pa, at_ns),
+            };
+            settle_reload(outcome, "stream restart");
+            true
+        }
+        Act::GiveUp(ticket) => {
+            if let Some(ticket) = ticket {
+                crate::route::drop_restart_flight(ticket);
+            }
+            // The failure branches below answer it, as a transport failure whichever attempt was up.
+            SHARED.demux_io_failed.store(true, Release);
+            false
+        }
+    }
+}
+
 /// What the viewer sees while a recovery flies: the connecting spinner the failed open left, not a
 /// frozen frame and not the failure read-out. Mirrors the ladder at the foot of [`pump`] for a
 /// stream that has decoded nothing.
@@ -1998,7 +2144,7 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
     // that replaces the session (`reload_*`) takes `pa` back, which the borrow checker only allows
     // where neither half is read afterwards — the "`eng` dangles after it, return immediately"
     // rule this function used to state in three comments and enforce by hand.
-    let (eng, mut mt) = pa.split();
+    let (eng, _) = pa.split();
     let mut eng = match eng {
         Some(e) => e,
         None => {
@@ -2091,7 +2237,16 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
         }
         return;
     }
-    if !eng.preview_abandon && native_audio_stall_fired(eng, now) {
+    // A stream lost mid-film is restarted, not failed: while one is owed, the source-failure
+    // branches below are not this Engine's answer.
+    if drive_stream_restart(ps, pa, now) {
+        return;
+    }
+    let restarting = pa.stream_restart().pending();
+    let restart_stopped = pa.stream_restart().picture_stopped();
+    let (again, mut mt) = reacquire_engine(pa);
+    eng = again;
+    if !restarting && !eng.preview_abandon && native_audio_stall_fired(eng, now) {
         // A trailer preview is direct-play only: its stall ends the preview, never the player's
         // read-out (as in the failure branches below).
         if crate::route::preview_request(ps) {
@@ -2113,7 +2268,7 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
         }
     }
     // A rejected Opus header means Load was never called and the sink cannot become ready.
-    if eng.opus_metadata_refused() && SHARED.demux_failed.load(Acquire) {
+    if !restarting && eng.opus_metadata_refused() && SHARED.demux_failed.load(Acquire) {
         if eng.defer_opus_metadata_failure() {
             return;
         }
@@ -2127,7 +2282,7 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
     // The source failed to open before the Opus header existed, so Load was never issued and the
     // sink never becomes ready: the ordinary failed-open ladder, ahead of the ctor wait. A cold
     // enhanced start owns its failure instead: the app retries it plain, without the enhancement.
-    if eng.opus_source_failed() && SHARED.demux_failed.load(Acquire) {
+    if !restarting && eng.opus_source_failed() && SHARED.demux_failed.load(Acquire) {
         if eng.defer_opus_source_failure() {
             return;
         }
@@ -2198,7 +2353,7 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
     // A worker may publish a more specific terminal code immediately before this generic Release
     // flag. Acquire is the matching hand-off; `error_now` can then report the transaction cause
     // instead of racing it into the generic producer bucket.
-    if SHARED.demux_io_failed.load(Acquire) {
+    if !restarting && SHARED.demux_io_failed.load(Acquire) {
         if crate::route::preview_request(ps) {
             finish_preview_open_failure(ps, pa);
             return;
@@ -2209,7 +2364,7 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
         }
         return;
     }
-    if SHARED.demux_failed.load(Acquire) && SHARED.frames.load(Relaxed) == 0 {
+    if !restarting && SHARED.demux_failed.load(Acquire) && SHARED.frames.load(Relaxed) == 0 {
         // A cold enhanced start owns this failure until its metadata worker publishes the result.
         if eng.defer_opus_metadata_failure() {
             return;
@@ -2996,7 +3151,7 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
         PlaybackState::Seeking
     } else if eng.stage == Stage::Loading {
         PlaybackState::Connecting
-    } else if SHARED.hls_rebuffering.load(Relaxed) {
+    } else if SHARED.hls_rebuffering.load(Relaxed) || (restart_stopped && !super::transport::viewer_paused()) {
         PlaybackState::Buffering
     } else if SHARED.frames.load(Relaxed) == 0 {
         // No picture yet. Work pending for one is Buffering; a paused player with nothing in
@@ -3119,6 +3274,7 @@ fn export_observation(ps: &crate::route::PlaybackSession, pa: &mut super::adapte
 fn stall_observation(ps: &crate::route::PlaybackSession, pa: &mut super::adapter::PlayerAdapter) -> super::stall_watch::Observation {
     use super::shared::PlaybackState;
     let playback = crate::route::playback_trace_generation();
+    let restarting = pa.stream_restart().pending();
     let (Some(eng), _) = pa.split() else {
         return super::stall_watch::Observation { playback, ..Default::default() };
     };
@@ -3138,7 +3294,8 @@ fn stall_observation(ps: &crate::route::PlaybackSession, pa: &mut super::adapter
         && !crate::route::preview_request(ps)
         && !crate::route::flight_outstanding()
         && !crate::route::original_recovery_pending()
-        && !super::claim_hold::active();
+        && !super::claim_hold::active()
+        && !restarting;
     super::stall_watch::Observation {
         playback,
         covered,
@@ -3700,6 +3857,201 @@ mod flight_tests {
             crate::ff::native_audio::reset();
             crate::route::reset_player_control_for_test(crate::route::idle_session_for_test());
         }
+    }
+
+    /// The demuxer's read just failed: a picture at 60 s, both lanes queued to `tail_s`.
+    fn lose_stream(rig: &mut Rig, tail_s: i64) {
+        SHARED.frames.store(1, Relaxed);
+        SHARED.hls_video_tail_ns.store(tail_s * 1_000_000_000, Relaxed);
+        SHARED.hls_audio_tail_ns.store(tail_s * 1_000_000_000, Relaxed);
+        SHARED.stream_read_lost.store(true, Release);
+        SHARED.demux_io_failed.store(true, Release);
+        let eng = rig.pa.engine().expect("engine");
+        eng.stage = Stage::Streaming;
+        crate::aq::aq_set_eof(crate::aq::queue_ptr(&mut eng.aq_video));
+        crate::aq::aq_set_eof(crate::aq::queue_ptr(&mut eng.aq_audio));
+    }
+
+    /// The playhead reaches the end of what was queued, at `tail_s`.
+    fn run_dry(rig: &mut Rig, tail_s: i64) {
+        let eng = rig.pa.engine().expect("engine");
+        eng.pending_video = None;
+        crate::aq::aq_clear(crate::aq::queue_ptr(&mut eng.aq_video));
+        SHARED.playpos_ns.store(tail_s * 1_000_000_000, Relaxed);
+    }
+
+    fn assert_nothing_ended() {
+        assert!(!SHARED.ended.load(Relaxed), "a lost stream is never the film's end (no scrobble, no Up Next)");
+    }
+
+    #[test]
+    fn a_lost_conversion_plays_its_queue_out_and_reloads_once_at_the_end_of_it() {
+        let mut rig = Rig::new(0);
+        let lane = crate::aq::queue_ptr(&mut rig.pa.engine().expect("engine").aq_video);
+        let au = [0u8; 16];
+        crate::aq::aq_push(lane, au.as_ptr(), au.len() as _, 100_000_000_000, 1, 1);
+        lose_stream(&mut rig, 100);
+        for _ in 0..5 {
+            rig.frame();
+        }
+        assert_eq!(rig.flight.decisions(), 0, "40 s are queued: no session yet");
+        assert!(!rig.pa.engine().expect("engine").eos_pushed);
+        assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+
+        SHARED.playpos_ns.store(93_000_000_000, Relaxed);
+        rig.frames_until("the new session", |r| r.flight.answered() > 0);
+        rig.frame();
+        assert_eq!(crate::route::transcode_session(&rig.ps), "rig-1", "held until the queue runs out");
+
+        run_dry(&mut rig, 100);
+        rig.frames_until("the reload", |_| SHARED.disp_base.load(Relaxed) == 100_000_000_000);
+        assert_eq!(rig.flight.decisions(), 1);
+        assert_ne!(crate::route::transcode_session(&rig.ps), "rig-1");
+        rig.flight.wait_for("the lost session's stop", |f| f.stopped().iter().any(|s| s == "rig-1"));
+        assert_nothing_ended();
+    }
+
+    /// One queued video AU, so the lane reads as not yet played out.
+    fn queue_an_au(rig: &mut Rig) {
+        let lane = crate::aq::queue_ptr(&mut rig.pa.engine().expect("engine").aq_video);
+        let au = [0u8; 16];
+        crate::aq::aq_push(lane, au.as_ptr(), au.len() as _, 100_000_000_000, 1, 1);
+    }
+
+    fn reloads() -> std::sync::MutexGuard<'static, Vec<i64>> {
+        super::super::engine::RELOAD_AT_LOG.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn a_lost_direct_play_plays_its_queue_out_and_reloads_its_file_where_it_ends() {
+        let mut rig = Rig::direct(0);
+        reloads().clear();
+        queue_an_au(&mut rig);
+        lose_stream(&mut rig, 100);
+        for _ in 0..80 {
+            rig.now += 100;
+            rig.frame();
+        }
+        assert!(reloads().is_empty(), "40 s are queued");
+        assert!(!rig.pa.engine().expect("engine").eos_pushed);
+        assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+
+        run_dry(&mut rig, 100);
+        rig.frame();
+        assert_eq!(*reloads(), [100_000_000_000]);
+        assert_eq!(rig.flight.decisions(), 0, "a direct play needs no server session");
+        assert_nothing_ended();
+    }
+
+    #[test]
+    fn a_seek_in_a_lost_direct_play_opens_the_file_at_the_target() {
+        let mut rig = Rig::direct(0);
+        reloads().clear();
+        queue_an_au(&mut rig);
+        lose_stream(&mut rig, 100);
+        rig.frame();
+        crate::player::request_seek(SEEK_TARGET_NS);
+        rig.frame();
+        rig.frame();
+        assert_eq!(*reloads(), [SEEK_TARGET_NS]);
+        assert_nothing_ended();
+    }
+
+    #[test]
+    fn a_pause_holds_the_restart_until_play() {
+        let mut rig = Rig::new(0);
+        lose_stream(&mut rig, 60);
+        TX.paused.store(true, Release);
+        for _ in 0..80 {
+            rig.now += 1_000;
+            rig.frame();
+        }
+        assert_eq!(rig.flight.decisions(), 0, "nothing opens while the viewer is paused");
+        assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+        TX.paused.store(false, Release);
+        rig.frames_until("the reload", |_| SHARED.disp_base.load(Relaxed) == 60_000_000_000);
+        assert_nothing_ended();
+    }
+
+    /// An empty queue, the new session asked for and its answer held: what a viewer action meets.
+    fn a_restart_in_flight() -> Rig {
+        let mut rig = Rig::new(0);
+        lose_stream(&mut rig, 60);
+        rig.flight.hold_answers();
+        rig.frames_until("the restart's request", |r| r.flight.decisions() > 0);
+        assert!(crate::route::flight_outstanding());
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Buffering);
+        rig
+    }
+
+    #[test]
+    fn a_seek_cancels_a_pending_restart_and_both_sessions_are_stopped() {
+        let mut rig = a_restart_in_flight();
+        crate::player::request_seek(SEEK_TARGET_NS);
+        rig.frame();
+        rig.flight.release_answers();
+        rig.frames_until("the seek's reload", |_| SHARED.disp_base.load(Relaxed) == SEEK_TARGET_NS);
+        rig.frame();
+        let current = crate::route::transcode_session(&rig.ps);
+        rig.flight.wait_for("the lost and the cancelled sessions' stops", |f| f.stopped().len() >= 2);
+        assert!(rig.flight.stopped().iter().any(|s| s == "rig-1"));
+        assert!(!rig.flight.stopped().contains(&current));
+        assert_nothing_ended();
+    }
+
+    #[test]
+    fn back_cancels_a_pending_restart_and_both_sessions_are_stopped() {
+        let mut rig = a_restart_in_flight();
+        crate::player::stop_bufferfeed(&mut rig.ps, &mut rig.pa);
+        assert!(!crate::route::flight_outstanding());
+        rig.flight.release_answers();
+        rig.flight.wait_for("the answer", |f| f.answered() > 0);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while rig.flight.stopped().len() < 2 {
+            assert!(std::time::Instant::now() < deadline, "stopped: {:?}", rig.flight.stopped());
+            std::thread::sleep(Duration::from_millis(2));
+            rig.frame();
+        }
+        assert!(rig.flight.stopped().iter().any(|s| s == "rig-1"));
+    }
+
+    #[test]
+    fn a_restart_that_never_gets_a_session_ends_on_the_error_screen_after_its_budget() {
+        let mut rig = Rig::new(0);
+        rig.flight.refuse_decisions(usize::MAX);
+        lose_stream(&mut rig, 60);
+        rig.frames_until("the first refusal", |r| r.flight.answered() > 0);
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Buffering);
+        let started = rig.now;
+        while crate::player::state(&rig.ps) != crate::player::PlaybackState::Error {
+            assert!(rig.now - started < 40_000, "no error screen after the budget");
+            rig.now += 250;
+            rig.frame();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(rig.now - started >= 29_000, "the budget was cut short");
+        let asked = rig.flight.decisions();
+        assert!((2..=10).contains(&asked), "waits between attempts: {asked}");
+        for _ in 0..20 {
+            rig.now += 1_000;
+            rig.frame();
+        }
+        assert_eq!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
+        assert_eq!(rig.flight.decisions(), asked, "nothing is asked after giving up");
+        assert_nothing_ended();
+    }
+
+    #[test]
+    fn a_loss_at_the_films_end_is_a_normal_end() {
+        let mut rig = Rig::new(0);
+        SHARED.duration_ns.store(60_500_000_000, Relaxed);
+        lose_stream(&mut rig, 60);
+        for _ in 0..3 {
+            rig.frame();
+        }
+        assert!(rig.pa.engine().expect("engine").eos_pushed);
+        assert!(SHARED.ended.load(Relaxed));
+        assert_eq!(rig.flight.decisions(), 0);
     }
 
     /// A seek tap on a transcode hands the PMS half to a worker: the frame returns without waiting

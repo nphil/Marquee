@@ -94,6 +94,10 @@ and seeks by time via `av_seek_frame` (libavformat's own Cues index).
   made or was refused (`export_epoch`, `export_refused`), reopens quietly at the playhead the way a
   stall restart does; a refusal is retried once per playback. No signal inside the app says "frames
   shown but no video signal" (that is the TV's capture service), so the freeze watch does not guess.
+- `stream_restart.rs` — the pure machine for a read that fails mid-film (`Shared::stream_read_lost`,
+  set by `ff` only after a picture): `pump::drive_stream_restart` observes, steps it and carries the
+  step out, and while a restart is owed the pump's source-failure branches and the stall watch are
+  off. Teardown cancels it (`cancel_stream_restart`).
 - **A starved progressive stream is HELD and reads Buffering, like a starved HLS one**
   (`pump::maybe_begin_rebuffer`, `clock_debt.rs`): direct play and remux at Quality=Original, and a
   fixed quality's progressive re-encode (`route::takes_progressive_hold`). None has rungs to drop,

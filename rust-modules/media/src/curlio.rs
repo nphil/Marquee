@@ -224,6 +224,7 @@ const CURLOPT_WRITEDATA: c_int = 10001;
 const CURLOPT_URL: c_int = 10002;
 const CURLOPT_RANGE: c_int = 10007;
 const CURLOPT_WRITEFUNCTION: c_int = 20011;
+const CURLOPT_SOCKOPTFUNCTION: c_int = 20148;
 const CURLOPT_LOW_SPEED_LIMIT: c_int = 19;
 const CURLOPT_LOW_SPEED_TIME: c_int = 20;
 const CURLOPT_HEADERDATA: c_int = 10029;
@@ -1450,6 +1451,9 @@ impl CurlSource {
             plx_net::net::curl_easy_setopt_long(easy, CURLOPT_LOW_SPEED_TIME, LOW_SPEED_TIME_S);
             plx_net::net::curl_easy_setopt_long(easy, CURLOPT_NOPROGRESS, 1);
             plx_net::net::curl_easy_setopt_long(easy, CURLOPT_TCP_NODELAY, 1);
+            if plx_net::stream::thread_keepalive() {
+                plx_net::net::curl_easy_setopt_ptr(easy, CURLOPT_SOCKOPTFUNCTION, keepalive_cb as *const c_void);
+            }
             plx_net::net::curl_easy_setopt_long(easy, CURLOPT_BUFFERSIZE, 65536);
             // A connection libcurl could hand this request is still delivering a cancelled HTTP/2
             // stream's queued bytes (`left_backlog`, `ConnLedger`): dial past it, logged once per
@@ -2556,6 +2560,13 @@ unsafe fn msg_result(m: *const CURLMsg) -> c_int {
     std::ptr::read_unaligned(p)
 }
 
+/// `CURLOPT_SOCKOPTFUNCTION` for a thread that asked for keepalive: each new socket, before it
+/// connects.
+extern "C" fn keepalive_cb(_: *mut c_void, fd: c_int, _purpose: c_int) -> c_int {
+    plx_net::stream::keep_alive(fd);
+    0
+}
+
 /// `CURLOPT_WRITEFUNCTION`: append body bytes for [`CurlSource::read`] to hand out.
 extern "C" fn write_cb(ptr: *mut c_char, size: usize, nmemb: usize, ud: *mut c_void) -> usize {
     let n = size.saturating_mul(nmemb);
@@ -3521,6 +3532,58 @@ mod tests {
                 assert!(!is_busy(&mut src, &dead), "a refused connect left a busy connection");
             });
         });
+    }
+
+    /// `(SO_KEEPALIVE, TCP_KEEPIDLE)` of this process's sockets connected to `port`.
+    #[cfg(target_os = "linux")]
+    fn keepalive_towards(port: u16) -> Vec<(c_int, c_int)> {
+        let option = |fd, level, name| {
+            let mut value: c_int = 0;
+            let mut len = std::mem::size_of::<c_int>() as libc::socklen_t;
+            unsafe { libc::getsockopt(fd, level, name, &mut value as *mut c_int as *mut c_void, &mut len) };
+            value
+        };
+        (0..4096)
+            .filter(|&fd| {
+                let mut peer: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+                let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+                let rc = unsafe { libc::getpeername(fd, &mut peer as *mut libc::sockaddr_in as *mut libc::sockaddr, &mut len) };
+                rc == 0 && c_int::from(peer.sin_family) == libc::AF_INET && u16::from_be(peer.sin_port) == port
+            })
+            .map(|fd| {
+                let on = option(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE);
+                (on, option(fd, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE))
+            })
+            .collect()
+    }
+
+    /// Both transports, through a real connection each: keepalive only on a thread that asked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_connection_uses_keepalive_only_when_its_thread_asks() {
+        let Some(_gate) = curl_gate() else { return };
+        for asked in [false, true] {
+            plx_net::stream::set_thread_keepalive(asked);
+            let probed = |sockets: Vec<(c_int, c_int)>| {
+                assert_eq!(sockets.len(), 1, "{sockets:?}");
+                assert_eq!(sockets[0].0, c_int::from(asked));
+                assert_eq!(sockets[0].1 == 2, asked, "idle {} s", sockets[0].1);
+            };
+            with_server(RangeMode::Honour, |port, _, _| {
+                let url = format!("http://127.0.0.1:{port}/f.mkv");
+                let mut src = CurlSource::open(&url, 0).expect("open");
+                assert_eq!(read_all(&mut src), BODY);
+                probed(keepalive_towards(port));
+            });
+            with_server(RangeMode::Honour, |port, _, _| {
+                let mut hs = plx_net::stream::http_stream_boxed();
+                let opened = plx_net::stream::http_open(&mut *hs, c"127.0.0.1".as_ptr(), c_int::from(port), c"/f.mkv".as_ptr(), std::ptr::null(), "GET");
+                assert_eq!(opened, 0);
+                probed(keepalive_towards(port));
+                plx_net::stream::http_close(&mut *hs);
+            });
+        }
+        plx_net::stream::set_thread_keepalive(false);
     }
 
     /// The other half, through real libcurl: an unfinished HTTP/1.1 transfer leaves no busy

@@ -17,14 +17,14 @@ use std::time::{Duration, Instant};
 
 /// The wait unit. A budget carries its own ([`HealBudget::ticking`]) so a test can drive a real
 /// source through the whole schedule without waiting it out.
-const TICK: Duration = Duration::from_millis(500);
+pub(crate) const TICK: Duration = Duration::from_millis(500);
 
 /// Ticks waited before each attempt at one byte: the first is immediate. 51 ticks, 25.5 s.
-pub(super) const WAITS: [u32; 9] = [0, 1, 2, 4, 6, 8, 10, 10, 10];
+pub(crate) const WAITS: [u32; 9] = [0, 1, 2, 4, 6, 8, 10, 10, 10];
 
 /// No attempt starts after this much time since the first failure, whatever its own duration
 /// (a dial can take its whole 15 s connect timeout).
-const WALL: Duration = Duration::from_secs(30);
+pub(crate) const WALL: Duration = Duration::from_secs(30);
 
 /// Reopens spent at one byte of a cut body, across calls: libavformat retries a failed read with a
 /// fresh call, so a budget per call let a cut no reopen crosses be reopened round after round and

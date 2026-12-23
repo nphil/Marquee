@@ -21,7 +21,7 @@ mod track_memory;
 
 pub use decision::*;
 pub use flight::{
-    discard_stale_flight_landing, engineless_flight_outstanding, flight_is_current, flight_outstanding, recovery_flight_offset_ns, recovery_flight_outstanding, resume_flight_outstanding, retire_superseded_encoder, take_ready_flight,
+    discard_stale_flight_landing, drop_restart_flight, engineless_flight_outstanding, install_restart_flight, restart_flight_status, RestartFlight, flight_is_current, flight_outstanding, recovery_flight_offset_ns, recovery_flight_outstanding, resume_flight_outstanding, retire_superseded_encoder, take_ready_flight,
     take_ready_recovery_flight, ReadyFlight, RecoveryLanding, RecoveryVerdict, SeekVerdict,
 };
 pub use plan::*;

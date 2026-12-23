@@ -2403,6 +2403,7 @@ fn start_bufferfeed_inner(
         let path = su.path;
         log(&stream_open_log_line(&su.origin.log_form(), &path));
         let origin = su.origin;
+        let keepalive = crate::ff::wants_keepalive(crate::route::is_transcoding(ps), origin.host());
         // Two-lane feed: the demuxer routes es=1 video to aq_video and es=2 audio to
         // aq_audio, each with its own cap + feeder.
         let mut qv = crate::aq::aq_new(AQ_VIDEO_BYTES);
@@ -2431,6 +2432,7 @@ fn start_bufferfeed_inner(
             // A clock-only reader (a sidecar) reads no subtitle: the demuxer keeps what it enumerates.
             SHARED.side_subs_owner.store(side_target.as_ref().is_some_and(|t| !t.clock_only()), Ordering::Release);
             stream_th = plx_base::task::spawn_off_frame_keeping("demux", move |off| {
+                plx_net::stream::set_thread_keepalive(keepalive);
                 crate::ff::demux(off, origin, path, acodec, abr, auto_original, aqp, aqap, hsp, opus_tx)
             });
             if stream_th.is_none() {
@@ -2978,6 +2980,7 @@ pub fn stop_for_replacement(ps: &mut crate::route::PlaybackSession, pa: &mut sup
 /// don't scrobble "stopped". This makes the foreground restore a clean same-item reload
 /// (begin_resume + start_bufferfeed), the known-good path, instead of resurrecting a stopped session.
 pub fn suspend_bufferfeed(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::PlayerAdapter) {
+    super::pump::cancel_stream_restart(pa, "app in background");
     teardown(ps, pa, true);
 }
 
@@ -3037,6 +3040,7 @@ pub(super) fn release_server_stopped_engine(
     ps: &mut crate::route::PlaybackSession,
     pa: &mut super::adapter::PlayerAdapter,
 ) {
+    super::pump::cancel_stream_restart(pa, "server stopped");
     if pa.is_live() || SHARED.start_queued.load(Ordering::Relaxed) {
         teardown(ps, pa, true);
     }
@@ -3054,6 +3058,7 @@ pub fn suspend_bufferfeed_if_attempt(
         .map(|engine| engine.route_start == attempt)
         .unwrap_or(false);
     if owns_attempt {
+        super::pump::cancel_stream_restart(pa, "app in background");
         teardown(ps, pa, true);
     }
     owns_attempt
@@ -3116,6 +3121,9 @@ pub(super) fn preview_join_pending(eng: &Engine) -> bool {
 /// the "stopped" timeline scrobble, the server transcode stop, and the URL clear.
 fn teardown(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::PlayerAdapter, for_reload: bool) {
     FAILED_ENGINE_RELEASE_ARMED.store(false, Ordering::Release);
+    if !for_reload {
+        super::pump::cancel_stream_restart(pa, "stopped");
+    }
     // A URI-mode probe session (dev trigger `plxnative-uriprobe`) ends with the playback it stands
     // in for, whatever ended it (Back, an app switch, the next Play): its machine settles a start
     // still pending and requests unload/close; the adapter retains its window until release. It owns no Engine, so the
@@ -4413,7 +4421,9 @@ fn feed_stream(mt: &MainThread, eng: &mut Engine) {
                 // true EOF (producer done + video lane drained): signal end-of-stream ONCE so the
                 // pipeline drains its last frames instead of hanging on them (Kodi keys EOS to the
                 // video drain). Keyed on the video lane only.
-                if eof != 0 && !eng.eos_pushed && eng.stage >= Stage::Streaming {
+                if eof != 0 && !eng.eos_pushed && eng.stage >= Stage::Streaming
+                    && !SHARED.stream_read_lost.load(Ordering::Acquire)
+                {
                     unsafe { sink().push_eos(mt) };
                     eng.eos_pushed = true;
                     log("EOS pushed at true EOF");
