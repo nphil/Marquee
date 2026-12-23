@@ -2,12 +2,24 @@
 
 ## Unreleased
 
+## 0.21.0
+
 - M-Ray's pause screen, reworked. Name tags sit on the faces at the right spot whatever the picture mode, are placed together so each one reads as its own, and use the same grey glass as the transport's buttons. Without tags (cartoons, no faces found, or M-Ray unreachable) only people named in the subtitles stand beside the Cast dock with their names; the dock counts just the people not already on screen, and the row of circles opens only from it. Only one button looks selected at a time, the key hint shows how many times to press Up, and films Plex converts while copying the picture are now matched to the exact paused frame. OK keeps resuming until Up moves into M-Ray. M-Ray now keeps asking for up to 45 seconds instead of giving up after 4, works with the pointer, stays clear of subtitles, shows trivia in full, and opens Plex's person page where Requests is not set up. Each film or episode is also announced to the service a few seconds in, so the first pause is quicker.
+- A film that Plex converts while copying the picture (dialogue boost does this) now carries on without reloading or pausing after a lost connection, when the new one comes up before the loaded part runs out. Other films, and a join that fails, play out what is loaded and pick up where it ends, as before. After such a loss, a film above 60 Mbit/s moves back to Wi-Fi once Wi-Fi has been steady for 30 seconds.
+
+## 0.20.3
+
+- A network failure in the middle of a film no longer shows an error screen: what is already loaded plays out and playback picks up where it ends, after a short pause at most. The error screen appears only when the server stays out of reach for about 30 seconds after the picture has stopped. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
+
+## 0.20.2
+
+- Unplugging a network cable, or a restart of LumaTV's helper, no longer ends a film that Multi Link was carrying.
+- While Wi-Fi or a USB adapter can carry a film by itself, Multi Link now leaves the wired port free for game streaming and the remotes, and no longer switches to it just because the queues are full.
+
+## 0.20.1
+
 - With LumaTV's Multi Link, each extra connection now stays on the network link it is meant for, so the wired port and Wi-Fi really back each other up and playback over both is faster.
 - A film from a server on the home network that stops arriving (a Wi-Fi hang, for example) is now picked up again after about 3 seconds instead of 15 to 30.
-- Unplugging a network cable, or a restart of LumaTV's helper, no longer ends a film that Multi Link was carrying.
-- A network failure in the middle of a film no longer shows an error screen: playback picks up by itself. A film that Plex converts while copying the picture (dialogue boost does this) now carries on without reloading or pausing when the new connection comes up before the loaded part runs out, and moves back to Wi-Fi once Wi-Fi has been steady for 30 seconds. Other films play out what is loaded and pick up where it ends, after a short pause at most. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
-- While Wi-Fi or a USB adapter can carry a film by itself, Multi Link now leaves the wired port free for game streaming and the remotes, and no longer switches to it just because the queues are full.
 
 ## 0.20.0
 
