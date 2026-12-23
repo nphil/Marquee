@@ -50,16 +50,36 @@ that is only silent is left alone.
 ## A stream that fails during playback
 
 When a read fails for good after the film has shown a picture, on any server, conversion or file,
-there is no error, end of stream, scrobble or Up Next: the queued media plays out and playback
-restarts where it ends (`player/stream_restart.rs`). A conversion opens a new server session with
-the same tracks once less than 8 s is queued, and reloads onto it when the queue runs out; a file
-is reloaded then. A picture that stops for 3 s with film still queued restarts where it stopped.
-Nothing opens while the viewer is paused. Attempts wait as reconnects do, and
-after 30 s of stopped picture the usual error screen shows. A seek, track or quality change, stop,
-app switch or new title takes over from a pending restart. A read that fails before the first
-picture goes through the failed-open recovery, and a queue that already reaches the end of the
-film ends normally. The event log has one line each for the loss, the restart, a cancellation and
-giving up.
+there is no error, end of stream, scrobble or Up Next, and playback carries on by itself
+(`player/stream_restart.rs`).
+
+**A conversion that copies the video** (progressive, at 1x) is spliced: a new server session with
+the same tracks is asked for at once, a few seconds before the queued media ends, and read into the
+running queues while the picture keeps playing. Nothing reloads, and position, duration, tracks,
+chapters, the timeline report, Up Next, the sleep timer and the statistics do not change
+(`player/splice.rs`). Two such sessions of one file carry byte-identical video, so the join is found
+by content: the new session is read past what is queued until its last 48 video frames equal the
+queued ones by size and hash, their timestamps give the difference between the two sessions' clocks,
+and audio already queued is dropped. A queue that runs dry meanwhile holds the picture until the
+join. Subtitle cues keep their store; the new session's attached fonts are not loaded again.
+
+**Anything else, and a splice that fails** (different codecs or tracks, a re-encoded video, no match
+in 2400 frames, another loss), plays out what is queued and reloads where it ends. A conversion
+that cannot be spliced opens its new session once less than 8 s is queued and reloads onto it when
+the queue runs out; a file is reloaded then. A picture that stops for 3 s with film still queued
+restarts where it stopped.
+
+**The way back to Wi-Fi.** A playback that was restarted while its connection was not on Wi-Fi
+splices onto Wi-Fi once the route to the server has been Wi-Fi for 30 s and at least 20 s of film is
+queued. It is tried once per loss and never reloads: if it cannot splice, playback stays where it
+is. A film that never lost its stream is not touched.
+
+Nothing opens while the viewer is paused. Attempts wait as reconnects do, and after 30 s of stopped
+picture the usual error screen shows. A seek, track or quality change, stop, app switch or new title
+takes over from a pending restart or splice, and the session it asked for is stopped. A read that
+fails before the first picture goes through the failed-open recovery, and a queue that already
+reaches the end of the film ends normally. The event log has one line each for the loss, the splice
+or restart, a cancellation and giving up.
 
 ## Proof
 

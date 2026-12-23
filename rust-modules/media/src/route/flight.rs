@@ -342,6 +342,12 @@ pub fn install_restart_flight(ps: &mut PlaybackSession, ticket: RouteStartTransa
     matches!(install_seek_landing(ps, ticket, landing.result, false), SeekVerdict::Install(_))
 }
 
+/// [`install_restart_flight`] for a splice: the running Engine reads the new session into its own
+/// queues, so the start transaction is settled here.
+pub fn install_spliced_flight(ps: &mut PlaybackSession, ticket: RouteStartTransaction) -> bool {
+    install_restart_flight(ps, ticket) && settle_continued_route_start(ticket)
+}
+
 /// Give a restart's flight up: the reducer is `Stable` again and whatever the worker opened is
 /// stopped, now or when it lands ([`discard_stale_flight_landing`]).
 pub fn drop_restart_flight(ticket: RouteStartTransaction) {

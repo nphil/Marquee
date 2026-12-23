@@ -69,6 +69,7 @@ mod export_watch; // the exported window's watch: a window from a gone composito
 mod stream_restart; // a conversion lost mid-film: play out, reopen, reload (pure machine); `pump` drives it
 mod stall_watch; // the freeze safety net: a player waiting on a source that has stopped (pure machine); `pump` drives it
 pub mod sidecar;
+pub mod splice; // continuing a lost conversion without a reload: the join by content (pure) and the link probe
 pub mod speechdock_settings;
 pub mod blend; // "Blend with video": the caption's brightness follows the scene, eased (pure)
 pub mod paint; // what the player paints with a text caption besides libass's pixels: ink, shadow, box, placement (pure)

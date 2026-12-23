@@ -5,7 +5,7 @@
 - With LumaTV's Multi Link, each extra connection now stays on the network link it is meant for, so the wired port and Wi-Fi really back each other up and playback over both is faster.
 - A film from a server on the home network that stops arriving (a Wi-Fi hang, for example) is now picked up again after about 3 seconds instead of 15 to 30.
 - Unplugging a network cable, or a restart of LumaTV's helper, no longer ends a film that Multi Link was carrying.
-- A network failure in the middle of a film no longer shows an error screen: what is already loaded plays out and playback picks up where it ends, after a short pause at most. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
+- A network failure in the middle of a film no longer shows an error screen: playback picks up by itself. A film that Plex converts while copying the picture (dialogue boost does this) now carries on without reloading or pausing when the new connection comes up before the loaded part runs out, and moves back to Wi-Fi once Wi-Fi has been steady for 30 seconds. Other films play out what is loaded and pick up where it ends, after a short pause at most. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
 - While Wi-Fi or a USB adapter can carry a film by itself, Multi Link now leaves the wired port free for game streaming and the remotes, and no longer switches to it just because the queues are full.
 
 ## 0.20.0

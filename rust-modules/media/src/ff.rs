@@ -14,6 +14,7 @@
 use crate::aq::AuQueue;
 use crate::player::threads::SendPtr;
 use crate::player::SHARED;
+use crate::player::splice;
 use plx_net::stream::HttpStream;
 use plx_telemetry::telemetry::classes::DemuxExitClass;
 use std::ffi::CString;
@@ -3419,14 +3420,17 @@ fn frame_read_failed(state: &mut AvioState, result: c_int) -> bool {
                 .dg_transport_reopen_failed
                 .store(f.reopen_failed, Ordering::Release);
         }
-        lose_stream();
+        // A producer detached for a continuation had its read cut on purpose.
+        if !crate::aq::aq_is_detached(state.aq) {
+            lose_stream();
+        }
     }
     true
 }
 
 /// A read failed for good mid-stream: what is queued is not the end of the film, and the pump
 /// restarts the stream where it ends.
-fn lose_stream() {
+pub(crate) fn lose_stream() {
     SHARED.stream_read_lost.store(true, Ordering::Release);
     SHARED.demux_io_failed.store(true, Ordering::Release);
 }
@@ -3782,6 +3786,30 @@ unsafe fn rebase_packet(pkt: *mut AVPacket, st: *mut AVStream, origin_ns: i64) {
     let by = av_rescale_q(origin_ns, NS_TB, stream_time_base(st));
     (*pkt).pts = rebase_ts((*pkt).pts, by);
     (*pkt).dts = rebase_ts((*pkt).dts, by);
+}
+
+/// What two sessions of one film must share for one to continue the other: every stream's codec, and
+/// the fed video and audio's configuration.
+unsafe fn continuation_setup(fmt: *mut AVFormatContext, vi: c_int, ai: c_int) -> Vec<u8> {
+    let mut setup = Vec::new();
+    for i in 0..(*fmt).nb_streams as c_int {
+        let cp = stream_codecpar(*(*fmt).streams.add(i as usize));
+        setup.extend_from_slice(&((*cp).codec_id as u32).to_le_bytes());
+        if i != vi && i != ai {
+            continue;
+        }
+        let video = i == vi;
+        let shape = if video { [(*cp).width, (*cp).height] } else { [(*cp).sample_rate, (*cp).ch_layout.nb_channels] };
+        for value in shape {
+            setup.extend_from_slice(&value.to_le_bytes());
+        }
+        let len = if (*cp).extradata.is_null() { 0 } else { (*cp).extradata_size.max(0) as usize };
+        setup.extend_from_slice(&(len as u32).to_le_bytes());
+        if len > 0 {
+            setup.extend_from_slice(std::slice::from_raw_parts((*cp).extradata, len));
+        }
+    }
+    setup
 }
 
 /// Hand one demuxed VP9 packet to the decoder as it came, returning `key` unchanged.
@@ -9488,9 +9516,21 @@ pub fn demux(
     aqa: SendPtr<AuQueue>,
     hs: SendPtr<HttpStream>,
     mut opus_metadata: Option<std::sync::mpsc::Sender<Option<(i64, Vec<u8>)>>>,
+    mode: splice::Mode,
 ) {
-    PUSHED_ANY.store(false, Ordering::Relaxed);
-    *SHARED.side_anchor.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // A continuation (`player::splice`) feeds queues another producer filled: it replaces nothing
+    // that one published about the film.
+    let continuing = mode == splice::Mode::Continue;
+    PUSHED_ANY.store(continuing, Ordering::Relaxed);
+    if !continuing {
+        *SHARED.side_anchor.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        splice::reset();
+    }
+    // Until the queued end is found, nothing of a continuation is pushed.
+    let mut search: Option<splice::Join> = None;
+    let mut joined = false;
+    // The queued audio ends here; a continuation feeds only what comes after.
+    let audio_floor = SHARED.hls_audio_tail_ns.load(Ordering::Acquire);
     // Refuse rather than read a struct whose shape we do not know (see `boot`). EOF must still be
     // set on both lanes or `pump` waits forever on a queue nothing will ever fill — the same
     // contract the panic barrier below exists to keep.
@@ -9701,6 +9741,9 @@ pub fn demux(
                 };
 
                 crate::player::log(&format!("ff: open ms={}", open_began.elapsed().as_millis()));
+                if mode != splice::Mode::Off {
+                    splice::note_link(origin.host(), u16::try_from(origin.port()).unwrap_or(0));
+                }
                 let multi = multi_reader(&src, &origin, &path, &url, size);
 
                 let mut state = Box::new(AvioState {
@@ -9813,7 +9856,9 @@ pub fn demux(
                             subs.len()
                         ));
                     }
-                    *SHARED.track_names.lock().unwrap() = crate::player::TrackNames { audio, subs };
+                    if !continuing {
+                        *SHARED.track_names.lock().unwrap() = crate::player::TrackNames { audio, subs };
+                    }
                 }
                 let vi =
                     av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, std::ptr::null_mut(), 0);
@@ -10011,7 +10056,7 @@ pub fn demux(
                 // Opus goes to the television's own decoder (`ff_native_audio.rs`; its header travels
                 // in the Load). What is fed natively is recorded for the player, which learns a
                 // refusal from it. FLAC, ALAC and LPCM are decoded in the app (`pcm_dec`) and are not native.
-                if ai >= 0 && FEED_AUDIO.load(Ordering::Relaxed) && speed_dec.is_none() {
+                if !continuing && ai >= 0 && FEED_AUDIO.load(Ordering::Relaxed) && speed_dec.is_none() {
                     let acp = stream_codecpar(*streams.add(ai as usize));
                     let aname = std::ffi::CStr::from_ptr(avcodec_get_name((*acp).codec_id)).to_string_lossy().into_owned();
                     if let Some(kind) = native_audio::Kind::from_ffmpeg_name(&aname) {
@@ -10024,7 +10069,7 @@ pub fn demux(
                     }
                 }
                 let dur = fmt_duration(fmt);
-                if dur > 0 {
+                if dur > 0 && !continuing {
                     SHARED
                         .duration_ns
                         .store(dur.saturating_mul(1000), Ordering::Relaxed);
@@ -10038,7 +10083,9 @@ pub fn demux(
                 // Publish the coded size: the webOS 5+ exported window needs the frame it is being
                 // fed, and this is the only place that knows it for certain — a transcode's declared
                 // dimensions and its actual output need not agree.
-                SHARED.publish_video_raster((*vcp).width, (*vcp).height);
+                if !continuing {
+                    SHARED.publish_video_raster((*vcp).width, (*vcp).height);
+                }
                 let cname =
                     std::ffi::CStr::from_ptr(avcodec_get_name((*vcp).codec_id)).to_string_lossy();
                 // Refuse a stream the pipeline cannot be fed, BEFORE anything else is opened for it
@@ -10070,7 +10117,7 @@ pub fn demux(
                     VideoFraming::Av1 | VideoFraming::Vp9 => NalInput::LengthPrefixed,
                 };
                 // Such a stream's clock is moved to 0 here, once (`stream_origin_ns`).
-                let origin_ns = stream_origin_ns(fmt_start_time(fmt), nal_input);
+                let mut origin_ns = stream_origin_ns(fmt_start_time(fmt), nal_input);
                 if origin_ns != 0 {
                     crate::player::log(&format!(
                         "ff: the stream's clock starts at {}ms; rebased to 0",
@@ -10149,9 +10196,26 @@ pub fn demux(
                 // A side reader that owns this playback's subtitles (`ff_subside.rs`) demuxes them
                 // from the original Part; this stream's own enumeration and ASS source would be
                 // replaced by it.
+                let setup = match mode {
+                    splice::Mode::Off => Vec::new(),
+                    _ => continuation_setup(fmt, vi, ai),
+                };
+                if continuing {
+                    search = splice::join(&setup);
+                    if search.is_none() {
+                        crate::player::log("splice: the new session's streams differ from the queued ones");
+                        avformat_close_input(&mut fmt);
+                        free_avio(avio);
+                        break;
+                    }
+                }
                 let side_owner = SHARED.side_subs_owner.load(Ordering::Acquire);
                 let mut sub_tracks = if side_owner { SubTracks::empty() } else { SubTracks::open(fmt, streams) };
-                let ass_generation = if side_owner {
+                let ass_generation = if let Some(search) = &search {
+                    // The queued stream's cue store carries on.
+                    drop(font_attachments);
+                    search.ass_generation
+                } else if side_owner {
                     // The side reader has its own copy of the fonts; this one has no reader.
                     drop(font_attachments);
                     0
@@ -10159,6 +10223,9 @@ pub fn demux(
                     begin_ass_sources(&url, streams, sub_tracks.entries(), font_attachments)
                 };
                 sub_tracks.log_tracks();
+                if mode == splice::Mode::Keep {
+                    splice::begin(setup, ass_generation);
+                }
 
                 // Hand-roll length-prefix -> Annex-B + prepend VPS/SPS/PPS at every keyframe (the
                 // format Starfish decodes). FFmpeg's hevc_mp4toannexb does NOT reliably prepend the
@@ -10203,7 +10270,9 @@ pub fn demux(
                 // A VP9 stream's PQ is in the container only; hand it to the pump, which writes it into
                 // the sourceInfo envelope ACB is sent. Always replaced, so a previous stream's colour
                 // cannot outlive it.
-                *SHARED.container_hdr.lock().unwrap() = if is_vp9 { Some(container_hdr(vcp)) } else { None };
+                if !continuing {
+                    *SHARED.container_hdr.lock().unwrap() = if is_vp9 { Some(container_hdr(vcp)) } else { None };
+                }
                 crate::player::log(&format!(
                     "ff: param_sets={} bytes nal_len={} is_hevc={} is_av1={} is_vp9={} av1_cfg={}B nal_input={:?}",
                     param_blob.len(),
@@ -10234,13 +10303,15 @@ pub fn demux(
                     break;
                 }
 
-                let mut anchor_taken = false;
+                let mut anchor_taken = continuing;
                 // The video lane's pre-audio headroom (`PreAudioHeadroom`): granted at the first
                 // video push that WOULD PARK at the base cap with no audio yet, held until the
                 // engine's audio lead-in has been pushed, then released as the consumer drains.
                 // Restarted (and the lane's grant withdrawn) by every seek and at loop exit.
                 let mut headroom = PreAudioHeadroom::default();
-                SHARED.first_audio_pts.store(i64::MIN, Ordering::Release);
+                if !continuing {
+                    SHARED.first_audio_pts.store(i64::MIN, Ordering::Release);
+                }
                 // Where the time to the first keyframe goes, once per start and per seek.
                 let mut seek_trace = Some(seektrace::SeekTrace::begin("start", state.off));
                 // INNER read loop
@@ -10440,8 +10511,34 @@ pub fn demux(
                                 head
                             ));
                         }
+                        if let Some(join) = search.as_mut() {
+                            let step = join.video(&aubuf, pts);
+                            av_packet_unref(pkt);
+                            match step {
+                                splice::Step::Skip => {}
+                                splice::Step::Abandon => {
+                                    crate::player::log("splice: the queued media is not in the new session");
+                                    break;
+                                }
+                                splice::Step::Joined { shift_ns } => {
+                                    crate::player::log(&format!(
+                                        "splice: joined at {} ms, the new session's zero is {} ms",
+                                        (pts + shift_ns) / 1_000_000,
+                                        shift_ns / 1_000_000
+                                    ));
+                                    origin_ns -= shift_ns;
+                                    search = None;
+                                    joined = true;
+                                    splice::set_joined();
+                                }
+                            }
+                            if crate::aq::aq_is_aborted(aq_p) {
+                                break;
+                            }
+                            continue;
+                        }
                         match headroom.before_video(
-                            ai >= 0 && FEED_AUDIO.load(Ordering::Relaxed),
+                            !continuing && ai >= 0 && FEED_AUDIO.load(Ordering::Relaxed),
                             crate::aq::aq_would_park(aq_p),
                             crate::aq::aq_pops(aq_p),
                         ) {
@@ -10504,10 +10601,17 @@ pub fn demux(
                         PUSHED_ANY.store(true, Ordering::Relaxed);
                         SHARED.hls_video_tail_ns.store(pts, Ordering::Release);
                         headroom.video_pushed(pts);
+                        if mode != splice::Mode::Off {
+                            splice::mark(&aubuf, pts, is_key);
+                        }
+                    } else if search.is_some()
+                        || (continuing && si == ai && pts_ns(pkt, *streams.add(ai as usize)) < audio_floor.saturating_add(5_000_000))
+                    {
+                        av_packet_unref(pkt);
                     } else if si == ai && FEED_AUDIO.load(Ordering::Relaxed) {
                         let ast = *streams.add(ai as usize);
                         let pts = pts_ns(pkt, ast);
-                        if headroom.first_audio_ns.is_none() {
+                        if headroom.first_audio_ns.is_none() && !continuing {
                             // Before the push, so the feed thread that pops this AU sees it: the
                             // audio lane feeds a late-starting track's first AU on this mark.
                             SHARED.first_audio_pts.store(pts, Ordering::Release);
@@ -10808,6 +10912,16 @@ pub fn demux(
         // failure above raises, and `pump` turns it into `PlaybackState::Error` (gated on
         // `frames == 0`, so a panic MID-playback is left to the EOF/EOS path below instead).
         SHARED.fail_demux(DemuxExitClass::DemuxPanicked);
+    }
+    // Detached for a continuation: the queues carry on under it.
+    if crate::aq::aq_is_detached(aq_p) {
+        crate::player::log("ff: demux stopped for a continuation");
+        return;
+    }
+    // Nothing of this continuation reached the queues: the stream is still the lost one.
+    if continuing && !joined && !unsafe { crate::aq::aq_is_aborted(aq_p) } {
+        SHARED.demux_failed.store(false, Ordering::Release);
+        lose_stream();
     }
     // A demux that ends having produced NOTHING is a failure, whatever route it took out.
     // Only two exits used to say so — the http_open failure and the panic handler — while every

@@ -1,7 +1,13 @@
-//! A stream whose read failed for good mid-film: play out what is queued, then reload where the
-//! queued media ends instead of showing the error screen. A conversion is a server session that
-//! cannot be reopened at a byte, so a new session is opened there first; a direct play is reloaded
+//! A stream whose read failed for good mid-film, restarted instead of showing the error screen.
+//!
+//! A conversion is a server session that cannot be reopened at a byte, so a new session is opened.
+//! One that copies the video is asked for at once, a little before the queued media ends, and
+//! *spliced* into the running Engine's queues ([`super::splice`]): no reload. Anything else, and a
+//! splice that fails, plays out what is queued and reloads where it ends; a direct play is reloaded
 //! on the same file.
+//!
+//! A playback restarted while its server was not reachable over Wi-Fi goes back once Wi-Fi has been
+//! the route again for [`BACK_AFTER_MS`], by the same splice and never by a reload.
 //!
 //! Pure: `pump` observes, steps this once a tick and carries the step out. One *episode* runs from
 //! a loss until the restarted stream has played [`HEALTHY_NS`]; its attempts (and the waits between
@@ -28,6 +34,12 @@ const STILL_MS: u32 = 1_000;
 const STUCK_MS: u32 = 3_000;
 /// Played this far past the restart point, the episode is over.
 const HEALTHY_NS: i64 = 10_000_000_000;
+/// A way back to Wi-Fi waits for the route to have been there this long,
+const BACK_AFTER_MS: u32 = 30_000;
+/// and for this much film queued.
+const BACK_QUEUED_NS: i64 = 20_000_000_000;
+/// The route is looked at this often.
+const LINK_EVERY_MS: u32 = 1_000;
 /// A queued tail this close to the duration is the film's end (`pump`'s end-of-film tolerance).
 const END_NS: i64 = 1_000_000_000;
 
@@ -68,6 +80,25 @@ pub(super) struct Observation {
     pub duration_ns: i64,
     /// Of the flight named by [`StreamRestart::ticket`].
     pub flight: Flight,
+    /// This Engine's stream can be spliced: how far before the queued end the new session must be
+    /// opened.
+    pub splice: Option<i64>,
+    pub continuation: Continuation,
+    /// The route to the server is on Wi-Fi again and the running connection is not, on the ticks
+    /// [`StreamRestart::link_due`] asked for it.
+    pub wifi: Option<bool>,
+}
+
+/// The producer a splice gave this Engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Continuation {
+    /// None: the Engine has its first producer.
+    #[default]
+    None,
+    /// It has not found the queued end yet.
+    Reading,
+    /// Its media follows the queued media.
+    Joined,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +112,9 @@ pub(super) enum Act {
     /// Reload at `at_ns`: a conversion onto the landed session named by `ticket`, which is
     /// installed first ([`StreamRestart::failed`] if it cannot be), a direct play onto its file.
     Reload { ticket: Option<RouteStartTransaction>, at_ns: i64 },
+    /// Stop the producer if it still runs, then install the session named by the ticket and open it
+    /// into the same queues; report with [`StreamRestart::spliced`]. Repeated until then.
+    Splice(RouteStartTransaction),
     /// The queued tail is the film's end: let it end normally.
     EndOfFilm,
     /// The budget is spent: the failure still standing is the player's ordinary one.
@@ -94,6 +128,11 @@ pub(super) enum Note {
     /// A seek moved the restart.
     Moved { at_s: i64 },
     Restarted { opened_ms: u32, stopped_ms: u32 },
+    Spliced { opened_ms: u32, stopped_ms: u32 },
+    /// The new session could not be joined to the queued media.
+    SpliceFailed,
+    /// Wi-Fi is the route again: splicing onto it.
+    GoingBack,
     Cancelled(&'static str),
     GaveUp { after_s: u32 },
 }
@@ -102,6 +141,10 @@ pub(super) enum Note {
 enum Phase {
     Waiting,
     Asking { ticket: RouteStartTransaction, since_ms: u32 },
+    /// The session is there; the producer it replaces is being stopped.
+    Stopping { ticket: RouteStartTransaction, since_ms: u32 },
+    /// Its producer is looking for the queued end.
+    Splicing { server_ms: u32, since_ms: u32 },
     Opening { server_ms: u32, since_ms: u32 },
     /// The restarted stream is playing.
     Healthy,
@@ -122,6 +165,13 @@ struct Episode {
     dry: bool,
     still: Option<(u32, i64)>,
     yielded: bool,
+    /// Splices still to be tried before the reload.
+    splices: u8,
+    /// Where the flight was asked for, and whether to splice it.
+    ask_ns: i64,
+    splicing: bool,
+    /// A way back to Wi-Fi whose old producer still reads: nothing is lost, so nothing reloads.
+    back: bool,
 }
 
 #[derive(Debug, Default)]
@@ -131,6 +181,10 @@ pub(super) struct StreamRestart {
     /// Gave up on the loss still standing.
     gave_up: bool,
     episode: Option<Episode>,
+    /// A restart happened that a way back to Wi-Fi may follow, once.
+    away: bool,
+    wifi_since: Option<u32>,
+    link_looked_ms: u32,
 }
 
 impl StreamRestart {
@@ -141,7 +195,16 @@ impl StreamRestart {
 
     /// Whether [`Self::step`] has anything to do without a fresh loss.
     pub(super) fn engaged(&self) -> bool {
-        self.episode.is_some() || self.gave_up
+        self.episode.is_some() || self.gave_up || self.away
+    }
+
+    /// Whether [`Observation::wifi`] is wanted this tick.
+    pub(super) fn link_due(&mut self, now: u32) -> bool {
+        let due = self.away && self.episode.is_none() && now.wrapping_sub(self.link_looked_ms) >= LINK_EVERY_MS;
+        if due {
+            self.link_looked_ms = now;
+        }
+        due
     }
 
     /// The tick of a playback with nothing lost: remember that its film has been on screen.
@@ -154,7 +217,8 @@ impl StreamRestart {
 
     /// The restarted stream is loading: a seek waits for it.
     pub(super) fn opening(&self) -> bool {
-        self.episode.is_some_and(|e| matches!(e.phase, Phase::Opening { .. }))
+        self.episode
+            .is_some_and(|e| matches!(e.phase, Phase::Opening { .. } | Phase::Stopping { .. } | Phase::Splicing { .. }))
     }
 
     /// The picture has stopped for the restart (the ordinary Buffering look).
@@ -164,7 +228,7 @@ impl StreamRestart {
 
     pub(super) fn ticket(&self) -> Option<RouteStartTransaction> {
         match self.episode?.phase {
-            Phase::Asking { ticket, .. } => Some(ticket),
+            Phase::Asking { ticket, .. } | Phase::Stopping { ticket, .. } => Some(ticket),
             _ => None,
         }
     }
@@ -176,7 +240,23 @@ impl StreamRestart {
         ep.attempts += 1;
         match ticket {
             Some(ticket) => ep.phase = Phase::Asking { ticket, since_ms: now },
+            // A way back the server refuses stays where it is.
+            None if ep.back => self.episode = None,
             None => ep.failed_at_ms = now,
+        }
+    }
+
+    /// An [`Act::Splice`] was carried out: the new producer is reading (`true`), or could not be
+    /// started and the stream is lost.
+    pub(super) fn spliced(&mut self, now: u32, started: bool) {
+        let Some(ep) = &mut self.episode else { return };
+        let Phase::Stopping { since_ms, .. } = ep.phase else { return };
+        ep.back = false;
+        if started {
+            ep.phase = Phase::Splicing { server_ms: now.wrapping_sub(since_ms), since_ms: now };
+        } else {
+            ep.splices = 0;
+            self.failed(now);
         }
     }
 
@@ -194,6 +274,7 @@ impl StreamRestart {
         let out = (self.ticket(), self.pending());
         self.episode = None;
         self.gave_up = false;
+        self.wifi_since = None;
         out
     }
 
@@ -217,7 +298,7 @@ impl StreamRestart {
             if obs.lost && obs.eligible && self.had_picture {
                 return self.lose(now, obs, None);
             }
-            return (Act::Nothing, None);
+            return self.go_back(now, obs);
         };
         let dt = now.wrapping_sub(ep.tick_ms);
         ep.tick_ms = now;
@@ -232,25 +313,77 @@ impl StreamRestart {
         }
 
         let ticket = self.ticket();
-        // Whatever was lost is gone: someone else reloaded.
-        if !dead && !matches!(ep.phase, Phase::Opening { .. }) {
-            self.episode = None;
-            let note = (!ep.yielded).then_some(Note::Cancelled("stream replaced"));
-            return (ticket.map_or(Act::Nothing, Act::Drop), note);
+        if ep.back && matches!(ep.phase, Phase::Waiting | Phase::Asking { .. }) {
+            // The old stream still reads. Lost now, it is a loss like any other; anything else in
+            // the way puts the move off.
+            if dead {
+                let (_, note) = self.lose(now, obs, None);
+                return (ticket.map_or(Act::Nothing, Act::Drop), note);
+            }
+            if obs.paused || obs.action.is_some() || obs.splice.is_none() {
+                (self.episode, self.away, self.wifi_since) = (None, true, None);
+                return (ticket.map_or(Act::Nothing, Act::Drop), None);
+            }
+            if let Some(tail) = [obs.video_tail_ns, obs.audio_tail_ns].into_iter().flatten().min() {
+                ep.tail_ns = tail;
+            }
         }
-        if let Some(seek) = obs.seek_ns {
-            (ep.restart_ns, ep.tail_ns, ep.dry, ep.phase) = (seek, seek, true, Phase::Waiting);
-            self.episode = Some(ep);
-            return (ticket.map_or(Act::Nothing, Act::Drop), Some(Note::Moved { at_s: seek / 1_000_000_000 }));
+        match ep.phase {
+            Phase::Splicing { server_ms, since_ms } => match obs.continuation {
+                // Its Engine was replaced.
+                Continuation::None => {
+                    self.episode = None;
+                    return (Act::Nothing, Some(Note::Cancelled("stream replaced")));
+                }
+                Continuation::Joined => {
+                    let note = Note::Spliced {
+                        opened_ms: server_ms.saturating_add(now.wrapping_sub(since_ms)),
+                        stopped_ms: ep.stopped_ms,
+                    };
+                    (ep.phase, ep.stopped_ms, ep.dry) = (Phase::Healthy, 0, false);
+                    self.away |= ep.splices < 2;
+                    self.wifi_since = None;
+                    self.episode = Some(ep);
+                    return (Act::Nothing, Some(note));
+                }
+                // No join, or another loss: the reload, unless a way back has its second splice.
+                Continuation::Reading if dead => {
+                    let splices = ep.splices.saturating_sub(1);
+                    let (act, _) = self.lose(now, obs, Some(ep));
+                    if let Some(next) = &mut self.episode {
+                        next.splices = splices;
+                    }
+                    return (act, Some(Note::SpliceFailed));
+                }
+                Continuation::Reading => {}
+            },
+            // A way back's producer is stopped with nothing lost.
+            Phase::Stopping { .. } | Phase::Opening { .. } => {}
+            _ if !dead && !ep.back => {
+                // Whatever was lost is gone: someone else reloaded.
+                self.episode = None;
+                let note = (!ep.yielded).then_some(Note::Cancelled("stream replaced"));
+                return (ticket.map_or(Act::Nothing, Act::Drop), note);
+            }
+            _ => {}
         }
-        if let Some(why) = obs.action {
-            let note = (!ep.yielded).then_some(Note::Cancelled(why));
-            ep.yielded = true;
-            ep.phase = Phase::Waiting;
-            self.episode = Some(ep);
-            return (ticket.map_or(Act::Nothing, Act::Drop), note);
+        // Committed to a splice, an action waits it out: its reload takes the Engine down, splice
+        // and all.
+        if !matches!(ep.phase, Phase::Stopping { .. } | Phase::Splicing { .. }) {
+            if let Some(seek) = obs.seek_ns {
+                (ep.restart_ns, ep.tail_ns, ep.dry, ep.phase, ep.splices) = (seek, seek, true, Phase::Waiting, 0);
+                self.episode = Some(ep);
+                return (ticket.map_or(Act::Nothing, Act::Drop), Some(Note::Moved { at_s: seek / 1_000_000_000 }));
+            }
+            if let Some(why) = obs.action {
+                let note = (!ep.yielded).then_some(Note::Cancelled(why));
+                ep.yielded = true;
+                ep.phase = Phase::Waiting;
+                self.episode = Some(ep);
+                return (ticket.map_or(Act::Nothing, Act::Drop), note);
+            }
+            ep.yielded = false;
         }
-        ep.yielded = false;
 
         if !obs.paused && (ep.dry || matches!(ep.phase, Phase::Opening { .. })) {
             ep.spent_ms = ep.spent_ms.saturating_add(dt);
@@ -275,6 +408,8 @@ impl StreamRestart {
                 ep.phase = Phase::Healthy;
                 ep.stopped_ms = 0;
                 ep.dry = false;
+                self.away |= !obs.direct;
+                self.wifi_since = None;
             }
             self.episode = Some(ep);
             return (Act::Nothing, note);
@@ -303,7 +438,7 @@ impl StreamRestart {
                 ep.tail_ns = obs.position_ns;
                 ep.restart_ns = (obs.position_ns / 1_000_000_000).max(0) * 1_000_000_000;
             }
-        } else {
+        } else if obs.paused {
             ep.still = None;
         }
 
@@ -313,14 +448,21 @@ impl StreamRestart {
             Phase::Waiting => {
                 let wait = WAITS[ep.attempts.min(WAITS.len() - 1)];
                 let waited = u128::from(now.wrapping_sub(ep.failed_at_ms)) >= (TICK * wait).as_millis();
-                let due = ep.dry || (!obs.direct && ep.tail_ns - obs.position_ns < OPEN_BELOW_NS);
+                // A splice reads the new session at once; a reload's would sit unread until the
+                // queue is nearly out, long enough for the server to reap it.
+                let margin = obs.splice.filter(|_| !obs.direct && ep.splices > 0);
+                let due = ep.dry || margin.is_some() || (!obs.direct && ep.tail_ns - obs.position_ns < OPEN_BELOW_NS);
                 if !obs.paused && due && waited {
                     act = if obs.direct {
                         ep.attempts += 1;
                         ep.phase = Phase::Opening { server_ms: 0, since_ms: now };
                         Act::Reload { ticket: None, at_ns: ep.restart_ns }
                     } else {
-                        Act::Ask { at_ns: ep.restart_ns }
+                        ep.splicing = margin.is_some();
+                        // A session's offset is whole seconds.
+                        ep.ask_ns = margin
+                            .map_or(ep.restart_ns, |m| ((ep.tail_ns - m) / 1_000_000_000).max(0) * 1_000_000_000);
+                        Act::Ask { at_ns: ep.ask_ns }
                     };
                 }
             }
@@ -335,23 +477,75 @@ impl StreamRestart {
                     match obs.flight {
                         Flight::Pending => {}
                         Flight::Gone => ep.phase = Phase::Waiting,
+                        Flight::Refused if ep.back => {
+                            self.episode = None;
+                            return (Act::Drop(ticket), None);
+                        }
                         Flight::Refused => {
                             ep.phase = Phase::Waiting;
                             ep.failed_at_ms = now;
                             act = Act::Drop(ticket);
                         }
+                        Flight::Prepared if ep.splicing && obs.splice.is_some() => {
+                            ep.phase = Phase::Stopping { ticket, since_ms };
+                            act = Act::Splice(ticket);
+                        }
                         Flight::Prepared if ep.dry => {
                             ep.phase = Phase::Opening { server_ms: now.wrapping_sub(since_ms), since_ms: now };
-                            act = Act::Reload { ticket: Some(ticket), at_ns: ep.restart_ns };
+                            act = Act::Reload { ticket: Some(ticket), at_ns: ep.ask_ns };
                         }
                         Flight::Prepared => {}
                     }
                 }
             }
-            Phase::Opening { .. } | Phase::Healthy => {}
+            Phase::Stopping { ticket, .. } => act = Act::Splice(ticket),
+            Phase::Splicing { .. } | Phase::Opening { .. } | Phase::Healthy => {}
         }
         self.episode = Some(ep);
         (act, note)
+    }
+
+    /// Nothing is lost. A playback that was restarted while Wi-Fi was not the route splices back
+    /// once it has been again for [`BACK_AFTER_MS`] with [`BACK_QUEUED_NS`] queued.
+    fn go_back(&mut self, now: u32, obs: Observation) -> (Act, Option<Note>) {
+        match obs.wifi {
+            Some(true) => {
+                self.wifi_since.get_or_insert(now);
+            }
+            Some(false) => self.wifi_since = None,
+            None => {}
+        }
+        let settled = self.wifi_since.is_some_and(|since| now.wrapping_sub(since) >= BACK_AFTER_MS);
+        let Some(tail) = [obs.video_tail_ns, obs.audio_tail_ns].into_iter().flatten().min() else {
+            return (Act::Nothing, None);
+        };
+        if !(self.away && obs.wifi == Some(true) && settled && obs.eligible && obs.splice.is_some())
+            || obs.paused
+            || obs.action.is_some()
+            || tail - obs.position_ns < BACK_QUEUED_NS
+        {
+            return (Act::Nothing, None);
+        }
+        (self.away, self.wifi_since) = (false, None);
+        self.episode = Some(Episode {
+            phase: Phase::Waiting,
+            restart_ns: (tail / 1_000_000_000) * 1_000_000_000,
+            tail_ns: tail,
+            attempts: 0,
+            failed_at_ms: now,
+            spent_ms: 0,
+            stopped_ms: 0,
+            tick_ms: now,
+            dry: false,
+            still: None,
+            yielded: false,
+            // Its old producer is gone by the time a splice can fail: once more, then the reload.
+            splices: 2,
+            ask_ns: 0,
+            splicing: false,
+            back: true,
+        });
+        (Act::Nothing, Some(Note::GoingBack))
     }
 
     /// The stream died. `earlier` is the episode this loss belongs to, whose attempts and budget
@@ -380,8 +574,13 @@ impl StreamRestart {
             stopped_ms: earlier.map_or(0, |e| e.stopped_ms),
             tick_ms: now,
             dry: obs.seek_ns.is_some(),
-            still: None,
+            // A playhead already standing stays timed: a failed attempt is not a new wait.
+            still: earlier.and_then(|e| e.still),
             yielded: false,
+            splices: u8::from(obs.seek_ns.is_none()),
+            ask_ns: restart_ns,
+            splicing: false,
+            back: false,
         };
         self.episode = Some(ep);
         let queued_s = if obs.seek_ns.is_some() { 0 } else { (tail - obs.position_ns).max(0) / 1_000_000_000 };
@@ -467,6 +666,10 @@ mod tests {
                 run.obs.audio_tail_ns = Some(run.obs.position_ns + random(40) as i64 * S);
                 run.obs.flight =
                     [Flight::Pending, Flight::Prepared, Flight::Refused, Flight::Gone][random(4) as usize];
+                run.obs.splice = (random(2) == 0).then_some(3 * S);
+                if run.obs.continuation == Continuation::Reading && random(20) == 0 {
+                    run.obs.continuation = [Continuation::Joined, Continuation::None][random(2) as usize];
+                }
                 // A replaced Engine fails to open, loses its stream, shows a picture, or does nothing.
                 if !run.obs.lost && !run.obs.open_failed {
                     match random(40) {
@@ -485,7 +688,14 @@ mod tests {
                     },
                     Act::Reload { .. } => {
                         (run.obs.lost, run.obs.open_failed, run.obs.picture) = (false, false, false);
+                        run.obs.continuation = Continuation::None;
                         since = run.now;
+                    }
+                    Act::Splice(_) => {
+                        let started = random(4) != 0;
+                        run.machine.spliced(run.now, started);
+                        run.obs.lost = !started;
+                        run.obs.continuation = if started { Continuation::Reading } else { Continuation::None };
                     }
                     Act::GiveUp(_) | Act::EndOfFilm => break,
                     Act::Nothing | Act::Drop(_) => {}
@@ -583,6 +793,161 @@ mod tests {
         run.obs.duration_ns = 102 * S + S / 2;
         assert_eq!(run.tick(16), (Act::EndOfFilm, None));
         assert!(!run.machine.pending());
+    }
+
+    /// A lost conversion that can be spliced, with `queued_s` behind the playhead, up to the point
+    /// where its new producer is reading. `server_ms` is what the server took.
+    fn splicing(queued_s: i64, server_ms: u32) -> (Run, RouteStartTransaction) {
+        let ticket = RouteStartTransaction::fixture(7);
+        let mut run = Run::lost(queued_s);
+        run.obs.splice = Some(3 * S);
+        run.tick(16);
+        assert_eq!(run.tick(16).0, Act::Ask { at_ns: (100 + queued_s - 3).max(0) * S }, "at once, not at eight seconds");
+        run.machine.asked(run.now, Some(ticket));
+        run.tick(server_ms);
+        run.obs.flight = Flight::Prepared;
+        assert_eq!(run.tick(16).0, Act::Splice(ticket));
+        run.machine.spliced(run.now, true);
+        (run.obs.lost, run.obs.continuation) = (false, Continuation::Reading);
+        (run, ticket)
+    }
+
+    #[test]
+    fn a_splice_joins_behind_a_full_queue_without_the_picture_stopping_however_slow_the_open() {
+        let (mut run, _) = splicing(40, 500);
+        for _ in 0..60 {
+            run.obs.position_ns += S / 10;
+            assert_eq!(run.tick(100), (Act::Nothing, None));
+            assert!(run.machine.pending() && !run.machine.picture_stopped());
+        }
+        run.obs.continuation = Continuation::Joined;
+        assert!(matches!(run.tick(16).1, Some(Note::Spliced { stopped_ms: 0, .. })));
+        assert!(!run.machine.pending());
+    }
+
+    #[test]
+    fn a_splice_slower_than_what_is_queued_holds_and_does_not_reload() {
+        let (mut run, _) = splicing(2, 500);
+        run.dry();
+        for _ in 0..80 {
+            assert_eq!(run.tick(100).0, Act::Nothing);
+        }
+        assert!(run.machine.picture_stopped());
+        run.obs.continuation = Continuation::Joined;
+        assert!(matches!(run.tick(16).1, Some(Note::Spliced { stopped_ms: 7_000..=9_000, .. })));
+    }
+
+    #[test]
+    fn a_splice_that_fails_or_loses_again_plays_out_and_reloads_on_the_same_budget() {
+        let (mut run, _) = splicing(40, 500);
+        run.obs.lost = true;
+        assert_eq!(run.tick(16), (Act::Nothing, Some(Note::SpliceFailed)));
+        assert_eq!(run.tick(1_000).0, Act::Nothing, "nothing until the queue is nearly out");
+        run.obs.position_ns = 135 * S;
+        assert_eq!(run.tick(1_000).0, Act::Ask { at_ns: 140 * S });
+        assert_eq!(run.machine.episode.unwrap().attempts, 1);
+    }
+
+    #[test]
+    fn a_splice_ends_with_the_engine_that_has_it() {
+        // While the session is asked for.
+        let mut run = Run::lost(40);
+        run.obs.splice = Some(3 * S);
+        run.tick(16);
+        run.tick(16);
+        let ticket = RouteStartTransaction::fixture(7);
+        run.machine.asked(run.now, Some(ticket));
+        assert_eq!(run.machine.cancel(), (Some(ticket), true));
+        // While the old producer stops: the flight is released, and neither a seek nor a pause
+        // drops it under the splice.
+        let mut run = Run::lost(40);
+        run.obs.splice = Some(3 * S);
+        run.tick(16);
+        run.tick(16);
+        run.machine.asked(run.now, Some(ticket));
+        run.obs.flight = Flight::Prepared;
+        assert_eq!(run.tick(16).0, Act::Splice(ticket));
+        (run.obs.paused, run.obs.action) = (true, Some("seek"));
+        assert_eq!(run.tick(16).0, Act::Splice(ticket));
+        assert_eq!(run.machine.cancel(), (Some(ticket), true));
+        // While it reads: a seek or a track change reloads, and the new Engine has no continuation.
+        let (mut run, _) = splicing(40, 500);
+        run.obs.action = Some("track or quality change");
+        assert_eq!(run.tick(16), (Act::Nothing, None));
+        run.obs.continuation = Continuation::None;
+        assert_eq!(run.tick(16), (Act::Nothing, Some(Note::Cancelled("stream replaced"))));
+        assert!(!run.machine.pending());
+        // Stop and app switch.
+        let (mut run, _) = splicing(40, 500);
+        assert_eq!(run.machine.cancel(), (None, true));
+    }
+
+    /// Spliced onto another link, then Wi-Fi returns.
+    fn away_and_playing() -> Run {
+        let (mut run, _) = splicing(40, 500);
+        run.obs.continuation = Continuation::Joined;
+        run.tick(16);
+        run.obs.position_ns = 151 * S;
+        run.tick(16);
+        (run.obs.video_tail_ns, run.obs.audio_tail_ns) = (Some(200 * S), Some(200 * S));
+        run.obs.flight = Flight::Pending;
+        run
+    }
+
+    fn wifi_for(run: &mut Run, seconds: u32) -> Vec<Act> {
+        (0..seconds)
+            .filter_map(|_| {
+                run.obs.wifi = run.machine.link_due(run.now + 1_000).then_some(true);
+                Some(run.tick(1_000).0).filter(|a| *a != Act::Nothing)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_playback_that_moved_goes_back_once_wifi_has_held_for_thirty_seconds() {
+        let ticket = RouteStartTransaction::fixture(9);
+        let mut run = away_and_playing();
+        assert_eq!(wifi_for(&mut run, 29), []);
+        run.obs.wifi = Some(false);
+        run.tick(16);
+        assert_eq!(wifi_for(&mut run, 29), [], "the flap started the wait again");
+        assert_eq!(wifi_for(&mut run, 3), [Act::Ask { at_ns: 197 * S }]);
+        run.machine.asked(run.now, Some(ticket));
+        run.obs.flight = Flight::Prepared;
+        assert_eq!(run.tick(16).0, Act::Splice(ticket));
+        run.machine.spliced(run.now, true);
+        run.obs.continuation = Continuation::Joined;
+        run.tick(16);
+        run.obs.position_ns = 211 * S;
+        run.tick(16);
+        assert_eq!(wifi_for(&mut run, 60), [], "once per loss");
+    }
+
+    #[test]
+    fn a_way_back_that_cannot_splice_stays_and_never_reloads() {
+        let ticket = RouteStartTransaction::fixture(9);
+        let mut run = away_and_playing();
+        run.obs.splice = None;
+        assert_eq!(wifi_for(&mut run, 40), [], "nothing to splice onto");
+        run.obs.splice = Some(3 * S);
+        assert_eq!(wifi_for(&mut run, 2), [Act::Ask { at_ns: 197 * S }]);
+        run.machine.asked(run.now, Some(ticket));
+        run.obs.flight = Flight::Refused;
+        assert_eq!(run.tick(16).0, Act::Drop(ticket));
+        assert_eq!(wifi_for(&mut run, 60), []);
+        assert!(!run.machine.pending());
+
+        let mut short = away_and_playing();
+        (short.obs.video_tail_ns, short.obs.audio_tail_ns) = (Some(165 * S), Some(165 * S));
+        assert_eq!(wifi_for(&mut short, 60), [], "under twenty seconds queued");
+    }
+
+    #[test]
+    fn a_film_that_never_lost_its_stream_is_never_moved() {
+        let mut run = Run::lost(60);
+        run.obs.lost = false;
+        run.obs.splice = Some(3 * S);
+        assert_eq!(wifi_for(&mut run, 90), []);
     }
 
     #[test]

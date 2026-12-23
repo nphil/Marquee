@@ -33,6 +33,8 @@ pub struct AuQueue {
     fenced: c_int, // a seek is posted and the producer has not taken it: pushes are freed (`aq_fence`)
     eof: c_int,
     abort: c_int,
+    /// The producer was told to stop while the queue lives on ([`aq_detach`]).
+    detached: c_int,
     m: libc::pthread_mutex_t,
     not_full: libc::pthread_cond_t,
     not_empty: libc::pthread_cond_t,
@@ -56,9 +58,54 @@ pub unsafe fn aq_is_aborted(q: *const AuQueue) -> bool {
     }
     let q = q as *mut AuQueue;
     libc::pthread_mutex_lock(ptr::addr_of_mut!((*q).m));
-    let aborted = (*q).abort != 0;
+    let aborted = producer_stopped(q);
     libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
     aborted
+}
+
+/// With `m` held: the producer may push nothing more.
+unsafe fn producer_stopped(q: *const AuQueue) -> bool {
+    (*q).abort != 0 || (*q).detached != 0
+}
+
+/// Stop this queue's producer and keep what is queued for the next one ([`aq_reopen`]). The producer
+/// sees an abort ([`aq_is_aborted`], a refused push); the consumer sees nothing.
+pub fn aq_detach(q: *mut AuQueue) {
+    if q.is_null() {
+        return;
+    }
+    unsafe {
+        libc::pthread_mutex_lock(ptr::addr_of_mut!((*q).m));
+        (*q).detached = 1;
+        libc::pthread_cond_broadcast(ptr::addr_of_mut!((*q).not_full));
+        libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
+    }
+}
+
+/// Whether the producer was detached rather than the queue aborted.
+pub fn aq_is_detached(q: *mut AuQueue) -> bool {
+    if q.is_null() {
+        return false;
+    }
+    unsafe {
+        libc::pthread_mutex_lock(ptr::addr_of_mut!((*q).m));
+        let detached = (*q).detached != 0 && (*q).abort == 0;
+        libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
+        detached
+    }
+}
+
+/// A new producer takes over a queue whose old one has ended: more will come after all.
+pub fn aq_reopen(q: *mut AuQueue) {
+    if q.is_null() {
+        return;
+    }
+    unsafe {
+        libc::pthread_mutex_lock(ptr::addr_of_mut!((*q).m));
+        (*q).eof = 0;
+        (*q).detached = 0;
+        libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
+    }
 }
 
 /// crate-internal: read a popped node's fields (es, key, pts, len, data ptr) —
@@ -293,7 +340,7 @@ fn aq_push_park(
         }
         libc::pthread_mutex_lock(ptr::addr_of_mut!((*q).m));
         let mut admitted = false;
-        while !admitted && over_cap(q) && (*q).abort == 0 {
+        while !admitted && over_cap(q) && !producer_stopped(q) {
             (*q).parked = 1;
             if let Some(g) = gate {
                 libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
@@ -312,7 +359,7 @@ fn aq_push_park(
                     libc::free(n as *mut c_void);
                     return 0;
                 }
-                if !over_cap(q) || (*q).abort != 0 {
+                if !over_cap(q) || producer_stopped(q) {
                     continue;
                 }
                 if starved {
@@ -339,7 +386,7 @@ fn aq_push_park(
                 libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
                 let keep_polling = drain();
                 libc::pthread_mutex_lock(ptr::addr_of_mut!((*q).m));
-                if over_cap(q) && (*q).abort == 0 {
+                if over_cap(q) && !producer_stopped(q) {
                     if keep_polling {
                         let ts = aq_park_deadline();
                         libc::pthread_cond_timedwait(
@@ -362,7 +409,7 @@ fn aq_push_park(
             }
         }
         (*q).parked = 0;
-        if (*q).abort != 0 {
+        if producer_stopped(q) {
             libc::pthread_mutex_unlock(ptr::addr_of_mut!((*q).m));
             libc::free(n as *mut c_void);
             return -1;

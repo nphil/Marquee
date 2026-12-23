@@ -1274,7 +1274,7 @@ fn drive_stream_restart(
     pa: &mut super::adapter::PlayerAdapter,
     now: u32,
 ) -> bool {
-    use super::stream_restart::{Act, Flight, Note, Observation};
+    use super::stream_restart::{Act, Continuation, Flight, Note, Observation};
     let playback = crate::route::playback_trace_generation();
     let picture = SHARED.frames.load(Relaxed) > 0;
     let lost = SHARED.stream_read_lost.load(Acquire);
@@ -1293,6 +1293,12 @@ fn drive_stream_restart(
         });
     let can_act = eng.stage >= Stage::Playing && !(eng.flushed && eng.rebase_pending);
     let direct = !crate::route::is_transcoding(ps);
+    let splice = eng.splice_ready.then(|| super::splice::margin(base)).flatten();
+    let continuation = match eng.splicing {
+        false => Continuation::None,
+        true if super::splice::joined() => Continuation::Joined,
+        true => Continuation::Reading,
+    };
     let requested = Some(TX.seek_to_ns.load(Relaxed)).filter(|t| *t >= 0);
     // A seek no running demuxer will serve: a direct play's went with its read, and an Engine that
     // is not up is about to be replaced by a reload that would drop the request.
@@ -1333,6 +1339,9 @@ fn drive_stream_restart(
             Some(crate::route::RestartFlight::Gone) => Flight::Gone,
             Some(crate::route::RestartFlight::Pending) | None => Flight::Pending,
         },
+        splice,
+        continuation,
+        wifi: pa.stream_restart().link_due(now).then(super::splice::wifi_is_back),
     };
     let (act, note) = pa.stream_restart().step(now, obs);
     // The restart owns that seek now.
@@ -1355,6 +1364,11 @@ fn drive_stream_restart(
             Note::Restarted { opened_ms, stopped_ms } => {
                 format!("{what} restarted: opened in {opened_ms} ms, picture stopped for {stopped_ms} ms")
             }
+            Note::Spliced { opened_ms, stopped_ms } => {
+                format!("{what} spliced: joined after {opened_ms} ms, picture stopped for {stopped_ms} ms")
+            }
+            Note::SpliceFailed => "splice failed, playing out what is queued".to_string(),
+            Note::GoingBack => "Wi-Fi is the route again, splicing onto it".to_string(),
             Note::Cancelled(why) => format!("restart cancelled ({why})"),
             Note::GaveUp { after_s } => format!("restart gave up after {after_s} s"),
         });
@@ -1377,6 +1391,26 @@ fn drive_stream_restart(
             super::log("stream lost at the end of the film; ending normally");
             SHARED.demux_io_failed.store(false, Release);
             SHARED.stream_read_lost.store(false, Release);
+            false
+        }
+        Act::Splice(ticket) => {
+            let Some(eng) = pa.engine() else { return false };
+            // A flight dropped under the splice (the Engine was replaced) leaves this reader alone.
+            let prepared = crate::route::restart_flight_status(ticket) == crate::route::RestartFlight::Prepared;
+            if prepared && !super::engine::park_reader(eng) {
+                return false;
+            }
+            let started = prepared
+                && crate::route::install_spliced_flight(ps, ticket)
+                && super::engine::continue_stream(ps, eng);
+            if !started {
+                crate::route::drop_restart_flight(ticket);
+                // A reader already stopped leaves the stream lost, whatever it was before.
+                if super::engine::reader_stopped(eng) {
+                    crate::ff::lose_stream();
+                }
+            }
+            pa.stream_restart().spliced(now, started);
             false
         }
         Act::Reload { ticket, at_ns } => {

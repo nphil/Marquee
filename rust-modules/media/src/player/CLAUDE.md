@@ -98,6 +98,13 @@ and seeks by time via `av_seek_frame` (libavformat's own Cues index).
   set by `ff` only after a picture): `pump::drive_stream_restart` observes, steps it and carries the
   step out, and while a restart is owed the pump's source-failure branches and the stall watch are
   off. Teardown cancels it (`cancel_stream_restart`).
+- `splice.rs` — continuing a lost progressive remux in the running Engine. The demuxer remembers the
+  video AUs it pushed; `engine::park_reader` detaches it from the queues (`aq_detach`: it sees an
+  abort, the feeder sees nothing) and `engine::continue_stream` starts one in `Mode::Continue`,
+  which pushes nothing until its AUs equal the remembered run, rebases onto the old clock and drops
+  audio up to the queued tail. A continuation publishes nothing about the film (tracks, duration,
+  raster, fonts, side anchor). A new per-film publication in `ff::demux` needs the same
+  `!continuing` guard.
 - **A starved progressive stream is HELD and reads Buffering, like a starved HLS one**
   (`pump::maybe_begin_rebuffer`, `clock_debt.rs`): direct play and remux at Quality=Original, and a
   fixed quality's progressive re-encode (`route::takes_progressive_hold`). None has rungs to drop,
