@@ -7,7 +7,9 @@
 //! on the same file.
 //!
 //! A playback restarted while its server was not reachable over Wi-Fi goes back once Wi-Fi has been
-//! the route again for [`BACK_AFTER_MS`], by the same splice and never by a reload.
+//! the route again for [`BACK_AFTER_MS`], by the same splice, if the film needs it
+//! ([`BACK_ABOVE_KBPS`]). A refused session leaves it where it is; a join that keeps failing after
+//! the old read has stopped ends in the reload above.
 //!
 //! Pure: `pump` observes, steps this once a tick and carries the step out. One *episode* runs from
 //! a loss until the restarted stream has played [`HEALTHY_NS`]; its attempts (and the waits between
@@ -36,8 +38,12 @@ const STUCK_MS: u32 = 3_000;
 const HEALTHY_NS: i64 = 10_000_000_000;
 /// A way back to Wi-Fi waits for the route to have been there this long,
 const BACK_AFTER_MS: u32 = 30_000;
-/// and for this much film queued.
+/// and for this much film queued,
 const BACK_QUEUED_NS: i64 = 20_000_000_000;
+/// and only for a film whose mean bitrate leaves the TV's 100 Mbit/s wired port too little reserve.
+/// A lighter one takes the new route at its next seek or episode: a way back has stopped the old
+/// stream before the new one has joined, so a failed join costs a healthy film a reload.
+const BACK_ABOVE_KBPS: i64 = 60_000;
 /// The route is looked at this often.
 const LINK_EVERY_MS: u32 = 1_000;
 /// A queued tail this close to the duration is the film's end (`pump`'s end-of-film tolerance).
@@ -198,9 +204,13 @@ impl StreamRestart {
         self.episode.is_some() || self.gave_up || self.away
     }
 
-    /// Whether [`Observation::wifi`] is wanted this tick.
-    pub(super) fn link_due(&mut self, now: u32) -> bool {
-        let due = self.away && self.episode.is_none() && now.wrapping_sub(self.link_looked_ms) >= LINK_EVERY_MS;
+    /// Whether [`Observation::wifi`] is wanted this tick, for a film of this mean bitrate. Without it
+    /// there is no way back.
+    pub(super) fn link_due(&mut self, now: u32, film_kbps: i64) -> bool {
+        let due = self.away
+            && film_kbps > BACK_ABOVE_KBPS
+            && self.episode.is_none()
+            && now.wrapping_sub(self.link_looked_ms) >= LINK_EVERY_MS;
         if due {
             self.link_looked_ms = now;
         }
@@ -367,8 +377,9 @@ impl StreamRestart {
             }
             _ => {}
         }
-        // Committed to a splice, an action waits it out: its reload takes the Engine down, splice
-        // and all.
+        // Committed to a splice, an action is not this machine's to answer. It waits only for the old
+        // reader to stop (a frame or two, never for the join); then the pump carries it out, and its
+        // reload takes the Engine down, splice and all.
         if !matches!(ep.phase, Phase::Stopping { .. } | Phase::Splicing { .. }) {
             if let Some(seek) = obs.seek_ns {
                 (ep.restart_ns, ep.tail_ns, ep.dry, ep.phase, ep.splices) = (seek, seek, true, Phase::Waiting, 0);
@@ -897,7 +908,7 @@ mod tests {
     fn wifi_for(run: &mut Run, seconds: u32) -> Vec<Act> {
         (0..seconds)
             .filter_map(|_| {
-                run.obs.wifi = run.machine.link_due(run.now + 1_000).then_some(true);
+                run.obs.wifi = run.machine.link_due(run.now + 1_000, 80_000).then_some(true);
                 Some(run.tick(1_000).0).filter(|a| *a != Act::Nothing)
             })
             .collect()
@@ -940,6 +951,14 @@ mod tests {
         let mut short = away_and_playing();
         (short.obs.video_tail_ns, short.obs.audio_tail_ns) = (Some(165 * S), Some(165 * S));
         assert_eq!(wifi_for(&mut short, 60), [], "under twenty seconds queued");
+    }
+
+    #[test]
+    fn only_a_film_near_the_wired_ports_limit_is_moved_back() {
+        let mut run = away_and_playing();
+        assert!(!run.machine.link_due(run.now + 1_000, 60_000));
+        assert!(!run.machine.link_due(run.now + 1_000, 0), "unknown bitrate");
+        assert!(run.machine.link_due(run.now + 1_000, 60_001));
     }
 
     #[test]

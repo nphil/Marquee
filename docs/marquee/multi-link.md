@@ -60,8 +60,10 @@ chapters, the timeline report, Up Next, the sleep timer and the statistics do no
 (`player/splice.rs`). Two such sessions of one file carry byte-identical video, so the join is found
 by content: the new session is read past what is queued until its last 48 video frames equal the
 queued ones by size and hash, their timestamps give the difference between the two sessions' clocks,
-and audio already queued is dropped. A queue that runs dry meanwhile holds the picture until the
-join. Subtitle cues keep their store; the new session's attached fonts are not loaded again.
+and audio already queued is dropped. Audio past the queued end that the new session holds ahead of
+the matching picture is kept (its last 3 s) and pushed at the join. A queue that runs dry meanwhile
+holds the picture until the join. Subtitle cues keep their store; the new session's attached fonts
+are not loaded again.
 
 **Anything else, and a splice that fails** (different codecs or tracks, a re-encoded video, no match
 in 2400 frames, another loss), plays out what is queued and reloads where it ends. A conversion
@@ -71,8 +73,14 @@ restarts where it stopped.
 
 **The way back to Wi-Fi.** A playback that was restarted while its connection was not on Wi-Fi
 splices onto Wi-Fi once the route to the server has been Wi-Fi for 30 s and at least 20 s of film is
-queued. It is tried once per loss and never reloads: if it cannot splice, playback stays where it
-is. A film that never lost its stream is not touched.
+queued, and only if the film's mean bitrate is above 60 Mbit/s. A lighter film leaves the TV's
+100 Mbit/s wired port enough reserve and stays on it until the next seek or episode. A film that
+never lost its stream is not touched.
+
+It is tried once per loss. If the server refuses the new session, playback carries on over the old
+connection. Once the old read has stopped, a failed join gets one more splice; if that fails too,
+the queued film plays out and reloads where it ends, on Wi-Fi. The connection's two ends are read
+from the connection itself (no name lookup); without them there is no way back.
 
 Nothing opens while the viewer is paused. Attempts wait as reconnects do, and after 30 s of stopped
 picture the usual error screen shows. A seek, track or quality change, stop, app switch or new title

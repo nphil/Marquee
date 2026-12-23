@@ -2382,6 +2382,20 @@ pub fn http_shutdown(hs: *mut HttpStream) {
     }
 }
 
+/// The server `hs` is connected to and the local address it connected from; `None` once it is closed.
+/// For the thread that owns the stream.
+pub fn http_endpoints(hs: *const HttpStream) -> Option<(std::net::SocketAddr, std::net::IpAddr)> {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: the caller's live stream.
+    let fd = unsafe { hs.as_ref() }?.fd();
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: only borrowed: `ManuallyDrop` never closes it.
+    let socket = std::mem::ManuallyDrop::new(unsafe { std::net::TcpStream::from_raw_fd(fd) });
+    Some((socket.peer_addr().ok()?, socket.local_addr().ok()?.ip()))
+}
+
 /// Serialises `shutdown(2)` against `close(2)` on a stream's descriptor — see [`http_shutdown`].
 ///
 /// One process-wide gate rather than a field on `HttpStream`: the struct is `#[repr(C)]` and built

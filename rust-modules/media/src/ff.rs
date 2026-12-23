@@ -456,6 +456,7 @@ plx_base::dynlib! {
     fn av_packet_alloc() -> *mut AVPacket;
     fn av_packet_free(pkt: *mut *mut AVPacket);
     fn av_packet_unref(pkt: *mut AVPacket);
+    fn av_packet_clone(src: *const AVPacket) -> *mut AVPacket;
     fn avcodec_get_name(id: c_int) -> *const c_char;
     fn av_bsf_get_by_name(name: *const c_char) -> *const AVBitStreamFilter;
     // Image-subtitle software decode (PGS/VobSub/DVB → paletted bitmap). The classic 3.x
@@ -1847,6 +1848,15 @@ enum Src {
 }
 
 impl Src {
+    /// The server this source is connected to and the local address it connected from.
+    fn endpoints(&self) -> Option<(std::net::SocketAddr, std::net::IpAddr)> {
+        match self {
+            Src::Socket { hs, .. } => plx_net::stream::http_endpoints(*hs),
+            Src::Curl(cs) => cs.endpoints(),
+            Src::Idle => None,
+        }
+    }
+
     /// What the transport has RECEIVED of the current body beyond what FFmpeg has read — the
     /// one completion question both sources answer (`stream::BodyReceipt`).
     fn body_receipt(&mut self) -> plx_net::stream::BodyReceipt {
@@ -3786,6 +3796,22 @@ unsafe fn rebase_packet(pkt: *mut AVPacket, st: *mut AVStream, origin_ns: i64) {
     let by = av_rescale_q(origin_ns, NS_TB, stream_time_base(st));
     (*pkt).pts = rebase_ts((*pkt).pts, by);
     (*pkt).dts = rebase_ts((*pkt).dts, by);
+}
+
+/// A packet of its own, freed with it.
+struct HeldPacket(*mut AVPacket);
+
+impl HeldPacket {
+    fn into_raw(self) -> *mut AVPacket {
+        std::mem::ManuallyDrop::new(self).0
+    }
+}
+
+impl Drop for HeldPacket {
+    fn drop(&mut self) {
+        // SAFETY: the packet is this value's own; a null one is ignored.
+        unsafe { av_packet_free(&mut self.0) }
+    }
 }
 
 /// What two sessions of one film must share for one to continue the other: every stream's codec, and
@@ -9526,8 +9552,9 @@ pub fn demux(
         *SHARED.side_anchor.lock().unwrap_or_else(|e| e.into_inner()) = None;
         splice::reset();
     }
-    // Until the queued end is found, nothing of a continuation is pushed.
+    // Until the queued end is found, nothing of a continuation is pushed; its audio is held.
     let mut search: Option<splice::Join> = None;
+    let mut backlog: splice::Backlog<HeldPacket> = splice::Backlog::new();
     let mut joined = false;
     // The queued audio ends here; a continuation feeds only what comes after.
     let audio_floor = SHARED.hls_audio_tail_ns.load(Ordering::Acquire);
@@ -9742,7 +9769,7 @@ pub fn demux(
 
                 crate::player::log(&format!("ff: open ms={}", open_began.elapsed().as_millis()));
                 if mode != splice::Mode::Off {
-                    splice::note_link(origin.host(), u16::try_from(origin.port()).unwrap_or(0));
+                    splice::note_link(src.endpoints());
                 }
                 let multi = multi_reader(&src, &origin, &path, &url, size);
 
@@ -10295,7 +10322,7 @@ pub fn demux(
                 let mut annexb_wait_key = (nal_input == NalInput::StartCodes).then_some(0u32);
                 let mut annexb_rejected = 0u32;
 
-                let pkt = av_packet_alloc();
+                let mut pkt = av_packet_alloc();
                 if pkt.is_null() {
                     crate::player::log("ff: packet_alloc failed");
                     avformat_close_input(&mut fmt);
@@ -10392,7 +10419,16 @@ pub fn demux(
                         }
                         SHARED.first_audio_pts.store(i64::MIN, Ordering::Release);
                     }
-                    let r = av_read_frame(fmt, pkt);
+                    let held = if search.is_none() { backlog.take() } else { None };
+                    let r = match held {
+                        // Audio read before the join is handed out as though just read.
+                        Some(held) => {
+                            av_packet_free(&mut pkt);
+                            pkt = held.into_raw();
+                            0
+                        }
+                        None => av_read_frame(fmt, pkt),
+                    };
                     if let Some(trace) = seek_trace.as_mut() {
                         trace.packet();
                     }
@@ -10604,8 +10640,22 @@ pub fn demux(
                         if mode != splice::Mode::Off {
                             splice::mark(&aubuf, pts, is_key);
                         }
-                    } else if search.is_some()
-                        || (continuing && si == ai && pts_ns(pkt, *streams.add(ai as usize)) < audio_floor.saturating_add(5_000_000))
+                    } else if search.is_some() {
+                        if si == ai && FEED_AUDIO.load(Ordering::Relaxed) {
+                            let ast = *streams.add(ai as usize);
+                            let held = HeldPacket(av_packet_clone(pkt));
+                            if !held.0.is_null() {
+                                let pts = pts_ns(held.0, ast);
+                                // Back to the session's own clock: the join moves it, and the
+                                // replay puts it on the film's.
+                                rebase_packet(held.0, ast, -origin_ns);
+                                backlog.hold(pts, held);
+                            }
+                        }
+                        av_packet_unref(pkt);
+                    } else if continuing
+                        && si == ai
+                        && pts_ns(pkt, *streams.add(ai as usize)) < audio_floor.saturating_add(5_000_000)
                     {
                         av_packet_unref(pkt);
                     } else if si == ai && FEED_AUDIO.load(Ordering::Relaxed) {
@@ -10878,8 +10928,7 @@ pub fn demux(
 
                 // cleanup this stream (we own pb, so close_input won't free the AVIO)
                 sub_tracks.close(); // reopened fresh on the next outer pass
-                let mut pkt_m = pkt;
-                av_packet_free(&mut pkt_m);
+                av_packet_free(&mut pkt);
                 avformat_close_input(&mut fmt);
                 free_avio(avio);
                 let _ = &state; // keep the AvioState alive until after free_avio
@@ -10992,6 +11041,10 @@ mod pcm_decode_tests;
 #[cfg(test)]
 #[path = "ff_late_audio_tests.rs"]
 mod late_audio_tests;
+
+#[cfg(test)]
+#[path = "ff_splice_tests.rs"]
+mod splice_tests;
 
 #[cfg(test)]
 #[path = "ff_xheaac_tests.rs"]

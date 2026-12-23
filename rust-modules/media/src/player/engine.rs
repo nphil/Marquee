@@ -3120,15 +3120,52 @@ fn interrupt_transport() {
     crate::curlio::abort_active();
 }
 
+/// Make the demuxer that fills `queues` return, keeping what it queued.
+pub(crate) fn detach_reader<'a>(queues: impl IntoIterator<Item = &'a mut AuQueue>) {
+    for q in queues {
+        crate::aq::aq_detach(q);
+    }
+    interrupt_transport();
+}
+
+/// A demuxer that joins `path` onto what `video` and `audio` hold, reading through a fresh stream
+/// in `hs`. The one that filled them has been joined.
+pub(crate) fn spawn_continuation(
+    origin: plx_plex::plex::Origin,
+    path: String,
+    acodec: String,
+    video: &mut AuQueue,
+    audio: &mut AuQueue,
+    hs: &mut Box<HttpStream>,
+) -> Option<std::thread::JoinHandle<()>> {
+    let keepalive = crate::ff::wants_keepalive(true, origin.host());
+    splice::clear_joined();
+    crate::aq::aq_reopen(video);
+    crate::aq::aq_reopen(audio);
+    SHARED.stream_read_lost.store(false, Ordering::Release);
+    SHARED.demux_io_failed.store(false, Ordering::Release);
+    SHARED.demux_failed.store(false, Ordering::Release);
+    // Stopping the old reader latched an interrupt on its stream for good ([`detach_reader`]), so
+    // the continuation reads through a fresh one.
+    let mut fresh = plx_net::stream::http_stream_boxed();
+    SHARED.hs_ptr.store(&mut *fresh, Ordering::Release);
+    plx_net::stream::http_close(&mut **hs);
+    *hs = fresh;
+    let aqp = threads::SendPtr(video as *mut AuQueue);
+    let aqap = threads::SendPtr(audio as *mut AuQueue);
+    let hsp = threads::SendPtr(&mut **hs as *mut HttpStream);
+    plx_base::task::spawn_off_frame_keeping("demux", move |off| {
+        plx_net::stream::set_thread_keepalive(keepalive);
+        crate::ff::demux(off, origin, path, acodec, None, None, aqp, aqap, hsp, None, splice::Mode::Continue)
+    })
+}
+
 /// A splice's first step: stop this Engine's demuxer and keep its queues. `false` until it has
 /// returned; ask again.
 pub(super) fn park_reader(eng: &mut Engine) -> bool {
     let Some(demux) = &eng.stream_th else { return true };
     if !demux.is_finished() {
-        for q in [eng.aq_video.as_mut(), eng.aq_audio.as_mut()].into_iter().flatten() {
-            crate::aq::aq_detach(&mut **q);
-        }
-        interrupt_transport();
+        detach_reader([eng.aq_video.as_deref_mut(), eng.aq_audio.as_deref_mut()].into_iter().flatten());
         return false;
     }
     if let Some(demux) = eng.stream_th.take() {
@@ -3155,26 +3192,12 @@ pub(super) fn continue_stream(ps: &crate::route::PlaybackSession, eng: &mut Engi
         plx_base::eventlog::log("stream: refused insecure credential transport");
         return false;
     }
-    let (Some(qv), Some(qa)) = (eng.aq_video.as_mut(), eng.aq_audio.as_mut()) else {
+    let (Some(qv), Some(qa)) = (eng.aq_video.as_deref_mut(), eng.aq_audio.as_deref_mut()) else {
         return false;
     };
-    let (origin, path) = (su.origin, su.path);
-    log(&stream_open_log_line(&origin.log_form(), &path));
-    let keepalive = crate::ff::wants_keepalive(true, origin.host());
+    log(&stream_open_log_line(&su.origin.log_form(), &su.path));
     let acodec = crate::route::stream_acodec(ps);
-    splice::clear_joined();
-    crate::aq::aq_reopen(&mut **qv);
-    crate::aq::aq_reopen(&mut **qa);
-    SHARED.stream_read_lost.store(false, Ordering::Release);
-    SHARED.demux_io_failed.store(false, Ordering::Release);
-    SHARED.demux_failed.store(false, Ordering::Release);
-    let aqp = threads::SendPtr(&mut **qv as *mut AuQueue);
-    let aqap = threads::SendPtr(&mut **qa as *mut AuQueue);
-    let hsp = threads::SendPtr(&mut *eng.hs as *mut HttpStream);
-    eng.stream_th = plx_base::task::spawn_off_frame_keeping("demux", move |off| {
-        plx_net::stream::set_thread_keepalive(keepalive);
-        crate::ff::demux(off, origin, path, acodec, None, None, aqp, aqap, hsp, None, splice::Mode::Continue)
-    });
+    eng.stream_th = spawn_continuation(su.origin, su.path, acodec, qv, qa, &mut eng.hs);
     eng.splicing = eng.stream_th.is_some();
     eng.splicing
 }

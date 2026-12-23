@@ -155,6 +155,7 @@
 #![allow(non_camel_case_types)]
 
 use std::ffi::CString;
+use std::net::{IpAddr, SocketAddr};
 use std::os::raw::{c_char, c_int, c_long, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -422,6 +423,32 @@ impl ConnLedger {
             e.logged = false;
         }
     }
+}
+
+/// The server `easy`'s connection goes to and the local address it was made from.
+fn endpoints_of(easy: *mut CURL) -> Option<(SocketAddr, IpAddr)> {
+    const CURLINFO_PRIMARY_IP: c_int = 0x10_0000 + 32;
+    const CURLINFO_LOCAL_IP: c_int = 0x10_0000 + 41;
+    const CURLINFO_PRIMARY_PORT: c_int = 0x20_0000 + 40;
+    if easy.is_null() {
+        return None;
+    }
+    let address = |info: c_int| -> Option<IpAddr> {
+        let mut text: *const c_void = std::ptr::null();
+        // SAFETY: a live handle and a string id; the string is the handle's and is copied out here.
+        let rc = unsafe { plx_net::net::curl_easy_getinfo_ptr(easy, info, &mut text) };
+        if rc != 0 || text.is_null() {
+            return None;
+        }
+        unsafe { std::ffi::CStr::from_ptr(text.cast()) }.to_str().ok()?.parse().ok()
+    };
+    let mut port: c_long = 0;
+    // SAFETY: a live handle and a long id.
+    if unsafe { plx_net::net::curl_easy_getinfo_long(easy, CURLINFO_PRIMARY_PORT, &mut port) } != 0 {
+        return None;
+    }
+    let server = SocketAddr::new(address(CURLINFO_PRIMARY_IP)?, u16::try_from(port).ok()?);
+    Some((server, address(CURLINFO_LOCAL_IP)?))
 }
 
 /// `CURLINFO_HTTP_VERSION` of `easy`, 0 when libcurl does not say.
@@ -2128,6 +2155,11 @@ impl CurlSource {
             reopen_failed: false,
         });
         self.heal_pending = true;
+    }
+
+    /// Both ends of the running transfer's connection.
+    pub fn endpoints(&self) -> Option<(SocketAddr, IpAddr)> {
+        endpoints_of(self.easy)
     }
 
     /// Total size of the resource, or -1 when the server never said. What `AVSEEK_SIZE` answers.

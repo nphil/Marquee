@@ -7,7 +7,7 @@
 //! which the same run gives. The Engine, the queues and the film's clock never notice.
 
 use std::collections::VecDeque;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -21,6 +21,9 @@ const SEARCH: usize = 2400;
 const HASHED: usize = 512;
 /// How far before the queued end a continuation is opened, beyond the keyframe interval below.
 const MARGIN_NS: i64 = 3_000_000_000;
+/// How far back [`Backlog`] reaches, and its hard bound.
+const BACKLOG_NS: i64 = 3_000_000_000;
+const BACKLOG_PACKETS: usize = 4096;
 
 /// What a demuxer does about continuations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +202,32 @@ pub fn joined() -> bool {
     JOINED.load(Ordering::Acquire)
 }
 
+/// The audio a continuation reads while it searches. A file may hold audio ahead of the video it
+/// plays with, so some of what precedes the join in the new session still follows the queued audio.
+pub struct Backlog<T> {
+    held: VecDeque<(i64, T)>,
+}
+
+impl<T> Backlog<T> {
+    pub const fn new() -> Self {
+        Backlog { held: VecDeque::new() }
+    }
+
+    pub fn hold(&mut self, pts: i64, packet: T) {
+        while self.held.len() >= BACKLOG_PACKETS
+            || self.held.front().is_some_and(|(first, _)| pts - first > BACKLOG_NS)
+        {
+            self.held.pop_front();
+        }
+        self.held.push_back((pts, packet));
+    }
+
+    /// The oldest held packet.
+    pub fn take(&mut self) -> Option<T> {
+        self.held.pop_front().map(|(_, packet)| packet)
+    }
+}
+
 /// The local address a new connection to `server` would use now. Sends nothing.
 fn source_to(server: SocketAddr) -> Option<IpAddr> {
     let socket = UdpSocket::bind(if server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).ok()?;
@@ -206,10 +235,15 @@ fn source_to(server: SocketAddr) -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
-/// The demuxer, once its connection is up (off the frame thread: it resolves the name).
-pub fn note_link(host: &str, port: u16) {
-    let server = (host, port).to_socket_addrs().ok().and_then(|mut all| all.next());
-    *lock(&LINK) = server.and_then(|server| Some((server, source_to(server)?)));
+/// The demuxer, once its connection is up: both of the connection's ends. `None`: there is no way
+/// back.
+pub fn note_link(link: Option<(SocketAddr, IpAddr)>) {
+    *lock(&LINK) = link;
+}
+
+#[cfg(test)]
+pub(crate) fn link() -> Option<(SocketAddr, IpAddr)> {
+    *lock(&LINK)
 }
 
 /// The route to the server is on Wi-Fi now and the running connection is not.

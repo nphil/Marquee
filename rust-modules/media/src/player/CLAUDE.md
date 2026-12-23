@@ -102,7 +102,10 @@ and seeks by time via `av_seek_frame` (libavformat's own Cues index).
   video AUs it pushed; `engine::park_reader` detaches it from the queues (`aq_detach`: it sees an
   abort, the feeder sees nothing) and `engine::continue_stream` starts one in `Mode::Continue`,
   which pushes nothing until its AUs equal the remembered run, rebases onto the old clock and drops
-  audio up to the queued tail. A continuation publishes nothing about the film (tracks, duration,
+  audio up to the queued tail (later audio read before the match is held in `splice::Backlog`).
+  `engine::spawn_continuation` reads through a fresh `HttpStream`: the stopped reader's stays
+  interrupted for good. `ff_splice_tests.rs` runs both sessions through the real queues
+  (`make check-ffmpeg`). A continuation publishes nothing about the film (tracks, duration,
   raster, fonts, side anchor). A new per-film publication in `ff::demux` needs the same
   `!continuing` guard.
 - **A starved progressive stream is HELD and reads Buffering, like a starved HLS one**
