@@ -51,7 +51,10 @@
 //!   replacement alone and the encoder still on screen is untouched.
 //! - **One flight at a time.** There is a single mailbox slot and a single flight phase;
 //!   [`flight_outstanding`] is the question the pump's seek branches and the presentation hold
-//!   ask. A second post into an occupied slot discards what it replaces.
+//!   ask. A second post into an occupied slot discards what it replaces, except that a dropped
+//!   flight's late landing is discarded itself rather than replace the current flight's. The pump
+//!   reaps a stale landing every tick ([`discard_stale_flight_landing`]): a restart's is taken by
+//!   no other drain.
 //! - **A flight does not outlive its Engine.** A full teardown clears the slot. An app-switch suspend
 //!   (`begin_engine_teardown(true)`) drops the outstanding flight of EVERY owner kind, because the
 //!   foreground restore reserves its own transaction and a flight left behind would refuse it (and, an
@@ -245,15 +248,25 @@ static RETRANSCODE_CLAIM_LANDED: AtomicBool = AtomicBool::new(false);
 
 /// Publish a landing for the frame thread's next drain.
 pub(super) fn post_claim_landing(landing: RetranscodeClaimLanding) {
-    let replaced = {
+    // Held across the post (mailbox under reducer, never the other way).
+    let reducer = held_reducer();
+    let dropped = {
         let mut slot = RETRANSCODE_CLAIM_SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        let replaced = slot.replace(landing);
-        RETRANSCODE_CLAIM_LANDED.store(true, Ordering::Release);
-        replaced
+        // A flight given up while its worker ran can finish after the one dispatched since.
+        let late = !reducer.waits_on(landing.owner.serial())
+            && slot.as_ref().is_some_and(|held| reducer.waits_on(held.owner.serial()));
+        if late {
+            Some(landing)
+        } else {
+            let replaced = slot.replace(landing);
+            RETRANSCODE_CLAIM_LANDED.store(true, Ordering::Release);
+            replaced
+        }
     };
-    // A landing nobody drained (its pump stopped, or the Engine went away) is stale by now; the
-    // newest flight owns the slot, and what the old one registered must not run on unowned.
-    if let Some(old) = replaced {
+    drop(reducer);
+    // Whichever is left out is stale (its pump stopped, its Engine went away, or its flight was
+    // dropped), and what it registered must not run on unowned.
+    if let Some(old) = dropped {
         old.result.discard();
     }
 }

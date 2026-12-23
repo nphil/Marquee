@@ -2750,6 +2750,17 @@ fn the_stale_arms_of_the_drain_stop_their_encoder_off_the_frame_thread() {
     }
     wait_until("the stale-ticket encoder stop", || stop_seen(&log, "stale-ticket-session"));
 
+    // A dropped flight's worker finishing after the current one's: the late landing is the one
+    // left out of the mailbox, and stopped.
+    PLAYER_CONTROL.lock().unwrap_or_else(|e| e.into_inner()).phase = ControlPhase::Applying(4);
+    post_claim_landing(landing("current-session", worker_ticket(), 4));
+    post_claim_landing(landing("late-session", worker_ticket(), 3));
+    let held = RETRANSCODE_CLAIM_SLOT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.owner.serial());
+    assert_eq!(held, Some(4));
+    wait_until("the late landing's encoder stop", || stop_seen(&log, "late-session"));
+    assert!(!stop_seen(&log, "current-session"));
+    discard_retranscode_claim_slot();
+
     live.finish();
     cleanup(&mut ps);
 }

@@ -53,7 +53,8 @@ When a read fails for good after the film has shown a picture, on any server, co
 there is no error, end of stream, scrobble or Up Next: the queued media plays out and playback
 restarts where it ends (`player/stream_restart.rs`). A conversion opens a new server session with
 the same tracks once less than 8 s is queued, and reloads onto it when the queue runs out; a file
-is reloaded then. Nothing opens while the viewer is paused. Attempts wait as reconnects do, and
+is reloaded then. A picture that stops for 3 s with film still queued restarts where it stopped.
+Nothing opens while the viewer is paused. Attempts wait as reconnects do, and
 after 30 s of stopped picture the usual error screen shows. A seek, track or quality change, stop,
 app switch or new title takes over from a pending restart. A read that fails before the first
 picture goes through the failed-open recovery, and a queue that already reaches the end of the

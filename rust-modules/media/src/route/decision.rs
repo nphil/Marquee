@@ -1598,6 +1598,14 @@ pub(super) struct PlayerControl {
 }
 
 impl PlayerControl {
+    /// Whether the reducer is in the flight phase for exactly `serial` ([`flight_phase_is`]).
+    pub(super) fn waits_on(&self, serial: u64) -> bool {
+        match self.phase {
+            ControlPhase::Applying(s) => s == serial,
+            phase => phase.preparing_serial() == Some(serial) && self.flight == Some(serial),
+        }
+    }
+
     /// The id item `rating_key` of server `sid` last reported under, if it has.
     fn reported_session_of(&self, sid: ServerId, rating_key: &str) -> Option<String> {
         self.reported_timeline
@@ -2707,11 +2715,12 @@ pub(super) fn flight_phase_open() -> bool {
 /// out) must be dropped rather than applied; see `take_ready_flight`. The primitive under
 /// [`flight_is_current`] (`flight.rs`), the name every holder outside this file uses.
 pub(super) fn flight_phase_is(serial: u64) -> bool {
-    let control = PLAYER_CONTROL.lock().unwrap_or_else(|e| e.into_inner());
-    match control.phase {
-        ControlPhase::Applying(s) => s == serial,
-        phase => phase.preparing_serial() == Some(serial) && control.flight == Some(serial),
-    }
+    held_reducer().waits_on(serial)
+}
+
+/// The reducer, held: while it is, no flight is dropped or dispatched.
+pub(super) fn held_reducer() -> std::sync::MutexGuard<'static, PlayerControl> {
+    PLAYER_CONTROL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether the flight that is outstanding is a recovery's ([`begin_recovery_flight`]): the pump's
