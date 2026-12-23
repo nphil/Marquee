@@ -1274,7 +1274,7 @@ fn drive_stream_restart(
     pa: &mut super::adapter::PlayerAdapter,
     now: u32,
 ) -> bool {
-    use super::stream_restart::{Act, Flight, Note, Observation};
+    use super::stream_restart::{Act, Continuation, Flight, Note, Observation};
     let playback = crate::route::playback_trace_generation();
     let picture = SHARED.frames.load(Relaxed) > 0;
     let lost = SHARED.stream_read_lost.load(Acquire);
@@ -1293,6 +1293,12 @@ fn drive_stream_restart(
         });
     let can_act = eng.stage >= Stage::Playing && !(eng.flushed && eng.rebase_pending);
     let direct = !crate::route::is_transcoding(ps);
+    let splice = eng.splice_ready.then(|| super::splice::margin(base)).flatten();
+    let continuation = match eng.splicing {
+        false => Continuation::None,
+        true if super::splice::joined() => Continuation::Joined,
+        true => Continuation::Reading,
+    };
     let requested = Some(TX.seek_to_ns.load(Relaxed)).filter(|t| *t >= 0);
     // A seek no running demuxer will serve: a direct play's went with its read, and an Engine that
     // is not up is about to be replaced by a reload that would drop the request.
@@ -1333,6 +1339,12 @@ fn drive_stream_restart(
             Some(crate::route::RestartFlight::Gone) => Flight::Gone,
             Some(crate::route::RestartFlight::Pending) | None => Flight::Pending,
         },
+        splice,
+        continuation,
+        wifi: pa
+            .stream_restart()
+            .link_due(now, crate::route::transport_kbps(ps))
+            .then(super::splice::wifi_is_back),
     };
     let (act, note) = pa.stream_restart().step(now, obs);
     // The restart owns that seek now.
@@ -1355,6 +1367,11 @@ fn drive_stream_restart(
             Note::Restarted { opened_ms, stopped_ms } => {
                 format!("{what} restarted: opened in {opened_ms} ms, picture stopped for {stopped_ms} ms")
             }
+            Note::Spliced { opened_ms, stopped_ms } => {
+                format!("{what} spliced: joined after {opened_ms} ms, picture stopped for {stopped_ms} ms")
+            }
+            Note::SpliceFailed => "splice failed, playing out what is queued".to_string(),
+            Note::GoingBack => "Wi-Fi is the route again, splicing onto it".to_string(),
             Note::Cancelled(why) => format!("restart cancelled ({why})"),
             Note::GaveUp { after_s } => format!("restart gave up after {after_s} s"),
         });
@@ -1377,6 +1394,26 @@ fn drive_stream_restart(
             super::log("stream lost at the end of the film; ending normally");
             SHARED.demux_io_failed.store(false, Release);
             SHARED.stream_read_lost.store(false, Release);
+            false
+        }
+        Act::Splice(ticket) => {
+            let Some(eng) = pa.engine() else { return false };
+            // A flight dropped under the splice (the Engine was replaced) leaves this reader alone.
+            let prepared = crate::route::restart_flight_status(ticket) == crate::route::RestartFlight::Prepared;
+            if prepared && !super::engine::park_reader(eng) {
+                return false;
+            }
+            let started = prepared
+                && crate::route::install_spliced_flight(ps, ticket)
+                && super::engine::continue_stream(ps, eng);
+            if !started {
+                crate::route::drop_restart_flight(ticket);
+                // A reader already stopped leaves the stream lost, whatever it was before.
+                if super::engine::reader_stopped(eng) {
+                    crate::ff::lose_stream();
+                }
+            }
+            pa.stream_restart().spliced(now, started);
             false
         }
         Act::Reload { ticket, at_ns } => {
@@ -4025,6 +4062,91 @@ mod flight_tests {
         // Frames go on: the cancelled flight may answer last, into an empty mailbox.
         rig.frames_until("the lost and the cancelled sessions' stops", |r| r.flight.stopped().len() >= 2);
         assert!(rig.flight.stopped().iter().any(|s| s == "rig-1"));
+        assert!(!rig.flight.stopped().contains(&current));
+        assert_nothing_ended();
+    }
+
+    /// A conversion that can be spliced, lost with 40 s queued.
+    fn a_lost_stream_to_splice() -> Rig {
+        let mut rig = Rig::new(0);
+        super::super::splice::reset();
+        for i in 0..10u8 {
+            super::super::splice::mark(&[i; 32], i64::from(i) * 40_000_000, i == 0);
+        }
+        rig.pa.engine().expect("engine").splice_ready = true;
+        queue_an_au(&mut rig);
+        lose_stream(&mut rig, 100);
+        rig
+    }
+
+    /// Frames until `done`, which may look at the Engine.
+    fn frames_to(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut Rig) -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done(rig) {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(2));
+            rig.frame();
+        }
+    }
+
+    fn splicing(rig: &mut Rig) -> bool {
+        rig.pa.engine().is_some_and(|eng| eng.splicing)
+    }
+
+    #[test]
+    fn a_seek_while_the_old_reader_stops_runs_as_soon_as_it_has() {
+        let mut rig = a_lost_stream_to_splice();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        rig.pa.engine().expect("engine").stream_th = plx_base::task::spawn_off_frame_keeping("demux", move |_| {
+            let _ = held.recv();
+        });
+        frames_to(&mut rig, "the old reader told to stop", |r| {
+            let eng = r.pa.engine().expect("engine");
+            eng.aq_video.as_deref_mut().is_some_and(|q| crate::aq::aq_is_detached(q))
+        });
+        rig.flight.hold_answers();
+        crate::player::request_seek(SEEK_TARGET_NS);
+        rig.frame();
+        drop(release);
+        frames_to(&mut rig, "the seek's request", |r| r.flight.decisions() == 2);
+        assert!(splicing(&mut rig) && !super::super::splice::joined(), "no join was waited for");
+        let spliced = crate::route::transcode_session(&rig.ps).to_string();
+        rig.flight.release_answers();
+        rig.frames_until("the seek's reload", |_| SHARED.disp_base.load(Relaxed) == SEEK_TARGET_NS);
+        assert_both_left_sessions_stop(&mut rig, &spliced);
+    }
+
+    #[test]
+    fn a_seek_or_a_track_change_while_the_join_is_searched_acts_at_once() {
+        for seek in [true, false] {
+            let mut rig = a_lost_stream_to_splice();
+            frames_to(&mut rig, "the continuation", splicing);
+            let spliced = crate::route::transcode_session(&rig.ps).to_string();
+            assert!(!crate::route::flight_outstanding(), "the continuation's own flight has landed");
+            // The fixture answers one request at a time, so nothing asked after this is read before
+            // the release: the flight being open is what says the action did not wait for the join.
+            rig.flight.hold_answers();
+            if seek {
+                crate::player::request_seek(SEEK_TARGET_NS);
+            } else {
+                crate::player::request_audio_switch(&rig.ps, 0);
+            }
+            rig.frame();
+            assert!(crate::route::flight_outstanding(), "asked in the same frame (seek: {seek})");
+            rig.flight.release_answers();
+            frames_to(&mut rig, "the action's reload", |r| r.pa.engine().is_some_and(|eng| !eng.splicing));
+            assert_both_left_sessions_stop(&mut rig, &spliced);
+        }
+    }
+
+    /// The lost session and the spliced one, never the one now playing.
+    fn assert_both_left_sessions_stop(rig: &mut Rig, spliced: &str) {
+        let current = crate::route::transcode_session(&rig.ps).to_string();
+        assert!(current != spliced && current != "rig-1");
+        rig.frames_until("both stops", |r| {
+            let stopped = r.flight.stopped();
+            stopped.iter().any(|s| s == "rig-1") && stopped.iter().any(|s| s == spliced)
+        });
         assert!(!rig.flight.stopped().contains(&current));
         assert_nothing_ended();
     }

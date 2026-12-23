@@ -78,7 +78,7 @@ const FIXTURE_VIDEO_BPS: i64 = 12_000_000;
 const LATE_AUDIO_DELAY_S: f64 = 11.008;
 
 /// Whether a command line tool runs at all. A missing tool is a skip, never a failure.
-fn tool_present(name: &str) -> bool {
+pub(super) fn tool_present(name: &str) -> bool {
     Command::new(name)
         .arg("-version")
         .stdout(Stdio::null())
@@ -88,10 +88,10 @@ fn tool_present(name: &str) -> bool {
 }
 
 /// A scratch directory removed on drop, however the test leaves.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn new(tag: &str) -> Scratch {
+    pub(super) fn new(tag: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!("plx-late-audio-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create the scratch directory");
@@ -310,7 +310,7 @@ impl DemuxRun {
         let thread = std::thread::spawn(move || {
             let off = plx_base::task::OffFrame::for_test();
             // `acodec` is the Load payload's audio codec: the demuxer feeds the track that matches.
-            demux(&off, origin, "/library/parts/1/file.mkv".into(), acodec.into(), None, None, vp, ap, hp, None)
+            demux(&off, origin, "/library/parts/1/file.mkv".into(), acodec.into(), None, None, vp, ap, hp, None, crate::player::splice::Mode::Off)
         });
         DemuxRun { video, audio, thread: Some(thread), hs }
     }

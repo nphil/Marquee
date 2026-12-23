@@ -12,7 +12,7 @@
 //! run on the main thread too and deliberately do not take one: they only publish to `SHARED`.
 use super::shared::{HlsPlayCompletion, HlsPrimeKind, Stage};
 use super::SeekMode;
-use super::{log, sink, threads, ACB_OK, PTYPE, SHARED, TX};
+use super::{log, sink, splice, threads, ACB_OK, PTYPE, SHARED, TX};
 use crate::aq::{AuNode, AuQueue};
 use plx_net::stream::HttpStream;
 use plx_base::task::MainThread;
@@ -275,6 +275,11 @@ pub struct Engine {
     /// When a preview's stop woke this demux ([`wake_stream`]). Its join waits for it off the frame
     /// ([`preview_join_pending`]).
     pub(super) stream_woken_at: Option<std::time::Instant>,
+    /// This Engine's stream can be spliced ([`super::splice`]): a progressive conversion copying the
+    /// video, at 1x.
+    pub(super) splice_ready: bool,
+    /// A splice replaced this Engine's first demuxer.
+    pub(super) splicing: bool,
     /// The foreground lifecycle follows this Engine's Load attempt ([`foreground_follows_load`]).
     /// It then owns the Load call's own synchronous result (`route_start_status` `Failed`, the
     /// refusal #1018 retries), so the pump's failed-open ladder leaves that one alone
@@ -2375,6 +2380,7 @@ fn start_bufferfeed_inner(
     let mut aqv_box: Option<Box<AuQueue>> = None;
     let mut aqa_box: Option<Box<AuQueue>> = None;
     let mut stream_th = None;
+    let mut splice_ready = false;
     let source;
     // Whether the side subtitle reader will run for this engine run, decided BEFORE the demuxer is
     // spawned: the demuxer reads `side_subs_owner` once, as it opens the stream, and must never
@@ -2429,11 +2435,13 @@ fn start_bufferfeed_inner(
             let auto_original = crate::route::auto_original_watch(ps);
             // Before the demuxer exists, so what it publishes is this session's.
             crate::ff::native_audio::reset();
+            splice_ready = session_rate == super::RATE_NORMAL && crate::route::copies_video_progressively(ps);
+            let mode = if splice_ready { splice::Mode::Keep } else { splice::Mode::Off };
             // A clock-only reader (a sidecar) reads no subtitle: the demuxer keeps what it enumerates.
             SHARED.side_subs_owner.store(side_target.as_ref().is_some_and(|t| !t.clock_only()), Ordering::Release);
             stream_th = plx_base::task::spawn_off_frame_keeping("demux", move |off| {
                 plx_net::stream::set_thread_keepalive(keepalive);
-                crate::ff::demux(off, origin, path, acodec, abr, auto_original, aqp, aqap, hsp, opus_tx)
+                crate::ff::demux(off, origin, path, acodec, abr, auto_original, aqp, aqap, hsp, opus_tx, mode)
             });
             if stream_th.is_none() {
                 SHARED.side_subs_owner.store(false, Ordering::Release);
@@ -2590,6 +2598,8 @@ fn start_bufferfeed_inner(
         report_stop: Some(report_stop),
         preview_abandon: false,
         stream_woken_at: None,
+        splice_ready,
+        splicing: false,
         foreground_follows_load: false,
         era_watch: super::era_callbacks::Watch::new(),
     };
@@ -3090,6 +3100,11 @@ fn wake_stream(eng: &mut Engine) {
     {
         crate::aq::aq_abort(&mut **q);
     }
+    interrupt_transport();
+}
+
+/// Make a demuxer blocked on its connection return. Its queues are what stop it for good.
+fn interrupt_transport() {
     let p = SHARED.hs_ptr.load(Ordering::Acquire);
     if !p.is_null() {
         // shutdown, not close: the demux thread may still be inside recv, and closing would free
@@ -3103,6 +3118,88 @@ fn wake_stream(eng: &mut Engine) {
     // there is none; exactly one of these two lines ever has anything to do. `curlio`'s module
     // doc explains why the handle lives in a registry rather than being passed up to here.
     crate::curlio::abort_active();
+}
+
+/// Make the demuxer that fills `queues` return, keeping what it queued.
+pub(crate) fn detach_reader<'a>(queues: impl IntoIterator<Item = &'a mut AuQueue>) {
+    for q in queues {
+        crate::aq::aq_detach(q);
+    }
+    interrupt_transport();
+}
+
+/// A demuxer that joins `path` onto what `video` and `audio` hold, reading through a fresh stream
+/// in `hs`. The one that filled them has been joined.
+pub(crate) fn spawn_continuation(
+    origin: plx_plex::plex::Origin,
+    path: String,
+    acodec: String,
+    video: &mut AuQueue,
+    audio: &mut AuQueue,
+    hs: &mut Box<HttpStream>,
+) -> Option<std::thread::JoinHandle<()>> {
+    let keepalive = crate::ff::wants_keepalive(true, origin.host());
+    splice::clear_joined();
+    crate::aq::aq_reopen(video);
+    crate::aq::aq_reopen(audio);
+    SHARED.stream_read_lost.store(false, Ordering::Release);
+    SHARED.demux_io_failed.store(false, Ordering::Release);
+    SHARED.demux_failed.store(false, Ordering::Release);
+    // Stopping the old reader latched an interrupt on its stream for good ([`detach_reader`]), so
+    // the continuation reads through a fresh one.
+    let mut fresh = plx_net::stream::http_stream_boxed();
+    SHARED.hs_ptr.store(&mut *fresh, Ordering::Release);
+    plx_net::stream::http_close(&mut **hs);
+    *hs = fresh;
+    let aqp = threads::SendPtr(video as *mut AuQueue);
+    let aqap = threads::SendPtr(audio as *mut AuQueue);
+    let hsp = threads::SendPtr(&mut **hs as *mut HttpStream);
+    plx_base::task::spawn_off_frame_keeping("demux", move |off| {
+        plx_net::stream::set_thread_keepalive(keepalive);
+        crate::ff::demux(off, origin, path, acodec, None, None, aqp, aqap, hsp, None, splice::Mode::Continue)
+    })
+}
+
+/// A splice's first step: stop this Engine's demuxer and keep its queues. `false` until it has
+/// returned; ask again.
+pub(super) fn park_reader(eng: &mut Engine) -> bool {
+    let Some(demux) = &eng.stream_th else { return true };
+    if !demux.is_finished() {
+        detach_reader([eng.aq_video.as_deref_mut(), eng.aq_audio.as_deref_mut()].into_iter().flatten());
+        return false;
+    }
+    if let Some(demux) = eng.stream_th.take() {
+        plx_base::task::join("demux", demux);
+    }
+    true
+}
+
+/// Whether a splice left nothing feeding this Engine's queues.
+pub(super) fn reader_stopped(eng: &mut Engine) -> bool {
+    eng.stream_th.is_none() || eng.aq_video.as_deref_mut().is_some_and(|q| crate::aq::aq_is_detached(q))
+}
+
+/// A splice's second step, after [`park_reader`]: read the session the route now holds into the same
+/// queues and connection slot. `false` when nothing reads; the stream is then still the lost one.
+pub(super) fn continue_stream(ps: &crate::route::PlaybackSession, eng: &mut Engine) -> bool {
+    // A session that no longer copies the video progressively has nothing to continue with.
+    if !crate::route::copies_video_progressively(ps) {
+        log("splice: the new session does not copy the video");
+        return false;
+    }
+    let su = plx_plex::plex::StreamUrl::parse(&crate::route::url(ps));
+    if !plx_plex::http::credential_transport_allowed(&su.origin, &su.path, &[]) {
+        plx_base::eventlog::log("stream: refused insecure credential transport");
+        return false;
+    }
+    let (Some(qv), Some(qa)) = (eng.aq_video.as_deref_mut(), eng.aq_audio.as_deref_mut()) else {
+        return false;
+    };
+    log(&stream_open_log_line(&su.origin.log_form(), &su.path));
+    let acodec = crate::route::stream_acodec(ps);
+    eng.stream_th = spawn_continuation(su.origin, su.path, acodec, qv, qa, &mut eng.hs);
+    eng.splicing = eng.stream_th.is_some();
+    eng.splicing
 }
 
 /// Is a stopping preview still waiting, off the frame, for one of its threads?
@@ -5955,6 +6052,8 @@ mod prime_livelock_tests {
             report_stop: None,
             preview_abandon: false,
             stream_woken_at: None,
+            splice_ready: false,
+            splicing: false,
             foreground_follows_load: false,
             era_watch: crate::player::era_callbacks::Watch::new(),
         }

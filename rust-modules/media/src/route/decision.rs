@@ -2301,6 +2301,16 @@ pub fn reject_route_start_preparation(ticket: RouteStartTransaction) -> bool {
     true
 }
 
+/// A `Prepared` route the running Engine takes over itself: no native Load follows.
+pub(super) fn settle_continued_route_start(ticket: RouteStartTransaction) -> bool {
+    let mut control = PLAYER_CONTROL.lock().unwrap_or_else(|e| e.into_inner());
+    let prepared = control.phase == ControlPhase::Prepared(ticket.serial);
+    if prepared {
+        control.phase = ControlPhase::Stable;
+    }
+    prepared
+}
+
 /// Settle a transaction which never reached a callable native thread. This is distinct from the
 /// media-thread result because no callback can race it; accepting either Prepared or Starting is
 /// nevertheless useful for a thread-spawn refusal after an attempt id was minted.
@@ -5707,6 +5717,13 @@ fn retire_hls_encoder_keep_source(ps: &PlaybackSession, encoder: String) {
 /// in-place check — the pump polls it every tick, so no String clone here.
 pub fn is_transcoding(ps: &PlaybackSession) -> bool {
     !ps.tsession.is_empty()
+}
+/// A progressive conversion asked to copy the video: a second session of it can continue the first
+/// (`player::splice`).
+pub fn copies_video_progressively(ps: &PlaybackSession) -> bool {
+    is_transcoding(ps)
+        && ps.cur_contract.remux
+        && matches!(ps.cur_contract.delivery, plx_plex::plex::TranscodeDelivery::ProgressiveMkv)
 }
 /// Did the server REFUSE this item at `/decision`, before playback? Cheap in-place check —
 /// `player::state()` derives `Error` from it on every frame of the player route.
