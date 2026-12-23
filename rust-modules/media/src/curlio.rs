@@ -868,6 +868,8 @@ pub struct CurlSource {
     failed: bool,
     /// The multi handle itself failed and must be rebuilt before a later seek may retry.
     multi_failed: bool,
+    /// The next attempts' connect bound, when shorter than [`CONNECT_TIMEOUT_S`].
+    connect_s: c_long,
     /// When the CURRENT transfer was started (reset with it): the clock a mid-body failure line
     /// reports its age against, so a fixed-timeout cut reads as a round number of seconds.
     started: std::time::Instant,
@@ -1074,6 +1076,7 @@ impl CurlSource {
             rc: 0,
             failed: false,
             multi_failed: false,
+            connect_s: CONNECT_TIMEOUT_S,
             started: std::time::Instant::now(),
             began_off: 0,
             failure: None,
@@ -1433,7 +1436,7 @@ impl CurlSource {
                 ),
                 "CURLOPT_PROTOCOLS"
             );
-            plx_net::net::curl_easy_setopt_long(easy, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT_S);
+            plx_net::net::curl_easy_setopt_long(easy, CURLOPT_CONNECTTIMEOUT, self.connect_s);
             if let Some(at) = deadline {
                 let left_ms = at
                     .saturating_duration_since(std::time::Instant::now())
@@ -2064,6 +2067,12 @@ impl CurlSource {
                 false
             }
         }
+    }
+
+    /// Bound the connect of the reopens that follow to `most` (whole seconds), or give them the
+    /// usual [`CONNECT_TIMEOUT_S`] again.
+    pub fn bound_connect(&mut self, most: Option<std::time::Duration>) {
+        self.connect_s = most.map_or(CONNECT_TIMEOUT_S, |d| d.as_secs().max(1) as c_long);
     }
 
     /// Why the last [`seek`](Self::seek) failed, for a caller that retries only what may change.

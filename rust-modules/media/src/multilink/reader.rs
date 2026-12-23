@@ -11,13 +11,15 @@ use plx_base::eventlog::log;
 
 use super::drive::{Driver, Transport};
 use super::engine::{Demand, Engine, Event, Micros, Phase};
-use super::status::{self, Status, Unusable};
+use super::status::{self, Candidate, Status, Unusable};
 use super::watch::{self, Watch};
 
 /// A transport a read can wait on.
 pub trait Wire: Transport {
     /// Wait until a connection has something to read, the transport is woken or `most_ms` pass.
     fn wait(&mut self, most_ms: u32);
+    /// The helper's socket for tying connections and the links it offers, as the state stands.
+    fn offer(&mut self, _link_socket: Option<&str>, _offered: &[Candidate]) {}
 }
 
 /// How one [`Reader::read`] ended.
@@ -121,10 +123,11 @@ impl<W: Wire> Reader<W> {
         }
         if changed || usable.is_ok() != self.offering {
             self.offering = usable.is_ok();
-            let (boot, offered) = match usable {
-                Ok(status) => (status.boot, &status.candidates[..]),
-                Err(_) => (0, &[][..]),
+            let (boot, link_socket, offered) = match usable {
+                Ok(status) => (status.boot, status.link_socket.as_deref(), &status.candidates[..]),
+                Err(_) => (0, None, &[][..]),
             };
+            self.wire.offer(link_socket, offered);
             self.driver.step(&mut self.engine, &mut self.wire, now, Event::Links { boot, offered }, &mut |line| log(line));
         }
     }

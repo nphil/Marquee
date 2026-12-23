@@ -5,7 +5,8 @@
 //! are never touched. Every request is a fresh easy handle for the object's own URL with one
 //! closed range, the object's `If-Range`, the trust the default reader's open settled on, and the
 //! address libcurl binds before it connects (`CURLOPT_INTERFACE` as `host!`: an address, never a
-//! device). libcurl reuses a connection only for the address it was bound to, so each source
+//! device). Where the helper offers it, the new socket is also tied to that address's device
+//! ([`crate::multilink::tie`]). libcurl reuses a connection only for the address it was bound to, so each source
 //! keeps its own. Redirects are not followed: the URL carries the token, and a range from another
 //! origin is another object.
 //!
@@ -14,6 +15,7 @@
 //! stored, and nothing past the length that was asked for.
 
 use std::ffi::CString;
+use std::net::Ipv4Addr;
 use std::os::raw::{c_char, c_int, c_long, c_void};
 use std::sync::Arc;
 
@@ -30,8 +32,11 @@ use crate::multilink::drive::{Arrival, Transport};
 use crate::multilink::engine::{Fault, ReqId, Request};
 use crate::multilink::object::Head;
 use crate::multilink::reader::Wire;
+use crate::multilink::status::Candidate;
+use crate::multilink::tie::Tie;
 
 const CURLOPT_HTTPHEADER: c_int = 10023;
+const CURLOPT_SOCKOPTDATA: c_int = 10149;
 const CURLOPT_INTERFACE: c_int = 10062;
 const CURLOPT_IPRESOLVE: c_int = 113;
 const CURL_IPRESOLVE_V4: c_long = 1;
@@ -74,6 +79,9 @@ struct Flight {
     body: Vec<u8>,
     /// The answer brought more than was asked for.
     overran: bool,
+    /// What a new socket of this request is given: the small receive buffer, and its link.
+    bounded: bool,
+    tie: Option<Arc<Tie>>,
 }
 
 impl Flight {
@@ -122,6 +130,8 @@ pub struct Ranges {
     /// When a dialled request was last told, and how many were left unlogged since.
     dial_told: Option<std::time::Instant>,
     dials_unlogged: u32,
+    /// Which link each source address's new sockets are tied to; empty without a helper socket.
+    ties: Vec<(Ipv4Addr, Arc<Tie>)>,
 }
 
 impl Ranges {
@@ -161,7 +171,7 @@ impl Ranges {
         if multi.is_null() {
             return Err("no multi handle");
         }
-        Ok(Ranges { multi, abort, url, resolve, roots, flights: Vec::new(), broken: false, dial_told: None, dials_unlogged: 0 })
+        Ok(Ranges { multi, abort, url, resolve, roots, flights: Vec::new(), broken: false, dial_told: None, dials_unlogged: 0, ties: Vec::new() })
     }
 
     /// Give `flight`'s handle everything a request needs. False when libcurl refused an option
@@ -169,7 +179,7 @@ impl Ranges {
     ///
     /// # Safety
     /// `flight.easy` is a live easy handle in no multi.
-    unsafe fn prepare(&self, flight: &mut Flight, request: &Request, if_range: Option<&str>) -> bool {
+    unsafe fn prepare(&self, flight: &mut Flight, if_range: Option<&str>) -> bool {
         let easy = flight.easy;
         let data = flight as *mut Flight as *mut c_void;
         unsafe {
@@ -226,8 +236,9 @@ impl Ranges {
             net::curl_easy_setopt_long(easy, CURLOPT_TCP_NODELAY, 1);
             net::curl_easy_setopt_long(easy, CURLOPT_BUFFERSIZE, 65536);
             net::curl_easy_setopt_long(easy, CURLOPT_CONNECTTIMEOUT, CONNECT_S);
-            if request.bounded {
-                net::curl_easy_setopt_ptr(easy, CURLOPT_SOCKOPTFUNCTION, bound_receive_cb as *const c_void);
+            if flight.bounded || flight.tie.is_some() {
+                net::curl_easy_setopt_ptr(easy, CURLOPT_SOCKOPTDATA, data);
+                net::curl_easy_setopt_ptr(easy, CURLOPT_SOCKOPTFUNCTION, socket_cb as *const c_void);
             }
             refused == 0
         }
@@ -285,9 +296,11 @@ impl Transport for Ranges {
             reported: false,
             body: Vec::new(),
             overran: false,
+            bounded: request.bounded,
+            tie: self.ties.iter().find(|(source, _)| *source == request.source).map(|(_, tie)| tie.clone()),
         });
         unsafe {
-            if !self.prepare(&mut flight, request, if_range) || curl_multi_add_handle(self.multi, easy) != CURLM_OK {
+            if !self.prepare(&mut flight, if_range) || curl_multi_add_handle(self.multi, easy) != CURLM_OK {
                 flight.free();
                 return false;
             }
@@ -365,6 +378,22 @@ impl Transport for Ranges {
 }
 
 impl Wire for Ranges {
+    fn offer(&mut self, link_socket: Option<&str>, offered: &[Candidate]) {
+        let Some(helper) = link_socket else {
+            self.ties.clear();
+            return;
+        };
+        // A tie that stands is kept, with what it has learned of the helper.
+        self.ties.retain(|(source, tie)| {
+            tie.helper.as_os_str() == helper && offered.iter().any(|c| c.address == *source && c.interface == tie.interface)
+        });
+        for c in offered {
+            if !self.ties.iter().any(|(source, _)| *source == c.address) {
+                self.ties.push((c.address, Arc::new(Tie::new(helper, &c.interface))));
+            }
+        }
+    }
+
     fn wait(&mut self, most_ms: u32) {
         // A wait that fails returns at once: the next poll then fails every request, and with
         // no request and no proven link the reader has nothing left to wait here for.
@@ -426,12 +455,21 @@ extern "C" fn head_cb(ptr: *mut c_char, size: usize, nmemb: usize, data: *mut c_
     n
 }
 
-/// `CURLOPT_SOCKOPTFUNCTION`, called on the new socket before it connects, which is the only
-/// time a receive buffer still sets the window the connection offers.
-extern "C" fn bound_receive_cb(_data: *mut c_void, fd: c_int, _purpose: c_int) -> c_int {
-    let size = WIRE_RECEIVE;
-    unsafe {
-        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, &size as *const c_int as *const c_void, std::mem::size_of::<c_int>() as libc::socklen_t);
+/// `CURLOPT_SOCKOPTFUNCTION`, called on a new socket before it connects, which is the only time a
+/// receive buffer still sets the window the connection offers, and when the helper can still tie it.
+extern "C" fn socket_cb(data: *mut c_void, fd: c_int, _purpose: c_int) -> c_int {
+    if data.is_null() {
+        return 0;
+    }
+    let flight = unsafe { &*(data as *const Flight) };
+    if flight.bounded {
+        let size = WIRE_RECEIVE;
+        unsafe {
+            libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, &size as *const c_int as *const c_void, std::mem::size_of::<c_int>() as libc::socklen_t);
+        }
+    }
+    if let Some(tie) = &flight.tie {
+        tie.apply(fd);
     }
     0
 }

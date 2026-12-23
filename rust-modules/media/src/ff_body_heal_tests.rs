@@ -191,6 +191,7 @@ fn with_sized_source<R>(port: u16, size: i64, f: impl FnOnce(*mut c_void) -> R) 
         bounce_pos: 0,
         parked_at_end: false,
         heal: HealBudget::ticking(std::time::Duration::from_millis(1)),
+        lan: false,
         multi: None,
     };
     let op = &mut state as *mut AvioState as *mut c_void;
@@ -235,6 +236,20 @@ fn a_body_that_goes_silent_is_reopened_at_the_byte_reached() {
 }
 
 #[test]
+fn a_silent_lan_server_is_given_up_sooner() {
+    let _serial = plx_base::testlock::serial();
+    let srv = ShortBody::start(SHORT_HEAD, true, false);
+    let began = std::time::Instant::now();
+    let got = with_source(srv.port, |op| {
+        // Loopback is not the home network: the state is told it is.
+        unsafe { (*(op as *mut AvioState)).lan = true };
+        read_to_end(op).0
+    });
+    assert_eq!(got, BODY);
+    assert!(began.elapsed() < BODY_SILENCE, "{:?}", began.elapsed());
+}
+
+#[test]
 fn a_cut_no_reopen_crosses_is_a_transport_failure_not_the_end_of_the_file() {
     let _serial = plx_base::testlock::serial();
     let srv = ShortBody::start(SHORT_HEAD, false, true);
@@ -264,6 +279,16 @@ fn an_unsized_body_that_is_cut_is_not_reopened() {
     assert_eq!(got, b"ABCD");
     assert_eq!(end, AVERROR_EOF, "the close of a body with no length is its end");
     assert_eq!(srv.heads().len(), 1, "no reopen: {:?}", srv.heads());
+}
+
+#[test]
+fn only_a_server_on_the_home_network_has_the_short_silence() {
+    for host in ["192.168.5.10", "10.0.0.2", "192-168-5-10.abc123.plex.direct"] {
+        assert!(on_home_network(host), "{host}");
+    }
+    for host in ["127.0.0.1", "100.101.102.103", "203-0-113-9.abc123.plex.direct", "plex.example.com"] {
+        assert!(!on_home_network(host), "{host}");
+    }
 }
 
 #[test]

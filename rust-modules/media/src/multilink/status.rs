@@ -55,6 +55,8 @@ pub struct Status {
     /// When the helper sampled the links, in milliseconds of `CLOCK_BOOTTIME`.
     pub sampled_ms: u64,
     pub valid_for_ms: u64,
+    /// The helper's socket that ties a connection to a link ([`super::tie`]), when it has one.
+    pub link_socket: Option<String>,
     pub candidates: Vec<Candidate>,
 }
 
@@ -126,6 +128,7 @@ pub fn parse(body: &[u8]) -> Result<Status, Unusable> {
     }
     let (boot, sampled_ms, valid_for_ms) = (number("boot")?, number("sampledUptimeMs")?, number("validForMs")?);
     let control = value.get("controlInterface").and_then(Value::as_str).ok_or(Unusable::Malformed)?;
+    let link_socket = value.get("linkSocket").and_then(Value::as_str).filter(|path| path.starts_with('/')).map(str::to_owned);
     let listed = value.get("candidates").and_then(Value::as_array).ok_or(Unusable::Malformed)?;
     if listed.len() > CANDIDATES_MOST {
         return Err(Unusable::Malformed);
@@ -144,7 +147,7 @@ pub fn parse(body: &[u8]) -> Result<Status, Unusable> {
     }
     let (subnet, prefix) = (network(wire.address, wire.prefix), wire.prefix);
     candidates.retain(|c| c.prefix == prefix && network(c.address, prefix) == subnet);
-    Ok(Status { boot, sampled_ms, valid_for_ms, candidates })
+    Ok(Status { boot, sampled_ms, valid_for_ms, link_socket, candidates })
 }
 
 /// One entry of the list: `Ok(None)` for an address this never uses (IPv6, or one no host has).

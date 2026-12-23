@@ -26,6 +26,25 @@ most), and only its IPv4 addresses on the wired port's subnet are links.
 With no such state the reader does nothing: no request is made over any link, the default
 reader does all the work, and the film starts no later than without the plugin.
 
+## Sockets on one link
+
+The TV's kernel picks the way out by destination alone, so a connection bound to one link's address
+can still send over another. Where the active state names the helper's `linkSocket`, each new range
+connection's socket is handed to it before it connects (`rust-modules/media/src/multilink/tie.rs`;
+the protocol is LumaTV's, in its `docs/plugins/multi-link.md`), and the helper ties it to the
+link's device. A refusal, no socket named, or no answer within 500 ms leaves the connection bound
+to the source address only, and the 70 Mbit/s wire share applies either way. A helper that does
+not answer is not asked again for that link while its ties stand.
+
+## The default reader on a silent link
+
+A direct-play read from a server on the home network (RFC 1918, link-local or unique-local
+address, also inside a `plex.direct` name) that brings nothing for 3 s is reopened at the byte
+reached, over HTTP or HTTPS, and each such reopen's connect is given up after 3 s. Other servers
+keep 15 s over HTTP and libcurl's 30 s low-speed floor over HTTPS. A conversion (`start.mkv`,
+which dialogue boost plays) has no length, cannot be reopened at a byte and is read as before,
+over one link.
+
 ## Proof
 
 A link carries nothing until 64 KiB fetched over a connection bound to its address equals, byte
@@ -90,6 +109,7 @@ Lines in `/tmp/plxnative-events.log`:
 | --- | --- |
 | `multilink: helper state usable\|missing\|stale\|disabled\|inactive\|malformed\|unknown schema` | The helper's state changed. `missing` is the plugin not installed or not running. |
 | `multilink: not used for this file: <why>` | The film is not eligible. |
+| `multilink: <link> socket tied` / `not tied (<why>)` | The helper's answer for the link's connections. One line until it changes. |
 | `multilink: <link> proven` | The link's proof matched. |
 | `multilink: <link> rejected: <why>` | The link's proof did not match: it carries nothing for this film. |
 | `multilink: <link> not proven (<why>), again in N s` | The proof did not finish. |
