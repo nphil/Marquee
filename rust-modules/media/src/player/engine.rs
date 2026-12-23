@@ -4262,6 +4262,9 @@ pub fn try_prime(mt: &MainThread, eng: &mut Engine) {
     };
     let ready = match prime_kind {
         HlsPrimeKind::ProgressiveRebuffer { .. } => progressive_release.is_some(),
+        // Nothing more will arrive from a lost stream: a hold that waited for more would keep what
+        // is queued from ever playing.
+        _ if SHARED.stream_read_lost.load(Ordering::Acquire) => true,
         _ => decoder_ready && boundary_ready,
     };
     // A carrier Load keeps the clock stopped until the receiver hears the stream, so the seconds the
@@ -6302,6 +6305,16 @@ mod prime_livelock_tests {
             !eng.prime_play,
             "a fresh segment covering the measured runway may resume"
         );
+        assert!(!SHARED.hls_rebuffering.load(Ordering::Relaxed));
+
+        // A hold on a stream whose read then fails has no fresh media coming.
+        eng.prime_play = true;
+        SHARED.begin_hls_recovery();
+        SHARED.hls_rebuffering.store(true, Ordering::Relaxed);
+        SHARED.stream_read_lost.store(true, Ordering::Release);
+        tick(&mt, &mut eng);
+        SHARED.stream_read_lost.store(false, Ordering::Release);
+        assert!(!eng.prime_play, "what is queued plays out");
         assert!(!SHARED.hls_rebuffering.load(Ordering::Relaxed));
     }
 

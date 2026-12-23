@@ -313,7 +313,11 @@ fn rebuffer_rule(ps: &crate::route::PlaybackSession, source_is_stream: bool) -> 
 /// link that never recovers.
 fn maybe_begin_rebuffer(ps: &crate::route::PlaybackSession, mt: &MainThread, eng: &mut Engine) {
     let rule = rebuffer_rule(ps, matches!(eng.source, Source::Stream));
-    let stopped_on_purpose = eng.stage < Stage::Playing || eng.prime_play || TX.paused.load(Relaxed);
+    // A lost stream's clock runs out because nothing more will arrive, which the restart handles.
+    let stopped_on_purpose = eng.stage < Stage::Playing
+        || eng.prime_play
+        || TX.paused.load(Relaxed)
+        || SHARED.stream_read_lost.load(Acquire);
     let (Some(rule), false) = (rule, stopped_on_purpose) else {
         // Each of these legitimately stops the native clock, so none of them may be read later as
         // a stalled one: a viewer paused for a minute must resume into playback, not into an
@@ -2130,6 +2134,9 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
         super::engine::release_server_stopped_engine(ps, pa);
         return;
     }
+    // A worker registered a replacement for a flight that has since ended: stop it now, not
+    // whenever the next post or teardown drains it.
+    crate::route::discard_stale_flight_landing();
     // A preroll closed by a path with no adapter in hand (`abandon_seek`) leaves its mute behind;
     // the one place every closer funnels through is the next tick.
     if !TX.seek_preroll_active() {
@@ -2148,9 +2155,6 @@ fn pump_engine(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter::
     let mut eng = match eng {
         Some(e) => e,
         None => {
-            // A worker registered a replacement for a flight that has since ended: stop it now,
-            // not whenever the next playback's Engine drains it.
-            crate::route::discard_stale_flight_landing();
             set_state(PlaybackState::Idle);
             return;
         }
@@ -3899,7 +3903,11 @@ mod flight_tests {
         assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
 
         SHARED.playpos_ns.store(93_000_000_000, Relaxed);
-        rig.frames_until("the new session", |r| r.flight.answered() > 0);
+        rig.frames_until("the new session", |r| {
+            // Still playing: the queue is running down, the clock is not stuck.
+            SHARED.playpos_ns.fetch_add(1_000_000, Relaxed);
+            r.flight.answered() > 0
+        });
         rig.frame();
         assert_eq!(crate::route::transcode_session(&rig.ps), "rig-1", "held until the queue runs out");
 
@@ -3930,9 +3938,10 @@ mod flight_tests {
         lose_stream(&mut rig, 100);
         for _ in 0..80 {
             rig.now += 100;
+            SHARED.playpos_ns.fetch_add(100_000_000, Relaxed);
             rig.frame();
         }
-        assert!(reloads().is_empty(), "40 s are queued");
+        assert!(reloads().is_empty(), "32 s are queued");
         assert!(!rig.pa.engine().expect("engine").eos_pushed);
         assert_ne!(crate::player::state(&rig.ps), crate::player::PlaybackState::Error);
 
@@ -3941,6 +3950,27 @@ mod flight_tests {
         assert_eq!(*reloads(), [100_000_000_000]);
         assert_eq!(rig.flight.decisions(), 0, "a direct play needs no server session");
         assert_nothing_ended();
+    }
+
+    /// Audio runs out before video when the file interleaves them loosely: the clock stops with
+    /// video still queued, and the reload is owed all the same.
+    #[test]
+    fn a_lost_stream_whose_audio_ends_first_reloads_where_the_audio_ends() {
+        for direct in [false, true] {
+            let mut rig = if direct { Rig::direct(0) } else { Rig::new(0) };
+            reloads().clear();
+            queue_an_au(&mut rig);
+            lose_stream(&mut rig, 103);
+            SHARED.hls_audio_tail_ns.store(100_000_000_000, Relaxed);
+            SHARED.playpos_ns.store(100_000_000_000, Relaxed);
+            if direct {
+                rig.frames_until("the reload", |_| !reloads().is_empty());
+                assert_eq!(*reloads(), [100_000_000_000]);
+            } else {
+                rig.frames_until("the reload", |_| SHARED.disp_base.load(Relaxed) == 100_000_000_000);
+            }
+            assert_nothing_ended();
+        }
     }
 
     #[test]
@@ -3991,9 +4021,9 @@ mod flight_tests {
         rig.frame();
         rig.flight.release_answers();
         rig.frames_until("the seek's reload", |_| SHARED.disp_base.load(Relaxed) == SEEK_TARGET_NS);
-        rig.frame();
         let current = crate::route::transcode_session(&rig.ps);
-        rig.flight.wait_for("the lost and the cancelled sessions' stops", |f| f.stopped().len() >= 2);
+        // Frames go on: the cancelled flight may answer last, into an empty mailbox.
+        rig.frames_until("the lost and the cancelled sessions' stops", |r| r.flight.stopped().len() >= 2);
         assert!(rig.flight.stopped().iter().any(|s| s == "rig-1"));
         assert!(!rig.flight.stopped().contains(&current));
         assert_nothing_ended();

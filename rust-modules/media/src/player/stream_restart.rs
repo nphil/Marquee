@@ -7,6 +7,11 @@
 //! a loss until the restarted stream has played [`HEALTHY_NS`]; its attempts (and the waits between
 //! them) and its stopped-picture budget are shared by every loss inside it, so a server that keeps
 //! dropping can never loop without a pause.
+//!
+//! **Invariant:** from a loss on, unless the viewer is paused or an action is pending, a playhead
+//! that does not move leads to a reload or to [`Act::GiveUp`] within [`STUCK_MS`] plus the budget,
+//! whatever the lanes still hold and whatever stopped the clock. The pump's stall watch is off
+//! while a restart is owed, so nothing else would.
 
 use crate::ff::reconnect::{TICK, WAITS, WALL};
 use crate::route::RouteStartTransaction;
@@ -14,10 +19,13 @@ use crate::route::RouteStartTransaction;
 /// A conversion's new session is asked for once less than this is left queued. Not earlier: a session nobody
 /// reads can be reaped by the server.
 const OPEN_BELOW_NS: i64 = 8_000_000_000;
-/// The picture has stopped once the video lane is empty and the playhead is this close to its tail,
+/// The picture has stopped once the playhead is this close to the tail (a lane that ran out stops
+/// the clock with the other still queued),
 const DRY_NS: i64 = 300_000_000;
-/// or has stood still this long with the lane empty (the pipeline keeps a little to itself).
+/// or has stood still this long with the video lane empty (the pipeline keeps a little to itself),
 const STILL_MS: u32 = 1_000;
+/// or this long whatever the lanes hold: nothing that stops a lost stream's clock will start it.
+const STUCK_MS: u32 = 3_000;
 /// Played this far past the restart point, the episode is over.
 const HEALTHY_NS: i64 = 10_000_000_000;
 /// A queued tail this close to the duration is the film's end (`pump`'s end-of-film tolerance).
@@ -272,12 +280,29 @@ impl StreamRestart {
             return (Act::Nothing, note);
         }
 
-        if !ep.dry && obs.video_empty && !obs.paused {
-            match ep.still {
-                Some((since, at)) if at == obs.position_ns => ep.dry = now.wrapping_sub(since) >= STILL_MS,
-                _ => ep.still = Some((now, obs.position_ns)),
+        if !ep.dry && !obs.paused {
+            let since = match ep.still {
+                Some((since, at)) if at == obs.position_ns => since,
+                _ => {
+                    ep.still = Some((now, obs.position_ns));
+                    now
+                }
+            };
+            let still_ms = now.wrapping_sub(since);
+            ep.dry = ep.tail_ns - obs.position_ns <= DRY_NS
+                || (obs.video_empty && still_ms >= STILL_MS)
+                || still_ms >= STUCK_MS;
+            // Stuck with film still queued: reload at the playhead, so none of it is skipped. A
+            // session already asked for stays where it was asked.
+            if ep.dry
+                && !obs.video_empty
+                && obs.picture
+                && ep.tail_ns - obs.position_ns > DRY_NS
+                && matches!(ep.phase, Phase::Waiting)
+            {
+                ep.tail_ns = obs.position_ns;
+                ep.restart_ns = (obs.position_ns / 1_000_000_000).max(0) * 1_000_000_000;
             }
-            ep.dry |= ep.tail_ns - obs.position_ns <= DRY_NS;
         } else {
             ep.still = None;
         }
@@ -403,6 +428,78 @@ mod tests {
         fn dry(&mut self) {
             self.obs.video_empty = true;
             self.obs.position_ns = self.obs.video_tail_ns.unwrap();
+        }
+    }
+
+    #[test]
+    fn a_clock_stuck_with_film_still_queued_reloads_at_the_playhead() {
+        let mut run = Run::lost(30);
+        run.obs.direct = true;
+        run.tick(16);
+        run.tick(16);
+        assert_eq!(run.tick(STUCK_MS - 100).0, Act::Nothing);
+        assert_eq!(run.tick(100).0, Act::Reload { ticket: None, at_ns: 100 * S });
+    }
+
+    /// The module's invariant over random observations of a playhead that never moves: whatever
+    /// the lanes, the server and the replaced Engines do, a reload or the give-up comes within the
+    /// stuck time plus the budget of the loss (or of the viewer's last pause or action).
+    #[test]
+    fn a_still_playhead_is_reloaded_or_given_up_in_bounded_time() {
+        let limit_ms = STUCK_MS + WALL.as_millis() as u32 + 1_000;
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for walk in 0..300 {
+            let mut run = Run::lost(random(40) as i64);
+            run.obs.direct = random(2) == 0;
+            let mut since = run.now;
+            for _ in 0..600 {
+                run.obs.paused = random(500) == 0;
+                run.obs.action = (random(500) == 0).then_some("track change");
+                run.obs.seek_ns = (random(500) == 0).then_some(run.obs.position_ns);
+                run.obs.video_empty = random(4) == 0;
+                run.obs.video_tail_ns = Some(run.obs.position_ns + random(40) as i64 * S);
+                run.obs.audio_tail_ns = Some(run.obs.position_ns + random(40) as i64 * S);
+                run.obs.flight =
+                    [Flight::Pending, Flight::Prepared, Flight::Refused, Flight::Gone][random(4) as usize];
+                // A replaced Engine fails to open, loses its stream, shows a picture, or does nothing.
+                if !run.obs.lost && !run.obs.open_failed {
+                    match random(40) {
+                        0 => run.obs.lost = true,
+                        1 => run.obs.open_failed = true,
+                        2 => run.obs.picture = true,
+                        _ => {}
+                    }
+                }
+                let act = run.tick(16 + random(485) as u32).0;
+                match act {
+                    Act::Ask { .. } => match random(3) {
+                        0 => run.machine.asked(run.now, Some(RouteStartTransaction::fixture(1))),
+                        1 => run.machine.asked(run.now, None),
+                        _ => {} // the reducer is busy
+                    },
+                    Act::Reload { .. } => {
+                        (run.obs.lost, run.obs.open_failed, run.obs.picture) = (false, false, false);
+                        since = run.now;
+                    }
+                    Act::GiveUp(_) | Act::EndOfFilm => break,
+                    Act::Nothing | Act::Drop(_) => {}
+                }
+                if run.obs.paused || run.obs.action.is_some() || run.obs.seek_ns.is_some() || !run.machine.pending() {
+                    since = run.now;
+                }
+                assert!(
+                    run.now - since <= limit_ms,
+                    "walk {walk}: nothing for {} ms: {:?}",
+                    run.now - since,
+                    run.machine
+                );
+            }
         }
     }
 
