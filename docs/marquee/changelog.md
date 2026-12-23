@@ -2,7 +2,7 @@
 
 ## 0.20.3
 
-- A network failure in the middle of a film no longer shows an error screen: what is already loaded plays out and playback picks up where it ends, after a short pause at most. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
+- A network failure in the middle of a film no longer shows an error screen: what is already loaded plays out and playback picks up where it ends, after a short pause at most. The error screen appears only when the server stays out of reach for about 30 seconds after the picture has stopped. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
 
 ## 0.20.2
 
