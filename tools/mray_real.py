@@ -7,9 +7,10 @@ as a short film in place of demo item 102, pauses it and writes `<out>/<name>[-<
 not the project's to publish: they stay outside the repository.
 
     python3 tools/mray_real.py --bin <plxnative-sim> --stills <dir> --out <dir> \
-        four-faces-group four-faces-group:up,down,ok wide-very-large-face:up+captions
+        four-faces-group four-faces-group:up,up,down,ok wide-very-large-face:up,up+captions two-faces-dark+finding
 
-A scene is `name[:keys][+captions]`: `keys` is the `mraykeys` walk, `captions` adds a two-line subtitle.
+A scene is `name[:keys][+captions|+finding]`: `keys` is the `mraykeys` walk, `captions` adds a two-line
+subtitle, `finding` answers as the service does while it still works on the frame.
 """
 import argparse
 import json
@@ -36,7 +37,7 @@ def film(still, path):
                    check=True)
 
 
-def prepare(pms, work, stills, name, captions):
+def prepare(pms, work, stills, name, captions, finding):
     answer = json.loads((stills / f"{name}.json").read_text())
     video = work / f"{name}.mp4"
     if not video.exists():
@@ -69,6 +70,8 @@ def prepare(pms, work, stills, name, captions):
             person["headshot_url"] = f"/library/metadata/{rk}/thumb/1"
         else:
             person["headshot_url"] = portraits[person["tmdb_person_id"] % len(portraits)]
+    if finding:
+        answer.update(status="loading", faces=[])
     pms.mray.scene = answer
 
 
@@ -77,7 +80,7 @@ def main():
     ap.add_argument("--bin", required=True, type=pathlib.Path)
     ap.add_argument("--stills", required=True, type=pathlib.Path)
     ap.add_argument("--out", required=True, type=pathlib.Path)
-    ap.add_argument("scenes", nargs="+", metavar="name[:keys][+captions]")
+    ap.add_argument("scenes", nargs="+", metavar="name[:keys][+captions|+finding]")
     a = ap.parse_args()
     manifest = json.loads(screenshots.SCENES.read_text())
     defaults = dict(manifest["defaults"], canvas=manifest["canvas"])
@@ -85,19 +88,22 @@ def main():
     failed = []
     with tempfile.TemporaryDirectory(prefix="mray-real-") as tmp:
         for spec in a.scenes:
-            spec_name, plus, _ = spec.partition("+")
+            spec_name, _, extra = spec.partition("+")
             name, _, keys = spec_name.partition(":")
-            label = "-".join(filter(None, [name, keys.replace(",", "-"), "captions" if plus else ""]))
+            label = "-".join(filter(None, [name, keys.replace(",", "-"), extra]))
             triggers = {"play": str(ITEM), "clocksink": "", "simvideo": "", "autopause": "at=3000"}
             if keys:
                 triggers["mraykeys"] = keys
-            # capture only after the pause (armed 6 s in) and every scripted key
-            scene = {"name": label, "mray_link": True, "triggers": triggers, "after_ms": 14000,
+            # capture only after the pause (armed 6 s in). With keys the quiet has to outlast the 4 s before the
+            # first one; while the service is asked every second it has to fit between two asks.
+            settle = 5000 if keys else 700 if extra == "finding" else 1500
+            scene = {"name": label, "mray_link": True, "triggers": triggers, "after_ms": 14000, "settle_ms": settle,
+                     "timeout_s": 240,
                      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"]}
             try:
                 png = screenshots.capture(
                     a.bin, scene, defaults, None, False,
-                    prepare=lambda pms, _rt: prepare(pms, pathlib.Path(tmp), a.stills, name, bool(plus)))[0]
+                    prepare=lambda pms, _rt: prepare(pms, pathlib.Path(tmp), a.stills, name, extra == "captions", extra == "finding"))[0]
             except RuntimeError as e:
                 print(f"  {label}: {e}", file=sys.stderr)
                 failed.append(label)

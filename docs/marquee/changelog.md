@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- M-Ray's pause screen, reworked. Name tags sit on the faces at the right spot whatever the picture mode, are placed together so each one reads as its own, and use the same grey glass as the transport's buttons. Without tags (cartoons, no faces found, or M-Ray unreachable) the first of the cast stand beside the Cast dock with their names, people named in the subtitles first; the row of circles opens only from the dock. OK keeps resuming until Up moves into M-Ray. M-Ray now keeps asking for up to 45 seconds instead of giving up after 4, works with the pointer, stays clear of subtitles, shows trivia in full, and opens Plex's person page where Requests is not set up. Each film or episode is also announced to the service a few seconds in, so the first pause is quicker.
 - With LumaTV's Multi Link, each extra connection now stays on the network link it is meant for, so the wired port and Wi-Fi really back each other up and playback over both is faster.
 - A film from a server on the home network that stops arriving (a Wi-Fi hang, for example) is now picked up again after about 3 seconds instead of 15 to 30.
 - Unplugging a network cable, or a restart of LumaTV's helper, no longer ends a film that Multi Link was carrying.

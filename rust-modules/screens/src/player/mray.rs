@@ -8,8 +8,9 @@
 //! playing (`Prepare`).
 //!
 //! Flat translucent glass, not the backdrop glass: the video plane's frame is not readable by the
-//! compositor, so the pills use the same flat track material the hold hint falls back to.
+//! compositor, so the pills are one flat fill ([`theme::MRAY_GLASS`]) under the glass rim.
 
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::os::raw::{c_int, c_uint};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -60,8 +61,28 @@ impl Prepare {
     }
 }
 
+/// Where the tags went, with what that was decided from: the search runs once a scene, again only
+/// when a face's tag or a piece to stand clear of changes.
+#[derive(Default)]
+struct Placed {
+    faces: Vec<(Rect, (f32, f32))>,
+    keep: Vec<Rect>,
+    tags: Vec<model::Tag>,
+}
+
+impl Placed {
+    fn of(&mut self, faces: Vec<(Rect, (f32, f32))>, keep: Vec<Rect>) -> &[model::Tag] {
+        if self.faces != faces || self.keep != keep {
+            self.tags = model::place_tags(&faces, &keep);
+            (self.faces, self.keep) = (faces, keep);
+        }
+        &self.tags
+    }
+}
+
 pub struct Layer {
     pub model: Model,
+    placed: RefCell<Placed>,
     pending: Option<Pending>,
     prepare: Prepare,
     /// The pressable pieces the last frame drew: element and rect.
@@ -70,7 +91,7 @@ pub struct Layer {
 
 impl Layer {
     pub fn new() -> Self {
-        Self { model: Model::new(false), pending: None, prepare: Prepare::default(), stops: Vec::new() }
+        Self { model: Model::new(false), placed: RefCell::default(), pending: None, prepare: Prepare::default(), stops: Vec::new() }
     }
     /// Nothing drawn, nothing asked, nothing waiting.
     fn dormant(&self) -> bool {
@@ -86,6 +107,7 @@ impl Layer {
 const ELEM_BASE: u32 = 0x2000;
 const ELEM_DOCK: u32 = ELEM_BASE + 8;
 const ELEM_TRIVIA: u32 = ELEM_BASE + 9;
+const ELEM_NAME: u32 = ELEM_BASE + 10;
 const ELEM_CAST: u32 = ELEM_BASE + 16;
 const ELEM_END: u32 = ELEM_CAST + MAX_CAST as u32;
 
@@ -95,6 +117,7 @@ fn elem_focus(elem: u32) -> Option<Focus> {
         ELEM_DOCK => Some(Focus::Dock),
         ELEM_TRIVIA => Some(Focus::Trivia),
         e if (ELEM_BASE..ELEM_DOCK).contains(&e) => Some(Focus::Tag((e - ELEM_BASE) as usize)),
+        e if (ELEM_NAME..ELEM_NAME + model::MAX_NAMES as u32).contains(&e) => Some(Focus::Name((e - ELEM_NAME) as usize)),
         e if (ELEM_CAST..ELEM_END).contains(&e) => Some(Focus::Cast((e - ELEM_CAST) as usize)),
         _ => None,
     }
@@ -112,6 +135,9 @@ const CIRCLE_GROW: f32 = 0.22;
 const CIRCLE_LIFT: f32 = 8.0;
 const CIRCLE_REST_DIM: f32 = 0.3;
 const TRIVIA_W: f32 = 760.0;
+/// The pill less the bulb on its left and the badge column on its right.
+const TRIVIA_TEXT_W: f32 = TRIVIA_W - 70.0 - 100.0;
+const TRIVIA_LINE: f32 = 30.0;
 
 fn cstr(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
@@ -130,7 +156,7 @@ fn own_cast(detail: Option<&Detail>, titles: &[&str]) -> Vec<Person> {
         .iter()
         .filter(|c| !c.thumb.is_empty() && !c.tag.is_empty() && !c.person_key().is_empty())
         .take(MAX_CAST)
-        .map(|c| Person { tmdb: 0, name: c.tag.clone(), character: c.role.clone(), headshot: c.thumb.clone() })
+        .map(|c| Person { tmdb: 0, name: c.tag.clone(), character: c.role.clone(), headshot: c.thumb.clone(), mentioned: false })
         .collect()
 }
 
@@ -151,6 +177,11 @@ fn person_page(person: &Person, seerr: bool, detail: Option<&Detail>, titles: &[
 }
 
 impl PlayerScreen {
+    /// M-Ray is up and its entrance over: what a scripted capture waits for before its first key.
+    pub fn mray_settled(&self) -> bool {
+        self.mray.model.view() != View::None && !self.mray.model.motion.animating()
+    }
+
     /// Tells the service which title is playing, once, a few seconds in.
     fn mray_prepare<H: PlayerLike>(&mut self, now: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
         let p = &mut self.mray.prepare;
@@ -376,14 +407,15 @@ impl PlayerScreen {
         let mut stops = std::mem::take(&mut self.mray.stops);
         stops.clear();
         if self.mray.model.visible() {
-            self.paint_mray(f, ps, now, &mut stops);
+            let names = self.paint_mray(f, ps, now, &mut stops);
+            self.mray.model.set_names(names, now);
         }
         self.mray.stops = stops;
     }
 
     fn paint_mray<H: PlayerLike + crate::registry::MetadataLike>(
         &self, f: &DrawFrame<'_, '_, H>, ps: &plx_media::route::PlaybackSession, now: u32, stops: &mut Vec<(u32, Rect)>,
-    ) {
+    ) -> usize {
         let m = &self.mray.model;
         let measure = f.measure;
         let p = f.painter;
@@ -402,13 +434,13 @@ impl PlayerScreen {
         let dock_w = if cast.is_empty() { 0.0 } else { dock_width(measure, &dock_label, cast) };
         let cast_w = cast.len().min(model::CAST_VISIBLE) as f32 * model::CAST_STEP;
         let trivia = m.trivia();
-        let lines = |i: usize| trivia.get(i).map(|t| wrap2(measure, &t.text, TRIVIA_W - 160.0));
+        let lines = |i: usize| trivia.get(i).map(|t| wrap(measure, &t.text, TRIVIA_TEXT_W));
         let line = lines(m.trivia_index());
         let fade = m.trivia_fade(now);
         let old_line = fade.and_then(|(from, _)| lines(from));
-        let two = [&line, &old_line].iter().any(|l| l.as_ref().is_some_and(|l| l.1.is_some()));
+        let rows = [&line, &old_line].iter().filter_map(|l| l.as_ref().map(Vec::len)).max().unwrap_or(0);
         let trivia_w = if line.is_some() { TRIVIA_W } else { 0.0 };
-        let trivia_h = if two { 104.0 } else { model::DOCK_H };
+        let trivia_h = (rows as f32 * TRIVIA_LINE + 42.0).max(model::DOCK_H);
         let note = (alpha(model::P_NOTE) > 0.0).then(|| {
             let text = plx_platform::i18n::msg::mray_finding_c().to_string_lossy();
             let line = measure.fit_line(&text, 520.0, theme::size::BODY, false);
@@ -417,9 +449,8 @@ impl PlayerScreen {
         });
         let inside = m.holds_focus();
         let meta = H::metadata(f.cx);
-        let chapters = plx_appkit::chapters_panel::has_chapters(meta);
         let glyph = match m.focus {
-            Focus::Tag(_) | Focus::Cast(_) => m.focused_person().filter(|person| {
+            Focus::Tag(_) | Focus::Cast(_) | Focus::Name(_) => m.focused_person().filter(|person| {
                 let rk = plx_media::route::cur_rk(ps);
                 let titles = [rk.as_str(), plx_media::route::cur_show_rk(ps)];
                 (self.model.mray_seerr && person.tmdb > 0) || own_credit(meta.current(), &titles, &person.name).is_some()
@@ -428,18 +459,27 @@ impl PlayerScreen {
             Focus::Trivia => (trivia.len() > 1).then_some(plx_ui::icons::Icon::Bulb),
             Focus::Transport => None,
         };
-        // from the transport the chip says how to get in, and only where that works
-        let hint_on = inside || (!self.hud.sections.any() && self.on_top_row(chapters) && m.can_enter());
+        // from anywhere on the transport the chip says how to get in: Up, then the person
+        let hint_on = inside || (!self.hud.sections.any() && m.can_enter());
         let hint = hint_layout(measure, inside, glyph);
         let caption = self.render.subtitle_bounds;
         let z = model::layout_zones(
             self.mray_hud_top(f.cx),
             caption,
             m.cast_open(),
-            model::Widths { dock: dock_w, cast: cast_w, trivia: trivia_w, trivia_h, note: note.as_ref().map_or(0.0, |n| n.1), hint: hint.width },
+            model::Widths {
+                dock: dock_w,
+                cast: cast_w,
+                trivia: trivia_w,
+                trivia_h,
+                note: note.as_ref().map_or(0.0, |n| n.1),
+                hint: hint.width,
+                names: m.has_names() && !m.cast_open(),
+            },
         );
 
         // ---- tags
+        let mut hint_at = Some(z.hint);
         if !faces.is_empty() {
             let sizes: Vec<(Rect, (f32, f32))> = order
                 .iter()
@@ -448,7 +488,9 @@ impl PlayerScreen {
                     (model::visible_face(r).unwrap_or(r), tag_size(measure, &faces[i].person))
                 })
                 .collect();
-            let mut keep = vec![z.hint, z.below];
+            // the chip is wider inside M-Ray: stand clear of its widest, so focus moves no tag
+            let chip = hint_layout(measure, true, Some(plx_ui::icons::Icon::User)).width;
+            let mut keep = vec![z.below];
             if !cast.is_empty() {
                 keep.push(if m.cast_open() { z.cast_row } else { z.dock });
             }
@@ -460,7 +502,10 @@ impl PlayerScreen {
             }
             let t = m.focus_t(now);
             let prev = m.focus_changed().0;
-            for (n, tag) in model::place_tags(&sizes, &keep).iter().enumerate() {
+            let mut placed = self.mray.placed.borrow_mut();
+            let tags = placed.of(sizes, keep);
+            hint_at = model::hint_slot(z.hint, chip, tags);
+            for (n, tag) in tags.iter().enumerate() {
                 let fi = order[n];
                 let focus = if m.focus == Focus::Tag(fi) { t } else if prev == Focus::Tag(fi) { 1.0 - t } else { 0.0 };
                 let slot = n.min(model::P_DOCK - 1);
@@ -468,6 +513,23 @@ impl PlayerScreen {
                 if pressable(slot) {
                     stops.push((ELEM_BASE + fi as u32, tag.rect));
                 }
+            }
+        }
+
+        // ---- named pills, where there are no tags
+        let right = if trivia_w > 0.0 { z.trivia.x - model::PILL_GAP } else { SCR_W - MARGIN_X };
+        let names = if m.has_names() {
+            model::name_pills(z.dock, right, cast.iter().map(|person| tag_size(measure, person).0))
+        } else {
+            Vec::new()
+        };
+        for (i, &r) in names.iter().enumerate() {
+            let slot = model::P_NAMES + i;
+            if alpha(slot) > 0.0 {
+                draw_tag(piece(slot), measure, r, &cast[i], sid, focus_amount(m, Focus::Name(i), now));
+            }
+            if pressable(slot) {
+                stops.push((ELEM_NAME + i as u32, r));
             }
         }
 
@@ -501,9 +563,10 @@ impl PlayerScreen {
 
         // ---- the key hint chip
         let ha = m.hint_alpha(now) * alpha(model::P_HINT);
-        if ha > 0.0 && hint_on {
-            draw_hint(p.alpha(ha), measure, z.hint, &hint);
+        if let Some(r) = hint_at.filter(|_| ha > 0.0 && hint_on) {
+            draw_hint(p.alpha(ha), measure, r, &hint);
         }
+        names.len()
     }
 }
 
@@ -518,7 +581,7 @@ fn glass(p: Painter, r: Rect, rad: f32, focus: f32) {
     if focus > 0.0 {
         p.focus_shadow_outside(r, rad, focus);
     }
-    p.rect_rimmed(r, rad, theme::TAB_TRACK_TOP, theme::TAB_TRACK_BOT, theme::GLASS_RIM, boost);
+    p.rect_rimmed(r, rad, theme::MRAY_GLASS, theme::MRAY_GLASS, theme::GLASS_RIM, boost);
     if focus > 0.0 {
         p.rrect(r, rad, rad, [1.0, 1.0, 1.0, 0.18 * focus]);
     }
@@ -597,7 +660,7 @@ fn draw_tag(p: Painter, m: &dyn Measure, r: Rect, person: &Person, sid: u16, foc
     if has_role {
         let role = m.fit_line(&person.character, budget, theme::size::CAPTION, false);
         // the brighter glass of a focused tag needs the brighter ink
-        let ink = std::array::from_fn(|i| theme::TEXT_SECONDARY[i] + (theme::TEXT_PRIMARY[i] - theme::TEXT_SECONDARY[i]) * focus);
+        let ink = std::array::from_fn(|i| theme::TEXT_READING[i] + (theme::TEXT_PRIMARY[i] - theme::TEXT_READING[i]) * focus);
         p.text(role.as_ptr(), tx, r.cy() + 4.0, theme::size::CAPTION, ink, 0, 0);
     }
 }
@@ -626,7 +689,7 @@ fn draw_dock(p: Painter, m: &dyn Measure, r: Rect, label: &CString, cast: &[Pers
     if more > 0 {
         let s = cstr(&format!("+{more}"));
         let ex = sx + 36.0 + 22.0 * (cast.len().min(3).saturating_sub(1)) as f32 + 12.0;
-        let ink = if focus > 0.0 { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY };
+        let ink = if focus > 0.0 { theme::TEXT_PRIMARY } else { theme::TEXT_READING };
         p.text(s.as_ptr(), ex, plx_gfx::text::text_vcenter_y(theme::size::CAPTION, 0, r.cy()), theme::size::CAPTION, ink, 0, 0);
     }
 }
@@ -677,24 +740,23 @@ fn draw_note(p: Painter, r: Rect, line: &std::ffi::CStr, now: u32) {
     p.text(line.as_ptr(), x + Spinner::inline_gutter(), plx_gfx::text::text_vcenter_y(theme::size::BODY, 0, r.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 0);
 }
 
-type Lines = (std::rc::Rc<std::ffi::CStr>, Option<std::rc::Rc<std::ffi::CStr>>);
+type Lines = Vec<std::rc::Rc<std::ffi::CStr>>;
 
-/// Two lines at most: the second is cut with an ellipsis.
-fn wrap2(m: &dyn Measure, text: &str, budget: f32) -> Lines {
+/// The trivia text in its column, as many lines as it takes: nothing the service sends is cut.
+fn wrap(m: &dyn Measure, text: &str, budget: f32) -> Lines {
     let size = theme::size::CAPTION;
-    let mut first = String::new();
-    let mut rest = text;
-    for (i, w) in text.split_inclusive(' ').enumerate() {
-        let next = format!("{first}{w}");
-        if i > 0 && m.width_str(next.trim_end(), size, false) > budget {
-            break;
+    let mut lines = Vec::new();
+    let (mut start, mut end) = (0, 0);
+    for word in text.split_inclusive(' ') {
+        let next = end + word.len();
+        if end > start && m.width_str(text[start..next].trim_end(), size, false) > budget {
+            lines.push(m.fit_line(text[start..end].trim_end(), budget, size, false));
+            start = end;
         }
-        first = next;
-        rest = &text[first.len()..];
+        end = next;
     }
-    let l1 = m.fit_line(first.trim_end(), budget, size, false);
-    let l2 = (!rest.is_empty()).then(|| m.fit_line(rest.trim(), budget, size, false));
-    (l1, l2)
+    lines.push(m.fit_line(text[start..].trim_end(), budget, size, false));
+    lines
 }
 
 /// The trivia pill; `old` is the line fading out under the one fading in.
@@ -708,32 +770,32 @@ fn draw_trivia(
     plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, theme::TEXT_PRIMARY);
     let x = bulb.x + 28.0 + 18.0;
     let sz = theme::size::CAPTION;
-    for ((l1, l2), alpha) in [Some(line), old].into_iter().flatten() {
+    for (lines, alpha) in [Some(line), old].into_iter().flatten() {
         let q = p.alpha(alpha);
-        match l2 {
-            Some(l2) => {
-                q.text(l1.as_ptr(), x, r.cy() - 28.0, sz, theme::TEXT_PRIMARY, 0, 0);
-                q.text(l2.as_ptr(), x, r.cy() + 2.0, sz, theme::TEXT_PRIMARY, 0, 0);
-            }
-            None => {
-                q.text(l1.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 0, r.cy()), sz, theme::TEXT_PRIMARY, 0, 0);
-            }
+        if let [one] = lines.as_slice() {
+            q.text(one.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 0, r.cy()), sz, theme::TEXT_PRIMARY, 0, 0);
+            continue;
+        }
+        let top = r.cy() - TRIVIA_LINE * 0.5 * lines.len() as f32 + 2.0;
+        for (i, l) in lines.iter().enumerate() {
+            q.text(l.as_ptr(), x, top + TRIVIA_LINE * i as f32, sz, theme::TEXT_PRIMARY, 0, 0);
         }
     }
-    // source badge, then the pager dots
-    let b = Rect::new(r.x + r.w - 24.0 - 32.0, r.cy() - 16.0, 32.0, 32.0);
+    // the source badge, with the pager dots under it when there is more than one line to page
+    let dots = if n > 1 { n.min(4) } else { 0 };
+    let mid = r.x + r.w - 24.0 - 28.0;
+    let lift = if dots > 0 { 10.0 } else { 0.0 };
+    let b = Rect::new(mid - 16.0, r.cy() - 16.0 - lift, 32.0, 32.0);
     p.rring(b, 16.0, 1.5, theme::TEXT_SECONDARY);
     let letter = match source {
         Source::Wikipedia => plx_platform::i18n::msg::mray_badge_wikipedia_c(),
         Source::Fandom => plx_platform::i18n::msg::mray_badge_fandom_c(),
     };
     p.text(letter.as_ptr(), b.x + 16.0, plx_gfx::text::text_vcenter_y(theme::size::MICRO, 1, b.cy()), theme::size::MICRO, theme::TEXT_PRIMARY, 1, 1);
-    if n > 1 {
-        for i in 0..n.min(4) {
-            let c = if i == at { theme::TEXT_PRIMARY } else { theme::TEXT_TERTIARY };
-            let d = Rect::new(b.x - 20.0 - 14.0 * (n.min(4) - i) as f32, r.cy() - 4.0, 8.0, 8.0);
-            p.rrect(d, 4.0, 4.0, c);
-        }
+    let left = mid - (14.0 * dots as f32 - 6.0) * 0.5;
+    for i in 0..dots {
+        let c = if i == at { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY };
+        p.rrect(Rect::new(left + 14.0 * i as f32, r.cy() + 14.0, 8.0, 8.0), 4.0, 4.0, c);
     }
 }
 
@@ -815,7 +877,7 @@ mod tests {
     }
 
     fn person(id: u64) -> Person {
-        Person { tmdb: id, name: format!("P{id}"), character: "C".into(), headshot: format!("/p{id}.jpg") }
+        Person { tmdb: id, name: format!("P{id}"), character: "C".into(), headshot: format!("/p{id}.jpg"), mentioned: false }
     }
     fn scene(faces: u64, cast: u64) -> Scene {
         Scene {
@@ -887,6 +949,16 @@ mod tests {
         assert!(!p.due("1", 60_000));
         assert!(!p.due("2", 61_000));
         assert!(p.due("2", 61_000 + PREPARE_AFTER_MS));
+    }
+
+    #[test]
+    fn the_longest_trivia_wraps_without_losing_a_word() {
+        // the service sends up to 140 characters
+        let text = "The paintball episode was shot over eleven nights on the library set, which was rebuilt afterwards \
+                    because the walls could not be repainted.";
+        let lines = wrap(&plx_ui::fixture::FixtureMeasure, text, TRIVIA_TEXT_W);
+        let read: Vec<&str> = lines.iter().map(|l| l.to_str().unwrap()).collect();
+        assert_eq!(read.join(" "), text);
     }
 
     #[test]

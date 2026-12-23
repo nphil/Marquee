@@ -128,17 +128,33 @@ his profile.
 
 ## Fork behaviour worth knowing before editing
 
-- **M-Ray** (pause-screen cast and trivia; plugin, off by default). Service client `plex/src/plex/mray.rs`
-  (scene and status JSON, `MIN_CONFIDENCE` 0.80), link `session/mray_link.rs` (import door
-  `marquee-mray-import.json` `{url, token}` switches it on), page `screens/src/settings_mray.rs`. Pure
-  model, tag placement and spring motion: `appkit/src/mray.rs`; the layer inside `PlayerScreen`:
-  `screens/src/player/mray.rs` (answers keys first while it holds focus; hides with the HUD, so the
-  panel dim covers it). Requests go only through `PreferenceCmd::MrayScene`, which the app drops
-  unless the plugin is ready. Reduced motion reads `PLX_REDUCED_MOTION` (no app setting exists yet).
-  When the service errors or times out (4 s) the model sets `wants_fallback`; the layer then fills the cast
-  row from the loaded `Detail.cast` (the title, or the show for an episode) and OK opens Plex's own person
-  page. Simulator: `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`; scenes `mray-loading`
-  (700 ms settle: the 10 Hz reply poll never lets it rest longer) and `mray-own-cast` (`borrow_cast_photos`).
+- **M-Ray** (pause-screen cast and trivia; plugin, off by default; never called anything else). Service
+  client `plex/src/plex/mray.rs` (scene and status JSON, `MIN_CONFIDENCE` 0.80, `mentioned` cast), link
+  `session/mray_link.rs` (import door `marquee-mray-import.json` `{url, token}` switches it on), page
+  `screens/src/settings_mray.rs`. Pure model, placement and spring motion: `appkit/src/mray.rs`; the
+  layer inside `PlayerScreen`: `screens/src/player/mray.rs` (hides with the HUD, so the panel dim covers
+  it). Requests go only through `PreferenceCmd::MrayScene` / `MrayPrepare`, which the app drops unless
+  the plugin is ready; `prepare` is sent once per title, 5 s in. Reduced motion reads
+  `PLX_REDUCED_MOTION` (no app setting exists yet).
+  - **The frame.** An answer belongs to one frame: the ask, the cache and the running pause are keyed by
+    title and film time (`plx_media::player::film_time_ns`, which undoes the dialogue-boost offset),
+    120 ms apart at most. The offset exists only while the subtitle side reader runs; without it the
+    time is the pipeline's. Face boxes are fractions of the film's picture, mapped through
+    `video_viewport`.
+  - **Asking.** 250 ms into the pause, shown at 1 s, re-asked every second while `loading`, up to 45 s.
+    An error sets `wants_fallback`: the cast comes from the loaded `Detail.cast` (no request).
+  - **Layout.** `place_tags` tries every combination of spots for all faces at once (at most five), so
+    placement is computed once a scene and kept (`Placed`). Without tags, `name_pills` puts as many of
+    the cast as fit between the Cast dock and the trivia pill; the row of circles opens only from the
+    dock. The fill is `theme::MRAY_GLASS`.
+  - **Focus.** It stays on the transport (OK resumes) until Up from the transport's top row. Down
+    leaves; Back hides M-Ray and lands on the progress bar; Play/Pause resumes from anywhere.
+  - **Person page.** The Requests page when Seerr is set up, else Plex's own person page for someone the
+    title credits, else the press does nothing.
+  - **Simulator.** `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`; `mraykeys` (default
+    `up,up,down,ok`) sends keys once M-Ray is up and still. `mray-loading` settles in 700 ms (the reply
+    poll never lets it rest longer). `tools/mray_real.py` renders the same page over a given still and
+    reply json; film stills are never committed.
 
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript

@@ -150,9 +150,10 @@
   "review_scenes": [
     {
       "name": "mray-cast",
-      "state": "The pause screen with M-Ray on after Up, Down and OK: the cast row open from the Cast dock, under the tags.",
+      "state": "The pause screen with M-Ray on after Up, Up, Down and OK: the cast row open from the Cast dock, under the tags.",
       "mray_link": true,
       "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020", "mraykeys": ""},
+      "settle_ms": 5000,
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "expect_http": [{"path": "/v1/scene"}],
       "outputs": [{"file": "mray-cast.jpg", "size": "1920x1080"}]
@@ -162,22 +163,24 @@
       "state": "The pause screen with M-Ray on, focus still on the transport: name tags beside the three faces of the frame, the Cast dock bottom-left and a trivia pill bottom-right.",
       "mray_link": true,
       "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "settle_ms": 5000,
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "expect_http": [{"path": "/v1/scene"}],
       "outputs": [{"file": "mray-tags.jpg", "size": "1920x1080"}]
     },
     {
       "name": "mray-focus",
-      "state": "The pause screen with M-Ray on after Up: the largest face's tag focused, the picture dimmed around that face.",
+      "state": "The pause screen with M-Ray on after Up twice (the transport's chips, then M-Ray): the largest face's tag focused, the picture dimmed around that face.",
       "mray_link": true,
-      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020", "mraykeys": "up"},
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020", "mraykeys": "up,up"},
+      "settle_ms": 5000,
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "expect_http": [{"path": "/v1/scene"}],
       "outputs": [{"file": "mray-focus.jpg", "size": "1920x1080"}]
     },
     {
       "name": "mray-loading",
-      "state": "The pause screen with M-Ray on while the service is still working out the faces: the Cast dock and a 'Finding who's on screen' pill.",
+      "state": "The pause screen with M-Ray on while the service is still working out the faces: the Cast dock, named pills beside it and a 'Finding who's on screen' pill above.",
       "mray_link": true,
       "mray_mode": "loading",
       "settle_ms": 700,
@@ -188,21 +191,23 @@
     },
     {
       "name": "mray-fallback",
-      "state": "The pause screen with M-Ray on when no face is found: the cast row stands where the tags would be.",
+      "state": "The pause screen with M-Ray on when no face is found: named pills stand beside the Cast dock, with no tags.",
       "mray_link": true,
       "mray_mode": "faces",
       "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "settle_ms": 5000,
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "expect_http": [{"path": "/v1/scene"}],
       "outputs": [{"file": "mray-fallback.jpg", "size": "1920x1080"}]
     },
     {
       "name": "mray-own-cast",
-      "state": "The pause screen with M-Ray on when the service answers with an error: the cast row built from the title's own Plex cast, no request for it.",
+      "state": "The pause screen with M-Ray on when the service answers with an error: named pills and the Cast dock built from the title's own Plex cast, no request for it.",
       "mray_link": true,
       "mray_mode": "down",
       "borrow_cast_photos": 102,
       "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
+      "settle_ms": 5000,
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "outputs": [{"file": "mray-own-cast.jpg", "size": "1920x1080"}]
     },

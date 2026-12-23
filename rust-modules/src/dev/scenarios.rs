@@ -1655,7 +1655,7 @@ fn autopause_arm(app: &mut App, fr: &mut Frame) {
                 ));
                 app.scenarios.pause_script = None;
                 if plx_base::devtrig::flag("mraykeys") {
-                    app.scenarios.mray_keys = Some((fr.now.wrapping_add(4000), 0));
+                    app.scenarios.mray_keys = Some((fr.now.wrapping_add(1500), 0));
                 }
                 app.scenarios.pause_resume_at = hold_ms.map(|hold| fr.now.wrapping_add(hold));
                 #[cfg(feature = "hostsim")]
@@ -1664,12 +1664,13 @@ fn autopause_arm(app: &mut App, fr: &mut Frame) {
             }
         }
     }
-    // `mraykeys`: keys on the paused screen, once M-Ray has had time to draw. The trigger lists them
-    // (`up,down,ok`); empty is that walk, which opens the cast row from the dock.
+    // `mraykeys`: keys on the paused screen, once M-Ray is up and still. The trigger lists them
+    // (`up,up,down,ok`); empty is that walk, which opens the cast row from the dock.
     if let Some((due, step)) = app.scenarios.mray_keys {
-        if script_step_due(fr.now, due, 0) {
+        let up = step > 0 || crate::app::bridge::player(&app.pages).is_some_and(|p| p.mray_settled());
+        if up && script_step_due(fr.now, due, 0) {
             let script = plx_base::devtrig::read("mraykeys").unwrap_or_default();
-            let script = if script.trim().is_empty() { "up,down,ok" } else { script.trim() };
+            let script = if script.trim().is_empty() { "up,up,down,ok" } else { script.trim() };
             let key = script.split(',').nth(usize::from(step / 2)).and_then(|name| match name.trim() {
                 "up" => Some(Key::Up),
                 "down" => Some(Key::Down),
@@ -1680,6 +1681,12 @@ fn autopause_arm(app: &mut App, fr: &mut Frame) {
                 _ => None,
             });
             app.scenarios.mray_keys = key.map(|key| {
+                // a scripted edge skips the remote's path, which records what the press found on screen
+                if step % 2 == 0 {
+                    if let Some(player) = crate::app::bridge::player_mut(&mut app.pages) {
+                        player.hud.note_fresh_press(&app.player.session, fr.now, true);
+                    }
+                }
                 app.inputs.push(crate::app::bridge::script_key(key, Tick { ms: fr.now, dt_us: 0 })[usize::from(step % 2)].clone());
                 (fr.now.wrapping_add(if step % 2 == 0 { 150 } else { 500 }), step + 1)
             });

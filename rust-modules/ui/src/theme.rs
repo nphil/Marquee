@@ -978,6 +978,10 @@ pub const HAIRLINE: [f32; 4] = with_a(WHITE, 0.10);
 /// part of the BACKDROP, so the darkening lands on top of it and its weight is whatever the scrim
 /// leaves; drawing the line here puts it where the design puts it and makes .14 mean .14.
 pub const GLASS_RIM: [f32; 4] = with_a(WHITE, 0.14);
+/// M-Ray's tags, dock, trivia and chip over the paused picture: black `.72` under the idle discs'
+/// `.10` white film ([`CONTROL_IDLE_FILL_UNKEYED`]), in one fill. It reads as the transport's grey
+/// glass, and [`TEXT_READING`] stays over 4.5:1 on it above a white frame.
+pub const MRAY_GLASS: [f32; 4] = with_a(rgb8(34, 34, 34), 0.75);
 /// The same line on the TOP edge only, at double weight — `--glass-rim-light`. One light, from
 /// above, the direction every card shadow in this system already falls in.
 pub const GLASS_RIM_LIGHT: [f32; 4] = with_a(WHITE, 0.28);

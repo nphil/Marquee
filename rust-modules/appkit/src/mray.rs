@@ -8,7 +8,8 @@
 //!   in a bounded cache. A scene is one frame: the cache and the running pause are keyed by the
 //!   title and the film's own time, [`SAME_FRAME_MS`] apart at most.
 //! * **What**: faces at or above [`MIN_CONFIDENCE`] that are on screen become name tags; a face
-//!   the picture mode crops off joins the cast. No faces leaves the cast row.
+//!   the picture mode crops off joins the cast. Without tags the first of the cast stand beside the
+//!   dock as named pills ([`name_pills`]); the cast row opens only from the dock.
 //! * **Where**: face boxes are relative to the film's picture ([`face_rect`]); [`place_tags`] puts
 //!   each tag beside its face (right, else left, below, above), clear of every face, the screen
 //!   margins and the zones the other pieces and the captions occupy.
@@ -70,7 +71,11 @@ pub const P_TRIVIA: usize = 7;
 /// The "finding" note.
 pub const P_NOTE: usize = 8;
 pub const P_HINT: usize = 9;
-const PIECES: usize = 10;
+/// The first named pill; [`MAX_NAMES`] slots from here.
+pub const P_NAMES: usize = 10;
+/// Named pills beside the dock, at most.
+pub const MAX_NAMES: usize = 5;
+const PIECES: usize = P_NAMES + MAX_NAMES;
 
 fn same_frame(a: u64, b: u64) -> bool {
     a.abs_diff(b) <= SAME_FRAME_MS
@@ -85,7 +90,7 @@ pub enum View {
     Loading,
     /// Tags, dock, trivia.
     Tags,
-    /// The cast row (no faces, or the title's own cast), trivia.
+    /// No faces, or the title's own cast: the dock, named pills, trivia.
     Cast,
 }
 
@@ -95,6 +100,8 @@ pub enum Focus {
     Dock,
     Trivia,
     Cast(usize),
+    /// A named pill: the cast's `i`th person.
+    Name(usize),
     /// Handed to the player's own transport.
     Transport,
 }
@@ -167,53 +174,138 @@ fn clamp_safe(mut r: Rect) -> Rect {
     r
 }
 
-/// **Tag placement.** `faces` is every face rect (px) with its tag's size, in drawing order;
-/// `keep_out` is what the tags must not touch besides faces and each other (dock, trivia, hint
-/// chip, the transport). Each tag tries right of its face, then left, below, above; the first
-/// candidate inside the safe area and touching no face, no other tag and no keep-out wins. With
-/// none, the candidate with the least overlap, clamped into the safe area.
-pub fn place_tags(faces: &[(Rect, (f32, f32))], keep_out: &[Rect]) -> Vec<Tag> {
-    let mut placed: Vec<Tag> = Vec::with_capacity(faces.len());
-    for (face, (w, h)) in faces {
-        let cands = [
-            (Side::Right, Rect::new(face.x + face.w + TAG_GAP, face.cy() - h * 0.5, *w, *h)),
-            (Side::Left, Rect::new(face.x - TAG_GAP - w, face.cy() - h * 0.5, *w, *h)),
-            (Side::Below, Rect::new(face.cx() - w * 0.5, face.y + face.h + TAG_GAP, *w, *h)),
-            (Side::Above, Rect::new(face.cx() - w * 0.5, face.y - TAG_GAP - h, *w, *h)),
-        ];
-        let cost = |r: Rect| -> f32 {
-            let mut c = 0.0;
-            for (f, _) in faces {
-                c += overlap(r, f.inset(-4.0));
-            }
-            for t in &placed {
-                c += overlap(r, t.rect.inset(-8.0));
-            }
-            for k in keep_out {
-                c += overlap(r, *k);
-            }
-            c
-        };
-        let mut best: Option<(f32, Side, Rect)> = None;
-        let mut chosen = None;
-        for (side, r) in cands {
-            let r = if matches!(side, Side::Below | Side::Above) { Rect { x: r.x.clamp(MARGIN_X, (SCR_W - MARGIN_X - r.w).max(MARGIN_X)), ..r } } else { r };
-            let c = cost(r) + if inside_safe(r) { 0.0 } else { 1.0e6 };
-            if c == 0.0 {
-                chosen = Some((side, r));
-                break;
-            }
-            if best.is_none_or(|(b, ..)| c < b) {
-                best = Some((c, side, r));
+/// The box is the face, not the head, so a tag's distance grows with it: this share of the face's
+/// width at the sides and below, more above for the hair.
+const EARS: f32 = 0.12;
+const HAIR: f32 = 0.2;
+/// An overlap outweighs every preference.
+const BLOCKED: f32 = 1.0e6;
+
+/// The distance between two rects, edge to edge.
+fn apart(a: Rect, b: Rect) -> f32 {
+    let dx = (b.x - (a.x + a.w)).max(a.x - (b.x + b.w)).max(0.0);
+    let dy = (b.y - (a.y + a.h)).max(a.y - (b.y + b.h)).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// The head around a face box, and the chest under it: a tag lying on either reads as that person's.
+fn head(f: Rect) -> Rect {
+    Rect::new(f.x - 0.1 * f.w, f.y - 0.18 * f.w, 1.2 * f.w, f.h + 0.18 * f.w)
+}
+fn chest(f: Rect) -> Rect {
+    Rect::new(f.cx() - f.w, f.y + f.h, 2.0 * f.w, 2.0 * f.h)
+}
+
+/// Where face `i`'s tag may go, each with what it costs on its own: right, left, above and below
+/// (centred or aligned to an edge of the face), at the head's distance and, dearer, close in.
+fn candidates(i: usize, faces: &[(Rect, (f32, f32))], keep_out: &[Rect]) -> Vec<(f32, Side, Rect)> {
+    let (face, (w, h)) = faces[i];
+    let across = |x: f32| x.clamp(MARGIN_X, (SCR_W - MARGIN_X - w).max(MARGIN_X));
+    let mut out = Vec::with_capacity(16);
+    for (side_gap, top_gap, close) in
+        [(TAG_GAP + EARS * face.w, TAG_GAP + HAIR * face.w, 0.0), (TAG_GAP, TAG_GAP, 50.0)]
+    {
+        out.push((close, Side::Right, Rect::new(face.x + face.w + side_gap, face.cy() - h * 0.5, w, h)));
+        out.push((close, Side::Left, Rect::new(face.x - side_gap - w, face.cy() - h * 0.5, w, h)));
+        for (side, y) in [(Side::Above, face.y - top_gap - h), (Side::Below, face.y + face.h + side_gap)] {
+            for (x, lean) in [(face.cx() - w * 0.5, 10.0), (face.x, 15.0), (face.x + face.w - w, 15.0)] {
+                out.push((close + lean, side, Rect::new(across(x), y, w, h)));
             }
         }
-        let (side, rect) = chosen.unwrap_or_else(|| {
-            let (_, s, r) = best.expect("four candidates");
-            (s, clamp_safe(r))
-        });
-        placed.push(Tag { rect, face: *face, side });
     }
-    placed
+    for (cost, _, r) in &mut out {
+        let r = *r;
+        let mut blocked = keep_out.iter().map(|k| overlap(r, *k)).sum::<f32>();
+        let own = apart(r, face);
+        for (j, (other, _)) in faces.iter().enumerate() {
+            blocked += overlap(r, *other);
+            if j != i {
+                // nearer someone else than its own face, or lying on them
+                if apart(r, *other) < own {
+                    *cost += 1000.0;
+                }
+                let area = (r.w * r.h).max(1.0);
+                *cost += 200.0 * overlap(r, chest(*other)) / area + 600.0 * (overlap(r, head(*other)) / area).min(1.0);
+            }
+        }
+        if !inside_safe(r) {
+            blocked += BLOCKED;
+        }
+        if blocked > 0.0 {
+            *cost += BLOCKED + blocked;
+        }
+    }
+    // cheapest first (stable, so ties keep the order above): the search stops early on that
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+/// What two tags cost together: overlapping is as bad as covering a face, touching or stacking
+/// makes both hard to attribute.
+fn between(a: Rect, b: Rect) -> f32 {
+    let o = overlap(a, b.inset(-8.0));
+    if o > 0.0 {
+        return BLOCKED + o;
+    }
+    let across = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let down = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    let near = (across > 0.0 && -down < TAG_H * 0.5) || (down > 0.0 && -across < 32.0);
+    if near { 100.0 } else { 0.0 }
+}
+
+fn search(
+    all: &[Vec<(f32, Side, Rect)>], cost: f32, chosen: &mut Vec<(Side, Rect)>, best: &mut (f32, Vec<(Side, Rect)>),
+) {
+    let Some(next) = all.get(chosen.len()) else {
+        best.0 = cost;
+        best.1.clone_from(chosen);
+        return;
+    };
+    for &(own, side, r) in next {
+        if cost + own >= best.0 {
+            break;
+        }
+        let total = chosen.iter().fold(cost + own, |c, (_, t)| c + between(r, *t));
+        if total < best.0 {
+            chosen.push((side, r));
+            search(all, total, chosen, best);
+            chosen.pop();
+        }
+    }
+}
+
+/// **Tag placement.** `faces` is every face rect (px) with its tag's size; `keep_out` is what the
+/// tags must not touch besides faces and each other (dock, trivia, hint chip, the transport). All
+/// tags are placed together: of every combination of [`candidates`] the cheapest wins, so one tag
+/// does not take the only spot that reads right for another. A scene has at most five faces
+/// (the reply is cut there), which keeps the search small; the caller keeps the result.
+pub fn place_tags(faces: &[(Rect, (f32, f32))], keep_out: &[Rect]) -> Vec<Tag> {
+    let all: Vec<_> = (0..faces.len()).map(|i| candidates(i, faces, keep_out)).collect();
+    let mut best = (f32::INFINITY, Vec::new());
+    search(&all, 0.0, &mut Vec::with_capacity(faces.len()), &mut best);
+    best.1
+        .into_iter()
+        .zip(faces)
+        .map(|((side, r), (face, _))| {
+            let rect = if inside_safe(r) { r } else { clamp_safe(r) };
+            Tag { rect, face: *face, side }
+        })
+        .collect()
+}
+
+/// Where the key hint chip goes once the tags are placed: its usual top right corner, else the
+/// left one. The chip is up for a few seconds, so it never moves a tag. `widest` is the chip's
+/// widest form, so moving focus does not move it; `None` where neither corner is clear of the tags
+/// and their faces.
+pub fn hint_slot(hint: Rect, widest: f32, tags: &[Tag]) -> Option<Rect> {
+    let free = |x: f32| {
+        let r = Rect::new(x, hint.y, widest, hint.h);
+        tags.iter().all(|t| overlap(r, t.rect.inset(-8.0)) == 0.0 && overlap(r, t.face) == 0.0)
+    };
+    [(SCR_W - MARGIN_X - widest, SCR_W - MARGIN_X - hint.w), (MARGIN_X, MARGIN_X)]
+        .into_iter()
+        .find(|&(at, _)| free(at))
+        .map(|(_, x)| Rect::new(x, hint.y, hint.w, hint.h))
 }
 
 /// Where the fixed pieces sit. Sizes are the drawn ones; a zero width is a piece that is not there.
@@ -237,6 +329,8 @@ pub struct Widths {
     pub trivia_h: f32,
     pub note: f32,
     pub hint: f32,
+    /// Named pills stand beside the dock, so the note goes above it.
+    pub names: bool,
 }
 
 /// Lays the pieces out above the transport (`hud_top` is the top of its tallest stop) and clear of
@@ -259,6 +353,8 @@ pub fn layout_zones(hud_top: f32, caption: Option<Rect>, cast_open: bool, w: Wid
         // the row holds the left: the note stands over the trivia pill
         let under = if w.trivia > 0.0 { trivia.y - PILL_GAP - DOCK_H } else { y };
         Rect::new(SCR_W - MARGIN_X - w.note, under, w.note, DOCK_H)
+    } else if w.names {
+        Rect::new(MARGIN_X, y - PILL_GAP - DOCK_H, w.note, DOCK_H)
     } else {
         let x = if w.dock > 0.0 { MARGIN_X + w.dock + PILL_GAP } else { MARGIN_X };
         Rect::new(x, y, w.note, DOCK_H)
@@ -271,6 +367,20 @@ pub fn layout_zones(hud_top: f32, caption: Option<Rect>, cast_open: bool, w: Wid
         hint: Rect::new(SCR_W - MARGIN_X - w.hint, top, w.hint, 48.0),
         below: Rect::new(0.0, floor, SCR_W, SCR_H - floor),
     }
+}
+
+/// The named pills beside `dock`, bottoms aligned with it: as many of the first [`MAX_NAMES`]
+/// `widths` (the cast's, in order) as end before `right`.
+pub fn name_pills(dock: Rect, right: f32, widths: impl Iterator<Item = f32>) -> Vec<Rect> {
+    let mut x = dock.x + dock.w + PILL_GAP;
+    widths
+        .take(MAX_NAMES)
+        .map_while(|w| {
+            let r = Rect::new(x, dock.y + dock.h - TAG_H, w, TAG_H);
+            x += w + PILL_GAP;
+            (r.x + r.w <= right).then_some(r)
+        })
+        .collect()
 }
 
 // ---- motion -----------------------------------------------------------------------------------
@@ -449,6 +559,8 @@ pub struct Model {
     /// The circle last focused: where the row is scrolled and where focus returns to.
     cast_at: usize,
     cast_open: bool,
+    /// How many named pills the last frame found room for ([`Model::set_names`]).
+    names: usize,
     /// The viewer put M-Ray away (Back, Play/Pause); lasts until playback resumes.
     hidden: bool,
     /// The service gave nothing usable (error, unavailable): the page is asked for the title's own
@@ -483,6 +595,7 @@ impl Model {
             last_tag: None,
             cast_at: 0,
             cast_open: false,
+            names: 0,
             hidden: false,
             fallback_due: false,
             trivia_i: 0,
@@ -505,6 +618,21 @@ impl Model {
     }
     pub fn cast_open(&self) -> bool {
         self.cast_open
+    }
+    /// The cast stands as named pills: a scene with no tags.
+    pub fn has_names(&self) -> bool {
+        matches!(self.view, View::Loading | View::Cast) && self.faces.is_empty() && !self.cast.is_empty()
+    }
+    /// The named pills there are to move onto: none while the cast row stands over them.
+    pub fn names(&self) -> usize {
+        if self.has_names() && !self.cast_open { self.names.min(self.cast.len()) } else { 0 }
+    }
+    /// The page reports how many pills it drew.
+    pub fn set_names(&mut self, n: usize, now: u32) {
+        if n != self.names {
+            self.names = n;
+            self.settle_focus(now);
+        }
     }
     /// The circle the cast row is scrolled to.
     pub fn cast_at(&self) -> usize {
@@ -576,7 +704,7 @@ impl Model {
     pub fn focused_person(&self) -> Option<&Person> {
         match self.focus {
             Focus::Tag(i) => self.faces.get(i).and_then(|&f| self.data.as_ref().map(|s| &s.faces[f].person)),
-            Focus::Cast(i) => self.cast.get(i),
+            Focus::Cast(i) | Focus::Name(i) => self.cast.get(i),
             _ => None,
         }
     }
@@ -648,6 +776,9 @@ impl Model {
         if !self.cast.is_empty() {
             bits |= 1 << if self.cast_open { P_CAST } else { P_DOCK };
         }
+        if self.has_names() && !self.cast_open {
+            bits |= ((1 << self.cast.len().min(MAX_NAMES)) - 1) << P_NAMES;
+        }
         if !self.trivia().is_empty() {
             bits |= 1 << P_TRIVIA;
         }
@@ -670,10 +801,6 @@ impl Model {
             View::None
         };
         if view != self.view {
-            // no faces: the row stands in for the tags, unless the viewer is on the dock
-            if view == View::Cast && self.focus != Focus::Dock {
-                self.cast_open = !self.cast.is_empty();
-            }
             if self.view == View::None || view == View::Tags {
                 self.last_key = now;
             }
@@ -689,13 +816,15 @@ impl Model {
             Focus::Tag(i) => self.view == View::Tags && i < self.faces.len(),
             Focus::Dock => shown && !self.cast_open && !self.cast.is_empty(),
             Focus::Cast(i) => shown && self.cast_open && i < self.cast.len(),
+            Focus::Name(i) => i < self.names(),
             Focus::Trivia => shown && !self.trivia().is_empty(),
             Focus::Transport => true,
         };
         if !ok {
             let to = match self.focus {
-                Focus::Dock | Focus::Cast(_) if shown && self.cast_open && !self.cast.is_empty() => Focus::Cast(0),
-                Focus::Cast(_) if shown && !self.cast.is_empty() => Focus::Dock,
+                Focus::Dock | Focus::Cast(_) | Focus::Name(_) if shown && self.cast_open && !self.cast.is_empty() => Focus::Cast(0),
+                // a pill that is gone never hands focus to another person
+                Focus::Cast(_) | Focus::Name(_) if shown && !self.cast.is_empty() => Focus::Dock,
                 _ => Focus::Transport,
             };
             self.set_focus(to, now);
@@ -772,7 +901,7 @@ impl Model {
     fn set_data(&mut self, s: Scene) {
         // focus stays with the person, wherever the new list puts them
         let person = match self.focus {
-            Focus::Cast(i) => self.cast.get(i).map(|p| (p.tmdb, p.name.clone())),
+            Focus::Cast(i) | Focus::Name(i) => self.cast.get(i).map(|p| (p.tmdb, p.name.clone())),
             _ => None,
         };
         if self.trivia_i >= s.trivia.len() {
@@ -782,9 +911,19 @@ impl Model {
         self.data = Some(s);
         self.recompute();
         if let Some((tmdb, name)) = person {
-            if let Some(i) = self.cast.iter().position(|p| p.tmdb == tmdb && p.name == name) {
-                self.focus = Focus::Cast(i);
-                self.cast_at = i;
+            let same = |p: &Person| p.tmdb == tmdb && p.name == name;
+            let tagged = self.faces().iter().position(|f| same(&f.person));
+            if let (Focus::Name(_), Some(t)) = (self.focus, tagged) {
+                // the pill's person turned out to be on screen
+                self.focus = Focus::Tag(t);
+                self.last_tag = Some(t);
+            } else if let Some(i) = self.cast.iter().position(same) {
+                if let Focus::Name(_) = self.focus {
+                    self.focus = Focus::Name(i);
+                } else {
+                    self.focus = Focus::Cast(i);
+                    self.cast_at = i;
+                }
             }
         }
     }
@@ -802,9 +941,12 @@ impl Model {
             }
         }
         let cropped = self.cast.len();
-        for p in &s.cast {
-            if !self.cast[..cropped].iter().any(|c| c.tmdb == p.tmdb) {
-                self.cast.push(p.clone());
+        // whoever the subtitles are naming first, then the billing order
+        for mentioned in [true, false] {
+            for p in s.cast.iter().filter(|p| p.mentioned == mentioned) {
+                if !self.cast[..cropped].iter().any(|c| c.tmdb == p.tmdb) {
+                    self.cast.push(p.clone());
+                }
             }
         }
         self.cast.truncate(MAX_CAST);
@@ -864,6 +1006,7 @@ impl Model {
         self.last_key = now;
         let has_trivia = !self.trivia().is_empty();
         let has_cast = !self.cast.is_empty();
+        let names = self.names();
         let row = || Focus::Cast(self.cast_at.min(self.cast.len().saturating_sub(1)));
         let next = match (self.focus, dir) {
             (Focus::Tag(f), Dir::Left | Dir::Right) => {
@@ -881,17 +1024,29 @@ impl Model {
                     () => Focus::Transport,
                 })
             }
+            (Focus::Dock, Dir::Right) if names > 0 => Some(Focus::Name(0)),
             (Focus::Dock, Dir::Right) => has_trivia.then_some(Focus::Trivia),
+            (Focus::Name(i), Dir::Left) => Some(i.checked_sub(1).map_or(Focus::Dock, Focus::Name)),
+            (Focus::Name(i), Dir::Right) => {
+                if i + 1 < names { Some(Focus::Name(i + 1)) } else { has_trivia.then_some(Focus::Trivia) }
+            }
             (Focus::Dock | Focus::Trivia, Dir::Up) => self.tag_to_return_to(),
-            (Focus::Dock | Focus::Trivia | Focus::Cast(_), Dir::Down) => Some(Focus::Transport),
+            (Focus::Dock | Focus::Trivia | Focus::Cast(_) | Focus::Name(_), Dir::Down) => {
+                // without tags the row shows only while it is in use
+                if self.has_names() {
+                    self.cast_open = false;
+                }
+                Some(Focus::Transport)
+            }
+            (Focus::Trivia, Dir::Left) if names > 0 => Some(Focus::Name(names - 1)),
             (Focus::Trivia, Dir::Left) => has_cast.then(|| if self.cast_open { row() } else { Focus::Dock }),
             (Focus::Cast(i), Dir::Left) => i.checked_sub(1).map(Focus::Cast),
             (Focus::Cast(i), Dir::Right) => {
                 if i + 1 < self.cast.len() { Some(Focus::Cast(i + 1)) } else { has_trivia.then_some(Focus::Trivia) }
             }
             (Focus::Cast(_), Dir::Up) => {
-                // back to the tags, closing the row
-                let to = self.tag_to_return_to();
+                // back to the tags, or the pills' dock, closing the row
+                let to = self.tag_to_return_to().or_else(|| self.has_names().then_some(Focus::Dock));
                 if to.is_some() {
                     self.cast_open = false;
                 }
@@ -919,7 +1074,7 @@ impl Model {
         }
         self.last_key = now;
         match self.focus {
-            Focus::Tag(_) | Focus::Cast(_) => Keyed::Person,
+            Focus::Tag(_) | Focus::Cast(_) | Focus::Name(_) => Keyed::Person,
             Focus::Dock => {
                 self.cast_open = true;
                 self.set_focus(Focus::Cast(0), now);
@@ -968,7 +1123,7 @@ impl Model {
     }
 
     /// Up from the transport enters M-Ray, bringing it back if it was put away: the largest face,
-    /// else the cast, else the trivia.
+    /// else the first named pill, else the cast, else the trivia.
     pub fn recall(&mut self, now: u32) -> bool {
         if !self.can_enter() {
             return false;
@@ -978,6 +1133,7 @@ impl Model {
                 self.last_tag = Some(t);
                 Focus::Tag(t)
             }
+            None if self.names() > 0 => Focus::Name(0),
             None if !self.cast.is_empty() => {
                 if self.cast_open { Focus::Cast(0) } else { Focus::Dock }
             }
@@ -996,6 +1152,7 @@ impl Model {
             Focus::Dock => 10,
             Focus::Trivia => 11,
             Focus::Cast(i) => 12 + i as u64,
+            Focus::Name(i) => 64 + i as u64,
             Focus::Transport => 60,
         };
         (self.view as u64)

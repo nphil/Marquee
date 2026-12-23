@@ -91,6 +91,8 @@ pub struct Person {
     pub character: String,
     /// The headshot's address on TMDB's image host; the player loads it through the image cache.
     pub headshot: String,
+    /// The character is named in the subtitles around this frame.
+    pub mentioned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +140,7 @@ fn person(v: &Value) -> Option<Person> {
         name: v.get("name")?.as_str().filter(|s| !s.is_empty())?.to_string(),
         character: v.get("character").and_then(Value::as_str).unwrap_or("").to_string(),
         headshot: headshot.to_string(),
+        mentioned: v.get("mentioned").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 

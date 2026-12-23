@@ -2,7 +2,7 @@ use super::*;
 use plx_plex::plex::mray::{Source, Trivia};
 
 fn person(id: u64) -> Person {
-    Person { tmdb: id, name: format!("P{id}"), character: "C".into(), headshot: format!("/p{id}.jpg") }
+    Person { tmdb: id, name: format!("P{id}"), character: "C".into(), headshot: format!("/p{id}.jpg"), mentioned: false }
 }
 fn face(id: u64, x: f32, w: f32, conf: f32) -> Face {
     Face { person: person(id), confidence: conf, bbox: FaceBox { x, y: 0.3, w, h: w * 1.6 } }
@@ -166,16 +166,17 @@ fn a_face_cropped_off_the_screen_gets_no_tag_and_joins_the_cast() {
 #[test]
 fn low_confidence_faces_make_no_tags() {
     let m = shown(scene(vec![face(1, 0.2, 0.1, 0.79)], 5, 0));
-    assert_eq!((m.view(), m.cast_open()), (View::Cast, true), "falls back to the cast row");
+    assert!(m.has_names() && !m.cast_open(), "falls back to the named pills");
     assert!(m.faces().is_empty());
 }
 
 #[test]
-fn no_faces_falls_back_to_the_cast_row_and_nothing_at_all_leaves_the_screen_alone() {
+fn no_faces_shows_named_pills_and_nothing_at_all_leaves_the_screen_alone() {
     let mut m = shown(scene(vec![], 5, 1));
-    assert_eq!((m.view(), m.cast_open(), m.focus), (View::Cast, true, Focus::Transport));
+    m.set_names(2, 1100);
+    assert_eq!((m.view(), m.cast_open(), m.names(), m.focus), (View::Cast, false, 2, Focus::Transport));
     assert!(m.recall(2000));
-    assert_eq!(m.focus, Focus::Cast(0));
+    assert_eq!(m.focus, Focus::Name(0));
     let mut m = shown(scene(vec![], 0, 0));
     assert_eq!(m.view(), View::None);
     assert!(!m.recall(2000));
@@ -191,7 +192,7 @@ fn an_error_or_an_unavailable_reply_asks_for_the_titles_own_cast() {
         assert_eq!(m.view(), View::None);
         assert!(m.wants_fallback() && m.timers_pending(1200));
         m.use_own_cast((1..=4).map(person).collect(), 1210);
-        assert_eq!((m.view(), m.cast_open(), m.wants_fallback()), (View::Cast, true, false));
+        assert_eq!((m.view(), m.cast_open(), m.has_names(), m.wants_fallback()), (View::Cast, false, true, false));
         assert!(m.trivia().is_empty() && m.faces().is_empty());
     }
 }
@@ -270,6 +271,7 @@ fn focus_is_never_on_something_that_is_not_drawn() {
             Focus::Dock => has(P_DOCK) && !m.cast_open(),
             Focus::Cast(i) => has(P_CAST) && i < m.cast().len() && i >= cast_first(m.cast_at()),
             Focus::Trivia => has(P_TRIVIA),
+            Focus::Name(i) => i < m.names() && has(P_NAMES + i),
         }
     }
     let scenes = [
@@ -282,6 +284,9 @@ fn focus_is_never_on_something_that_is_not_drawn() {
     for s in scenes {
         for seq in 0..6u32.pow(6) {
             let mut m = shown(s.clone());
+            // the page reports the pills it drew
+            m.set_names(2, 1050);
+            m.tick(input(1060));
             m.recall(1100);
             let mut n = seq;
             for step in 0..6 {
@@ -332,6 +337,17 @@ fn tags_that_arrive_late_still_enter() {
     assert_eq!(motion.alpha(P_DOCK), 1.0, "what was there stays");
     frames(&mut motion, 120);
     assert_eq!((motion.alpha(0), motion.animating()), (1.0, false));
+}
+
+#[test]
+fn the_hint_chip_gives_way_to_a_tag_in_its_corner() {
+    let hint = Rect::new(SCR_W - MARGIN_X - 300.0, MARGIN_Y, 300.0, 48.0);
+    let tag = |x| Tag { rect: Rect::new(x, MARGIN_Y + 10.0, 280.0, TAG_H), face: Rect::new(x, 400.0, 100.0, 100.0), side: Side::Above };
+    assert_eq!(hint_slot(hint, 420.0, &[]).map(|r| (r.x, r.w)), Some((hint.x, 300.0)));
+    assert_eq!(hint_slot(hint, 420.0, &[tag(1400.0)]).map(|r| r.x), Some(MARGIN_X));
+    assert_eq!(hint_slot(hint, 420.0, &[tag(1400.0), tag(200.0)]), None);
+    let low = Tag { face: Rect::new(1500.0, MARGIN_Y, 200.0, 200.0), rect: Rect::new(1000.0, 600.0, 280.0, TAG_H), side: Side::Left };
+    assert_eq!(hint_slot(hint, 420.0, &[low]).map(|r| r.x), Some(MARGIN_X), "a face in the corner counts too");
 }
 
 #[test]
@@ -457,7 +473,7 @@ fn tags_clear_every_face_the_margins_and_each_other() {
 
 #[test]
 fn pieces_stand_above_the_transport_and_clear_of_captions() {
-    let w = Widths { dock: 220.0, cast: 920.0, trivia: 760.0, trivia_h: 72.0, note: 300.0, hint: 260.0 };
+    let w = Widths { dock: 220.0, cast: 920.0, trivia: 760.0, trivia_h: 72.0, note: 300.0, hint: 260.0, names: false };
     let z = layout_zones(800.0, None, false, w);
     assert!(z.dock.y + z.dock.h <= 800.0 && z.trivia.y + z.trivia.h <= 800.0);
     assert_eq!(z.trivia.x + z.trivia.w, SCR_W - MARGIN_X);
@@ -469,4 +485,79 @@ fn pieces_stand_above_the_transport_and_clear_of_captions() {
     }
     let high = Rect::new(700.0, 40.0, 500.0, 90.0);
     assert!(layout_zones(800.0, Some(high), false, w).hint.y >= high.y + high.h);
+}
+
+#[test]
+fn tags_in_a_crowd_are_placed_together_so_each_reads_as_its_own() {
+    // four faces close together: greedy placement stacked two tags over the third person's chest
+    let faces = [
+        (Rect::new(822.0, 66.0, 217.0, 310.0), (308.0, TAG_H)),
+        (Rect::new(1699.0, 462.0, 184.0, 201.0), (383.0, TAG_H)),
+        (Rect::new(1462.0, 168.0, 145.0, 198.0), (278.0, TAG_H)),
+        (Rect::new(1196.0, 405.0, 146.0, 194.0), (254.0, TAG_H)),
+    ];
+    let keep = [Rect::new(95.0, 685.0, 296.0, 72.0), Rect::new(1065.0, 652.0, 760.0, 104.0), Rect::new(0.0, 805.0, 1920.0, 275.0)];
+    let tags = place_tags(&faces, &keep);
+    for (i, t) in tags.iter().enumerate() {
+        assert_eq!(t.side, if i == 0 { Side::Left } else { Side::Above }, "tag {i}: {:?}", t.rect);
+        for u in &tags[i + 1..] {
+            assert_eq!(between(t.rect, u.rect), 0.0, "neither touching nor stacked: {:?} {:?}", t.rect, u.rect);
+        }
+    }
+    // the box is the face: the tag beside a large one stands clear of the ear
+    assert!(faces[0].0.x - (tags[0].rect.x + tags[0].rect.w) >= TAG_GAP + 0.1 * faces[0].0.w);
+}
+
+#[test]
+fn without_tags_the_pills_are_walked_and_the_row_opens_only_from_the_dock() {
+    let mut s = scene(vec![], 4, 1);
+    s.cast[2].mentioned = true;
+    let mut m = shown(s);
+    m.set_names(2, 1100);
+    assert_eq!(m.cast().iter().map(|p| p.tmdb).collect::<Vec<_>>(), [102, 100, 101, 103], "named in the subtitles, then billing");
+    assert!(m.recall(1200));
+    assert_eq!((m.focus, m.press(1200)), (Focus::Name(0), Keyed::Person));
+    let walk = [
+        (Dir::Right, Focus::Name(1)),
+        (Dir::Right, Focus::Trivia),
+        (Dir::Left, Focus::Name(1)),
+        (Dir::Left, Focus::Name(0)),
+        (Dir::Left, Focus::Dock),
+        (Dir::Right, Focus::Name(0)),
+        (Dir::Left, Focus::Dock),
+    ];
+    for (dir, to) in walk {
+        m.key(dir, 1300);
+        assert_eq!(m.focus, to, "{dir:?}");
+    }
+    m.press(1400);
+    assert_eq!((m.cast_open(), m.focus), (true, Focus::Cast(0)));
+    m.key(Dir::Up, 1500);
+    assert_eq!((m.cast_open(), m.focus), (false, Focus::Dock), "Up closes the row");
+    m.press(1600);
+    assert_eq!(m.key(Dir::Down, 1700), Keyed::ToTransport);
+    assert!(!m.cast_open(), "the row shows only while in use");
+}
+
+#[test]
+fn a_focused_pill_whose_person_turns_out_to_be_on_screen_becomes_their_tag() {
+    let mut m = shown(loading(4, 1));
+    m.set_names(2, 1100);
+    assert!(m.recall(1200));
+    assert_eq!(m.focused_person().map(|p| p.tmdb), Some(100));
+    let at = DEBOUNCE_MS + 50 + POLL_MS;
+    assert!(m.tick(input(at)).is_some());
+    let mut ready = scene(vec![face(100, 0.2, 0.1, 0.9)], 4, 1);
+    ready.cast.remove(0);
+    m.deliver("42", 61_000, Ok(ready), at + 50);
+    assert_eq!((m.view(), m.focus), (View::Tags, Focus::Tag(0)));
+}
+
+#[test]
+fn named_pills_fill_the_room_beside_the_dock() {
+    let dock = Rect::new(MARGIN_X, 700.0, 300.0, DOCK_H);
+    let pills = name_pills(dock, 1040.0, [300.0, 290.0, 280.0].into_iter());
+    assert_eq!(pills.len(), 2);
+    assert_eq!((pills[0].x, pills[0].y + pills[0].h), (dock.x + dock.w + PILL_GAP, dock.y + dock.h));
+    assert!(pills[1].x + pills[1].w <= 1040.0);
 }
