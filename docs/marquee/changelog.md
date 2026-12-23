@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.20.1
 
 - With LumaTV's Multi Link, each extra connection now stays on the network link it is meant for, so the wired port and Wi-Fi really back each other up and playback over both is faster.
 - A film from a server on the home network that stops arriving (a Wi-Fi hang, for example) is now picked up again after about 3 seconds instead of 15 to 30.
