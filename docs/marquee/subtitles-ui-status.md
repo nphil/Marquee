@@ -300,9 +300,9 @@ arrow/selection fix is outside frozen R4.
 
 The platform owner reports no first request for the final packet and no evidence of a matching
 pending or execution-unknown action. Missing optional `approval_list_requests` does not prevent
-a first request. The operative blocker is Nitin’s explicit no-new-HomeLabber-requests instruction
+a first request. The operative blocker is nphil’s explicit no-new-HomeLabber-requests instruction
 in the platform chat; coordination messages do not lift it. Only new direct authorization from
-Nitin can permit the exact maintenance request. Existing wake-read grants must not be reused or
+nphil can permit the exact maintenance request. Existing wake-read grants must not be reused or
 shared for installation.
 
 The read-only TV baseline matched all six dispatcher dependencies and all 35 renderer members.
