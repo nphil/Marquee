@@ -87,7 +87,8 @@ class MrayFixture:
         if self.mode == "loading" or key not in self.asked:
             self.asked.add(key)
             return _json({"item": key[0], "status": "loading"})
-        cast = [self._person(c, host) | {"order": i} for i, c in enumerate(CAST)]
+        # the subtitles name one person, who stands as a pill where no face has a tag
+        cast = [self._person(c, host) | {"order": i, "mentioned": i == 0} for i, c in enumerate(CAST)]
         faces = [] if self.mode == "faces" else [
             self._person(c, host) | {"confidence": 0.93 - 0.02 * i, "voice": False,
                                       "box": {"x": c[4], "y": c[5], "w": c[6], "h": c[7]}}
