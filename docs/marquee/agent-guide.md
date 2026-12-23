@@ -134,27 +134,34 @@ his profile.
   `screens/src/settings_mray.rs`. Pure model, placement and spring motion: `appkit/src/mray.rs`; the
   layer inside `PlayerScreen`: `screens/src/player/mray.rs` (hides with the HUD, so the panel dim covers
   it). Requests go only through `PreferenceCmd::MrayScene` / `MrayPrepare`, which the app drops unless
-  the plugin is ready; `prepare` is sent once per title, 5 s in. Reduced motion reads
+  the plugin is ready; `prepare` is sent once per title, 5 s in, and again when a video-copying conversion starts over. Reduced motion reads
   `PLX_REDUCED_MOTION` (no app setting exists yet).
   - **The frame.** An answer belongs to one frame: the ask, the cache and the running pause are keyed by
-    title and film time (`plx_media::player::film_time_ns`, which undoes the dialogue-boost offset),
-    120 ms apart at most. The offset exists only while the subtitle side reader runs; without it the
-    time is the pipeline's. Face boxes are fractions of the film's picture, mapped through
-    `video_viewport`.
+    title and playhead, 120 ms apart at most. A conversion that copies the video is labelled from its
+    first keyframe, so `scene` and `prepare` then also carry `kf` (that keyframe's time as the playhead
+    labels it, ms) and `kfsize` (its bytes), read from the subtitle side reader's anchor
+    (`plx_media::player::conversion_keyframe`); direct play and re-encodes send neither. Face boxes are
+    fractions of the film's picture, mapped through `video_viewport`.
   - **Asking.** 250 ms into the pause, shown at 1 s, re-asked every second while `loading`, up to 45 s.
     An error sets `wants_fallback`: the cast comes from the loaded `Detail.cast` (no request).
-  - **Layout.** `place_tags` tries every combination of spots for all faces at once (at most five), so
-    placement is computed once a scene and kept (`Placed`). Without tags, `name_pills` puts as many of
-    the cast as fit between the Cast dock and the trivia pill; the row of circles opens only from the
-    dock. The fill is `theme::MRAY_GLASS`.
-  - **Focus.** It stays on the transport (OK resumes) until Up from the transport's top row. Down
-    leaves; Back hides M-Ray and lands on the progress bar; Play/Pause resumes from anywhere.
+  - **Layout.** `place_tags` places all faces at once (at most five; branch and bound over every
+    combination), computed once a scene and kept (`Placed`). Without tags, only people the subtitles
+    name (`mentioned`) get a pill, never while the service is still finding; `name_pills` fits them
+    between the Cast dock and the trivia pill. The dock's photos and "+N" count only people not already
+    on screen as a tag or pill; the row of circles opens only from the dock and lists everyone. The
+    fill is `theme::MRAY_GLASS`.
+  - **Focus.** It stays on the transport (OK resumes) until Up from the transport's top row, and while
+    M-Ray holds it no transport control keeps its focused look. Down leaves; Back hides M-Ray and lands
+    on the progress bar; Play/Pause resumes from anywhere. The key chip shows Up twice from the progress
+    bar or below and once from the buttons row.
+  - **Frames at rest.** Nothing in M-Ray asks for a frame once its springs have landed and the key chip
+    has faded; only the app-wide 2 s keepalive presents (`machine/src/present.rs`).
   - **Person page.** The Requests page when Seerr is set up, else Plex's own person page for someone the
     title credits, else the press does nothing.
   - **Simulator.** `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`; `mraykeys` (default
     `up,up,down,ok`) sends keys once M-Ray is up and still. `mray-loading` settles in 700 ms (the reply
     poll never lets it rest longer). `tools/mray_real.py` renders the same page over a given still and
-    reply json; film stills are never committed.
+    reply json (`+chip` captures while the key chip is up); film stills are never committed.
 
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript

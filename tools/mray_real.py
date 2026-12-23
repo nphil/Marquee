@@ -9,8 +9,9 @@ not the project's to publish: they stay outside the repository.
     python3 tools/mray_real.py --bin <plxnative-sim> --stills <dir> --out <dir> \
         four-faces-group four-faces-group:up,up,down,ok wide-very-large-face:up,up+captions two-faces-dark+finding
 
-A scene is `name[:keys][+captions|+finding]`: `keys` is the `mraykeys` walk, `captions` adds a two-line
-subtitle, `finding` answers as the service does while it still works on the frame.
+A scene is `name[:keys][+captions|+finding|+chip]`: `keys` is the `mraykeys` walk, `captions` adds a two-line
+subtitle, `finding` answers as the service does while it still works on the frame, `chip` captures while the
+key hint is still up (it leaves six seconds after the last key).
 """
 import argparse
 import json
@@ -80,7 +81,7 @@ def main():
     ap.add_argument("--bin", required=True, type=pathlib.Path)
     ap.add_argument("--stills", required=True, type=pathlib.Path)
     ap.add_argument("--out", required=True, type=pathlib.Path)
-    ap.add_argument("scenes", nargs="+", metavar="name[:keys][+captions|+finding]")
+    ap.add_argument("scenes", nargs="+", metavar="name[:keys][+captions|+finding|+chip]")
     a = ap.parse_args()
     manifest = json.loads(screenshots.SCENES.read_text())
     defaults = dict(manifest["defaults"], canvas=manifest["canvas"])
@@ -94,10 +95,12 @@ def main():
             triggers = {"play": str(ITEM), "clocksink": "", "simvideo": "", "autopause": "at=3000"}
             if keys:
                 triggers["mraykeys"] = keys
-            # capture only after the pause (armed 6 s in). With keys the quiet has to outlast the 4 s before the
-            # first one; while the service is asked every second it has to fit between two asks.
-            settle = 5000 if keys else 700 if extra == "finding" else 1500
-            scene = {"name": label, "mray_link": True, "triggers": triggers, "after_ms": 14000, "settle_ms": settle,
+            # capture only after the pause (armed 6 s in), at rest. A settled screen still presents every 2 s, so the
+            # quiet asked for has to stay under that (and over the 1.5 s before the first scripted key); while the
+            # service is asked every second it has to fit between two asks. The chip is gone by 14 s.
+            settle = 1700 if keys else 700 if extra == "finding" else 1500
+            after = 7000 if extra == "chip" else 14000
+            scene = {"name": label, "mray_link": True, "triggers": triggers, "after_ms": after, "settle_ms": settle,
                      "timeout_s": 240,
                      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"]}
             try:

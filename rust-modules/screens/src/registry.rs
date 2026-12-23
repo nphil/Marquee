@@ -389,10 +389,10 @@ pub enum PreferenceCmd {
     MrayStatus { reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::Status, plx_plex::plex::mray::MrayError>> },
     /// The pause screen's scene of title `item` at `position_ms`. Answered only while the link is
     /// switched on and complete; otherwise the app makes no request and the sender is dropped.
-    MrayScene { item: String, position_ms: u64, reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::Scene, plx_plex::plex::mray::MrayError>> },
+    MrayScene { item: String, position_ms: u64, kf: Option<plx_plex::plex::mray::Keyframe>, reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::Scene, plx_plex::plex::mray::MrayError>> },
     /// Title `item` started playing: the service is asked to get it ready, and nothing waits for the
     /// answer. Dropped unless the link is switched on and complete.
-    MrayPrepare { item: String },
+    MrayPrepare { item: String, kf: Option<plx_plex::plex::mray::Keyframe> },
     /// Settings > Integrations > Finish clean-up: run again only what failed after the last deletion
     /// (never the Plex delete itself) and toast how it went.
     FinishCleanup,

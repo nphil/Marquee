@@ -214,6 +214,19 @@ pub fn parse_status(body: &[u8]) -> Result<Status, MrayError> {
     })
 }
 
+/// The first video packet of a video-copying conversion, as the player labels it, and its byte
+/// size. The service finds that packet in the file and so cuts the frame on screen, which such a
+/// conversion (starting on an earlier keyframe) puts behind the playhead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keyframe {
+    pub ms: u64,
+    pub size: u64,
+}
+
+fn keyframe_query(kf: Option<Keyframe>) -> String {
+    kf.map_or_else(String::new, |k| format!("&kf={}&kfsize={}", k.ms, k.size))
+}
+
 /// A rating key as a query value.
 fn query_key(rating_key: &str) -> String {
     rating_key.chars().filter(char::is_ascii_alphanumeric).collect()
@@ -240,15 +253,15 @@ impl<'a, T: Transport> Mray<'a, T> {
 
     /// The scene at `position_ms` of the title `rating_key`. The service holds the request up to a
     /// second and a half before it answers `loading`.
-    pub fn scene(&self, rating_key: &str, position_ms: u64) -> Result<Scene, MrayError> {
-        let key = query_key(rating_key);
-        parse_scene(&self.call("GET", &format!("/v1/scene?item={key}&t={position_ms}&wait=1500"), None)?)
+    pub fn scene(&self, rating_key: &str, position_ms: u64, kf: Option<Keyframe>) -> Result<Scene, MrayError> {
+        let (key, kf) = (query_key(rating_key), keyframe_query(kf));
+        parse_scene(&self.call("GET", &format!("/v1/scene?item={key}&t={position_ms}&wait=1500{kf}"), None)?)
     }
 
     /// Asks the service to get the title `rating_key` ready, so the first pause answers sooner.
-    pub fn prepare(&self, rating_key: &str) -> Result<(), MrayError> {
-        let key = query_key(rating_key);
-        self.call("POST", &format!("/v1/prepare?item={key}"), Some(b"{}")).map(drop)
+    pub fn prepare(&self, rating_key: &str, kf: Option<Keyframe>) -> Result<(), MrayError> {
+        let (key, kf) = (query_key(rating_key), keyframe_query(kf));
+        self.call("POST", &format!("/v1/prepare?item={key}{kf}"), Some(b"{}")).map(drop)
     }
 
     pub fn status(&self) -> Result<Status, MrayError> {
@@ -314,8 +327,13 @@ mod tests {
     fn the_client_builds_its_paths_and_maps_refusals() {
         let link = MrayLink { url: "https://m".into(), token: "t".into(), enabled: true };
         let ok = Fake(RefCell::new(vec![]), 200, r#"{"status":"loading"}"#);
-        Mray::new(&link, &ok).scene("10/2?x", 5000).unwrap();
+        Mray::new(&link, &ok).scene("10/2?x", 5000, None).unwrap();
         assert_eq!(ok.0.borrow()[0], "GET /v1/scene?item=102x&t=5000&wait=1500");
+        let kf = Some(Keyframe { ms: 4083, size: 912 });
+        Mray::new(&link, &ok).scene("102", 5000, kf).unwrap();
+        Mray::new(&link, &ok).prepare("102", kf).unwrap();
+        assert_eq!(ok.0.borrow()[1], "GET /v1/scene?item=102&t=5000&wait=1500&kf=4083&kfsize=912");
+        assert_eq!(ok.0.borrow()[2], "POST /v1/prepare?item=102&kf=4083&kfsize=912");
         let no = Fake(RefCell::new(vec![]), 401, "");
         assert_eq!(Mray::new(&link, &no).status(), Err(MrayError::Refused));
     }

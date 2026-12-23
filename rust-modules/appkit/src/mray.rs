@@ -253,23 +253,46 @@ fn between(a: Rect, b: Rect) -> f32 {
     if near { 100.0 } else { 0.0 }
 }
 
-fn search(
-    all: &[Vec<(f32, Side, Rect)>], cost: f32, chosen: &mut Vec<(Side, Rect)>, best: &mut (f32, Vec<(Side, Rect)>),
-) {
-    let Some(next) = all.get(chosen.len()) else {
-        best.0 = cost;
-        best.1.clone_from(chosen);
-        return;
-    };
-    for &(own, side, r) in next {
-        if cost + own >= best.0 {
-            break;
+/// The cheapest combination found so far, and how many partial ones were looked at.
+struct Search {
+    /// `rest[k]`: the least the tags from `k` on can add, each at its own cheapest spot.
+    rest: Vec<f32>,
+    cost: f32,
+    spots: Vec<(Side, Rect)>,
+    visited: usize,
+}
+
+impl Search {
+    fn over(all: &[Vec<(f32, Side, Rect)>]) -> Search {
+        let mut rest = vec![0.0; all.len() + 1];
+        for (k, spots) in all.iter().enumerate().rev() {
+            rest[k] = rest[k + 1] + spots.first().map_or(0.0, |s| s.0);
         }
-        let total = chosen.iter().fold(cost + own, |c, (_, t)| c + between(r, *t));
-        if total < best.0 {
-            chosen.push((side, r));
-            search(all, total, chosen, best);
-            chosen.pop();
+        let mut best = Search { rest, cost: f32::INFINITY, spots: Vec::new(), visited: 0 };
+        best.walk(all, 0.0, &mut Vec::with_capacity(all.len()));
+        best
+    }
+
+    fn walk(&mut self, all: &[Vec<(f32, Side, Rect)>], cost: f32, chosen: &mut Vec<(Side, Rect)>) {
+        self.visited += 1;
+        let depth = chosen.len();
+        let Some(next) = all.get(depth) else {
+            self.cost = cost;
+            self.spots.clone_from(chosen);
+            return;
+        };
+        let after = self.rest[depth + 1];
+        for &(own, side, r) in next {
+            // sorted by own cost: nothing further down can do better either
+            if cost + own + after >= self.cost {
+                break;
+            }
+            let total = chosen.iter().fold(cost + own, |c, (_, t)| c + between(r, *t));
+            if total + after < self.cost {
+                chosen.push((side, r));
+                self.walk(all, total, chosen);
+                chosen.pop();
+            }
         }
     }
 }
@@ -281,9 +304,8 @@ fn search(
 /// (the reply is cut there), which keeps the search small; the caller keeps the result.
 pub fn place_tags(faces: &[(Rect, (f32, f32))], keep_out: &[Rect]) -> Vec<Tag> {
     let all: Vec<_> = (0..faces.len()).map(|i| candidates(i, faces, keep_out)).collect();
-    let mut best = (f32::INFINITY, Vec::new());
-    search(&all, 0.0, &mut Vec::with_capacity(faces.len()), &mut best);
-    best.1
+    Search::over(&all)
+        .spots
         .into_iter()
         .zip(faces)
         .map(|((side, r), (face, _))| {
@@ -329,8 +351,6 @@ pub struct Widths {
     pub trivia_h: f32,
     pub note: f32,
     pub hint: f32,
-    /// Named pills stand beside the dock, so the note goes above it.
-    pub names: bool,
 }
 
 /// Lays the pieces out above the transport (`hud_top` is the top of its tallest stop) and clear of
@@ -353,9 +373,8 @@ pub fn layout_zones(hud_top: f32, caption: Option<Rect>, cast_open: bool, w: Wid
         // the row holds the left: the note stands over the trivia pill
         let under = if w.trivia > 0.0 { trivia.y - PILL_GAP - DOCK_H } else { y };
         Rect::new(SCR_W - MARGIN_X - w.note, under, w.note, DOCK_H)
-    } else if w.names {
-        Rect::new(MARGIN_X, y - PILL_GAP - DOCK_H, w.note, DOCK_H)
     } else {
+        // beside the dock: no pill stands there while the service is still finding
         let x = if w.dock > 0.0 { MARGIN_X + w.dock + PILL_GAP } else { MARGIN_X };
         Rect::new(x, y, w.note, DOCK_H)
     };
@@ -619,13 +638,28 @@ impl Model {
     pub fn cast_open(&self) -> bool {
         self.cast_open
     }
-    /// The cast stands as named pills: a scene with no tags.
-    pub fn has_names(&self) -> bool {
-        matches!(self.view, View::Loading | View::Cast) && self.faces.is_empty() && !self.cast.is_empty()
+    /// The people who stand as named pills: in a scene with no tags, once the service has
+    /// answered, those the subtitles name. A pill reads as "in this scene", so nobody else gets one.
+    pub fn pills(&self) -> &[Person] {
+        if self.view != View::Cast || !self.faces.is_empty() {
+            return &[];
+        }
+        let named = self.cast.iter().take_while(|p| p.mentioned).count();
+        &self.cast[..named.min(MAX_NAMES)]
     }
     /// The named pills there are to move onto: none while the cast row stands over them.
     pub fn names(&self) -> usize {
-        if self.has_names() && !self.cast_open { self.names.min(self.cast.len()) } else { 0 }
+        if self.cast_open { 0 } else { self.names.min(self.pills().len()) }
+    }
+    /// The cast not already on screen as a tag or a drawn pill: what the dock's photos and count
+    /// stand for.
+    pub fn off_screen(&self) -> impl Iterator<Item = &Person> + Clone {
+        let tagged = move |p: &Person| {
+            self.data.as_ref().is_some_and(|s| {
+                self.faces.iter().any(|&i| s.faces[i].person.tmdb == p.tmdb && s.faces[i].person.name == p.name)
+            })
+        };
+        self.cast.iter().skip(self.names.min(self.pills().len())).filter(move |p| !tagged(p))
     }
     /// The page reports how many pills it drew.
     pub fn set_names(&mut self, n: usize, now: u32) {
@@ -682,6 +716,15 @@ impl Model {
         }
         let left = HINT_MS - now.saturating_sub(self.last_key);
         (left as f32 / 400.0).clamp(0.0, 1.0)
+    }
+
+    /// Does anything on screen still change by itself: a focus fade, a trivia crossfade or the hint
+    /// chip fading out. The entrance springs report their own motion.
+    pub fn fading(&self, now: u32) -> bool {
+        self.visible()
+            && (self.focus_t(now) < 1.0
+                || self.trivia_fade(now).is_some()
+                || (self.hint_visible(now) && self.hint_alpha(now) < 1.0))
     }
 
     /// Faces M-Ray draws a tag for: confident and on screen.
@@ -776,8 +819,8 @@ impl Model {
         if !self.cast.is_empty() {
             bits |= 1 << if self.cast_open { P_CAST } else { P_DOCK };
         }
-        if self.has_names() && !self.cast_open {
-            bits |= ((1 << self.cast.len().min(MAX_NAMES)) - 1) << P_NAMES;
+        if !self.cast_open {
+            bits |= ((1 << self.pills().len()) - 1) << P_NAMES;
         }
         if !self.trivia().is_empty() {
             bits |= 1 << P_TRIVIA;
@@ -901,7 +944,7 @@ impl Model {
     fn set_data(&mut self, s: Scene) {
         // focus stays with the person, wherever the new list puts them
         let person = match self.focus {
-            Focus::Cast(i) | Focus::Name(i) => self.cast.get(i).map(|p| (p.tmdb, p.name.clone())),
+            Focus::Cast(i) => self.cast.get(i).map(|p| (p.tmdb, p.name.clone())),
             _ => None,
         };
         if self.trivia_i >= s.trivia.len() {
@@ -911,19 +954,9 @@ impl Model {
         self.data = Some(s);
         self.recompute();
         if let Some((tmdb, name)) = person {
-            let same = |p: &Person| p.tmdb == tmdb && p.name == name;
-            let tagged = self.faces().iter().position(|f| same(&f.person));
-            if let (Focus::Name(_), Some(t)) = (self.focus, tagged) {
-                // the pill's person turned out to be on screen
-                self.focus = Focus::Tag(t);
-                self.last_tag = Some(t);
-            } else if let Some(i) = self.cast.iter().position(same) {
-                if let Focus::Name(_) = self.focus {
-                    self.focus = Focus::Name(i);
-                } else {
-                    self.focus = Focus::Cast(i);
-                    self.cast_at = i;
-                }
+            if let Some(i) = self.cast.iter().position(|p| p.tmdb == tmdb && p.name == name) {
+                self.focus = Focus::Cast(i);
+                self.cast_at = i;
             }
         }
     }
@@ -937,18 +970,18 @@ impl Model {
             if visible_face(face_rect(&f.bbox, self.picture)).is_some() {
                 self.faces.push(i);
             } else {
-                self.cast.push(f.person.clone());
+                let mentioned = f.person.mentioned || s.cast.iter().any(|p| p.tmdb == f.person.tmdb && p.mentioned);
+                self.cast.push(Person { mentioned, ..f.person.clone() });
             }
         }
         let cropped = self.cast.len();
-        // whoever the subtitles are naming first, then the billing order
-        for mentioned in [true, false] {
-            for p in s.cast.iter().filter(|p| p.mentioned == mentioned) {
-                if !self.cast[..cropped].iter().any(|c| c.tmdb == p.tmdb) {
-                    self.cast.push(p.clone());
-                }
+        for p in &s.cast {
+            if !self.cast[..cropped].iter().any(|c| c.tmdb == p.tmdb) {
+                self.cast.push(p.clone());
             }
         }
+        // whoever the subtitles are naming first; then the cropped faces and the billing order
+        self.cast.sort_by_key(|p| !p.mentioned);
         self.cast.truncate(MAX_CAST);
     }
 
@@ -1033,7 +1066,7 @@ impl Model {
             (Focus::Dock | Focus::Trivia, Dir::Up) => self.tag_to_return_to(),
             (Focus::Dock | Focus::Trivia | Focus::Cast(_) | Focus::Name(_), Dir::Down) => {
                 // without tags the row shows only while it is in use
-                if self.has_names() {
+                if self.view != View::Tags {
                     self.cast_open = false;
                 }
                 Some(Focus::Transport)
@@ -1045,8 +1078,8 @@ impl Model {
                 if i + 1 < self.cast.len() { Some(Focus::Cast(i + 1)) } else { has_trivia.then_some(Focus::Trivia) }
             }
             (Focus::Cast(_), Dir::Up) => {
-                // back to the tags, or the pills' dock, closing the row
-                let to = self.tag_to_return_to().or_else(|| self.has_names().then_some(Focus::Dock));
+                // back to the tags, or without them the dock, closing the row
+                let to = self.tag_to_return_to().or_else(|| (self.view != View::Tags).then_some(Focus::Dock));
                 if to.is_some() {
                     self.cast_open = false;
                 }

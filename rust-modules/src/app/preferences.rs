@@ -179,24 +179,24 @@ pub(super) fn execute(command: PreferenceCmd) {
                 plx_machine::idle::invalidate();
             });
         }
-        PreferenceCmd::MrayScene { item, position_ms, reply } => {
+        PreferenceCmd::MrayScene { item, position_ms, kf, reply } => {
             let link = plx_plex::plex::session::peek().mray();
             if !link.is_ready() {
                 return;
             }
             let _ = plx_base::task::spawn_small("mray-scene", move || {
-                let _ = reply.send(plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).scene(&item, position_ms));
+                let _ = reply.send(plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).scene(&item, position_ms, kf));
                 plx_machine::idle::invalidate();
             });
         }
-        PreferenceCmd::MrayPrepare { item } => {
+        PreferenceCmd::MrayPrepare { item, kf } => {
             let link = plx_plex::plex::session::peek().mray();
             if !link.is_ready() {
                 return;
             }
             let _ = plx_base::task::spawn_small("mray-prepare", move || {
                 // an older service has no such route; the pause asks either way
-                let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).prepare(&item);
+                let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).prepare(&item, kf);
             });
         }
         PreferenceCmd::FinishCleanup => super::delete_media::finish_cleanup(),

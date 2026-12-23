@@ -67,6 +67,9 @@ class MrayFixture:
         if p in ("/v1/enable", "/v1/disable") and method == "POST":
             self.enabled = p == "/v1/enable"
             return _json(self.status())
+        # a video-copying conversion also names its first keyframe: `kf` (ms) and `kfsize` (bytes), both or neither
+        if ("kf" in q) != ("kfsize" in q):
+            return _json({"error": "bad_request"}, 400)
         if p == "/v1/prepare" and method == "POST":
             return _json({"status": "ok"})
         if p != "/v1/scene":

@@ -2389,13 +2389,16 @@ fn sidecar_delta_ns(ps: &crate::route::PlaybackSession) -> Option<i64> {
     subside::exact_delta_ns()
 }
 
-/// **The film's own time of the frame at playhead `playhead_ns`.** A remux started at an offset
-/// begins on a keyframe at or before the requested second while the playhead counts from that
-/// second, so it runs ahead of the picture by up to a keyframe interval; the side reader's measured
-/// delta ([`subside::exact_delta_ns`], published by an embedded track's run and a sidecar's alike)
-/// corrects it. Unmeasured, or on a direct play, the playhead is returned as it is.
-pub fn film_time_ns(playhead_ns: i64) -> i64 {
-    playhead_ns.saturating_add(subside::exact_delta_ns().unwrap_or(0))
+/// The first keyframe of a video-copying conversion, labelled as the playhead labels it: what the
+/// pause screen's service needs to find the frame on screen. `None` on a direct play or a
+/// re-encode, and until the demuxer has read that packet.
+pub fn conversion_keyframe(ps: &crate::route::PlaybackSession) -> Option<plx_plex::plex::mray::Keyframe> {
+    if !crate::route::copies_video_progressively(ps) {
+        return None;
+    }
+    let a = (*SHARED.side_anchor.lock().unwrap_or_else(|e| e.into_inner()))?;
+    let at = crate::ff::subside::playhead_of(a.pts_ns, SHARED.pts_shift.load(Relaxed), SHARED.disp_base.load(Relaxed));
+    Some(plx_plex::plex::mray::Keyframe { ms: (at.max(0) / 1_000_000) as u64, size: a.size as u64 })
 }
 
 /// The oldest cue end a store must still hold: the LATEST delay ([`SUBTITLE_OFFSET_LATEST_MS`])

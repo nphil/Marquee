@@ -431,6 +431,16 @@ impl PlayerScreen {
         self.render.subtitle_bounds = None;
     }
 
+    /// The focus the transport shows: none while M-Ray holds it, so there is one focus on screen.
+    fn hud_focus(&self) -> GroupId {
+        if self.mray.model.holds_focus() { GroupId(u8::MAX.into()) } else { self.hud.nav.focus }
+    }
+
+    /// One frame of the control row's focus springs.
+    fn step_row(&mut self, dt: f32, now: u32) {
+        self.row.step(self.eff_slot(), self.hud_focus(), self.hud.nav.btn, dt, now);
+    }
+
     /// The transport, with this instance's own springs, memo and countdown. Paint only: what a
     /// pointer can hit is registered by [`Self::record_stops`], from this screen's `Focusable`.
     ///
@@ -457,8 +467,7 @@ impl PlayerScreen {
             open: self.hud.sections.bits(),
             slot: self.draw_slot(),
             busy: self.busy,
-            // while M-Ray holds focus the transport shows none: one focus on screen
-            focus: if self.mray.model.holds_focus() { GroupId(u8::MAX.into()) } else { self.hud.nav.focus },
+            focus: self.hud_focus(),
             btn: self.hud.nav.btn,
             tab: self.hud.nav.tab,
             now,
@@ -921,8 +930,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                 // never from `draw_hud` — this row is not drawn on every frame of the route, so a
                 // spring advanced in the draw would run at a rate that depended on which overlay
                 // was open (`HudMotion::step`'s own doc).
-                self.row
-                    .step(self.eff_slot(), self.hud.nav.focus, self.hud.nav.btn, tick.dt(), tick.ms);
+                self.step_row(tick.dt(), tick.ms);
                 // …and the sections' appear springs, pointed at the sections that are open (a write to
                 // `hud.sections` that did not tell them is caught up here) and stepped once per frame.
                 self.row.follow(self.hud.sections.bits());

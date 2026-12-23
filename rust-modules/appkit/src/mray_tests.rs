@@ -18,6 +18,13 @@ fn scene(faces: Vec<Face>, cast: usize, trivia: usize) -> Scene {
 fn loading(cast: usize, trivia: usize) -> Scene {
     Scene { phase: Phase::Loading, ..scene(vec![], cast, trivia) }
 }
+/// `s` with the cast members at `who` named by the subtitles.
+fn naming(mut s: Scene, who: &[usize]) -> Scene {
+    for &i in who {
+        s.cast[i].mentioned = true;
+    }
+    s
+}
 fn input(now: u32) -> Input<'static> {
     Input { now, on: true, paused: true, shown: true, rk: "42", position_ms: 61_000, picture: Rect::new(0.0, 0.0, SCR_W, SCR_H) }
 }
@@ -165,14 +172,14 @@ fn a_face_cropped_off_the_screen_gets_no_tag_and_joins_the_cast() {
 
 #[test]
 fn low_confidence_faces_make_no_tags() {
-    let m = shown(scene(vec![face(1, 0.2, 0.1, 0.79)], 5, 0));
-    assert!(m.has_names() && !m.cast_open(), "falls back to the named pills");
+    let m = shown(naming(scene(vec![face(1, 0.2, 0.1, 0.79)], 5, 0), &[0]));
+    assert!(!m.pills().is_empty() && !m.cast_open(), "falls back to the named pills");
     assert!(m.faces().is_empty());
 }
 
 #[test]
 fn no_faces_shows_named_pills_and_nothing_at_all_leaves_the_screen_alone() {
-    let mut m = shown(scene(vec![], 5, 1));
+    let mut m = shown(naming(scene(vec![], 5, 1), &[0, 1]));
     m.set_names(2, 1100);
     assert_eq!((m.view(), m.cast_open(), m.names(), m.focus), (View::Cast, false, 2, Focus::Transport));
     assert!(m.recall(2000));
@@ -192,7 +199,7 @@ fn an_error_or_an_unavailable_reply_asks_for_the_titles_own_cast() {
         assert_eq!(m.view(), View::None);
         assert!(m.wants_fallback() && m.timers_pending(1200));
         m.use_own_cast((1..=4).map(person).collect(), 1210);
-        assert_eq!((m.view(), m.cast_open(), m.has_names(), m.wants_fallback()), (View::Cast, false, true, false));
+        assert_eq!((m.view(), m.cast_open(), !m.pills().is_empty(), m.wants_fallback()), (View::Cast, false, false, false));
         assert!(m.trivia().is_empty() && m.faces().is_empty());
     }
 }
@@ -278,6 +285,7 @@ fn focus_is_never_on_something_that_is_not_drawn() {
         scene(vec![face(1, 0.2, 0.1, 0.9), face(2, 0.6, 0.1, 0.9)], 14, 2),
         scene(vec![face(1, 0.2, 0.1, 0.9)], 0, 0),
         scene(vec![], 3, 1),
+        naming(scene(vec![], 3, 1), &[0, 2]),
         scene(vec![], 0, 2),
         loading(3, 1),
     ];
@@ -473,7 +481,7 @@ fn tags_clear_every_face_the_margins_and_each_other() {
 
 #[test]
 fn pieces_stand_above_the_transport_and_clear_of_captions() {
-    let w = Widths { dock: 220.0, cast: 920.0, trivia: 760.0, trivia_h: 72.0, note: 300.0, hint: 260.0, names: false };
+    let w = Widths { dock: 220.0, cast: 920.0, trivia: 760.0, trivia_h: 72.0, note: 300.0, hint: 260.0 };
     let z = layout_zones(800.0, None, false, w);
     assert!(z.dock.y + z.dock.h <= 800.0 && z.trivia.y + z.trivia.h <= 800.0);
     assert_eq!(z.trivia.x + z.trivia.w, SCR_W - MARGIN_X);
@@ -510,11 +518,9 @@ fn tags_in_a_crowd_are_placed_together_so_each_reads_as_its_own() {
 
 #[test]
 fn without_tags_the_pills_are_walked_and_the_row_opens_only_from_the_dock() {
-    let mut s = scene(vec![], 4, 1);
-    s.cast[2].mentioned = true;
-    let mut m = shown(s);
+    let mut m = shown(naming(scene(vec![], 4, 1), &[1, 2]));
     m.set_names(2, 1100);
-    assert_eq!(m.cast().iter().map(|p| p.tmdb).collect::<Vec<_>>(), [102, 100, 101, 103], "named in the subtitles, then billing");
+    assert_eq!(m.cast().iter().map(|p| p.tmdb).collect::<Vec<_>>(), [101, 102, 100, 103], "named in the subtitles, then billing");
     assert!(m.recall(1200));
     assert_eq!((m.focus, m.press(1200)), (Focus::Name(0), Keyed::Person));
     let walk = [
@@ -540,24 +546,116 @@ fn without_tags_the_pills_are_walked_and_the_row_opens_only_from_the_dock() {
 }
 
 #[test]
-fn a_focused_pill_whose_person_turns_out_to_be_on_screen_becomes_their_tag() {
-    let mut m = shown(loading(4, 1));
-    m.set_names(2, 1100);
-    assert!(m.recall(1200));
-    assert_eq!(m.focused_person().map(|p| p.tmdb), Some(100));
-    let at = DEBOUNCE_MS + 50 + POLL_MS;
-    assert!(m.tick(input(at)).is_some());
-    let mut ready = scene(vec![face(100, 0.2, 0.1, 0.9)], 4, 1);
-    ready.cast.remove(0);
-    m.deliver("42", 61_000, Ok(ready), at + 50);
-    assert_eq!((m.view(), m.focus), (View::Tags, Focus::Tag(0)));
-}
-
-#[test]
 fn named_pills_fill_the_room_beside_the_dock() {
     let dock = Rect::new(MARGIN_X, 700.0, 300.0, DOCK_H);
     let pills = name_pills(dock, 1040.0, [300.0, 290.0, 280.0].into_iter());
     assert_eq!(pills.len(), 2);
     assert_eq!((pills[0].x, pills[0].y + pills[0].h), (dock.x + dock.w + PILL_GAP, dock.y + dock.h));
     assert!(pills[1].x + pills[1].w <= 1040.0);
+}
+
+#[test]
+fn only_people_the_subtitles_name_get_a_pill_and_never_while_still_finding() {
+    let mut m = shown(scene(vec![], 5, 1));
+    assert!(m.pills().is_empty(), "nobody named: the dock alone");
+    assert_eq!(m.motion.wanted() & (((1 << MAX_NAMES) - 1) << P_NAMES), 0);
+    assert_eq!(m.off_screen().count(), 5);
+    m = shown(naming(scene(vec![], 5, 1), &[3]));
+    m.set_names(1, 1100);
+    assert_eq!(m.pills().iter().map(|p| p.tmdb).collect::<Vec<_>>(), [103]);
+    assert_eq!(m.off_screen().map(|p| p.tmdb).collect::<Vec<_>>(), [100, 101, 102, 104], "the pill's person is on screen");
+    let m = shown(naming(loading(5, 1), &[0]));
+    assert!(m.pills().is_empty() && m.view() == View::Loading);
+}
+
+#[test]
+fn the_dock_leaves_out_whoever_has_a_tag() {
+    let mut s = scene(vec![face(101, 0.2, 0.1, 0.9), face(1, 0.6, 0.1, 0.9)], 6, 0);
+    s.cast[1].name = "P101".into();
+    let m = shown(s);
+    assert_eq!(m.off_screen().map(|p| p.tmdb).collect::<Vec<_>>(), [100, 102, 103, 104, 105]);
+    assert_eq!(m.cast().len(), 6, "the open row still lists everyone");
+}
+
+/// Ticks `m` from `from` for half a minute and requires that nothing asks for a frame.
+fn assert_quiet(m: &mut Model, from: u32) {
+    let mut present = plx_machine::present::Present::new();
+    let mut handle = plx_machine::machine::PresentHandle::of(&mut present);
+    let mut seen = None;
+    for now in (from..from + 30_000).step_by(16) {
+        assert!(m.tick(input(now)).is_none());
+        let moving = m.motion.step(plx_machine::machine::Tick { ms: now, dt_us: 16_000 }, &mut handle);
+        // the hint chip has gone by HINT_MS; the springs have long landed
+        if now >= from + HINT_MS {
+            assert!(!moving && !m.fading(now) && !m.timers_pending(now), "still moving at {now}");
+            assert_eq!(*seen.get_or_insert_with(|| m.fingerprint(now)), m.fingerprint(now), "changed at {now}");
+        }
+    }
+}
+
+#[test]
+fn an_open_cast_row_comes_to_rest() {
+    // a voice-only cast no longer than the row, and one longer than the row, walked past its end
+    for cast in [3, CAST_VISIBLE + 14] {
+        let mut m = shown(scene(vec![], cast, 2));
+        assert!(m.recall(2000));
+        assert_eq!(m.press(2000), Keyed::Consumed);
+        for _ in 0..cast - 1 {
+            m.key(Dir::Right, 2000);
+        }
+        assert_eq!(m.focus, Focus::Cast(cast - 1));
+        assert_quiet(&mut m, 2016);
+    }
+}
+
+#[test]
+fn a_direction_key_never_takes_the_layer_away_from_any_stop() {
+    let scenes = [
+        scene(vec![face(1, 0.2, 0.1, 0.9), face(2, 0.6, 0.1, 0.9)], 14, 2),
+        naming(scene(vec![], 4, 2), &[0, 1]),
+        scene(vec![], 4, 2),
+        scene(vec![face(1, 0.2, 0.1, 0.9)], 0, 0),
+    ];
+    for s in scenes {
+        let stops = [Focus::Dock, Focus::Trivia, Focus::Name(0), Focus::Name(1), Focus::Tag(0), Focus::Tag(1)];
+        let row = (0..s.cast.len()).map(Focus::Cast);
+        for stop in stops.into_iter().chain(row) {
+            for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+                let mut m = shown(s.clone());
+                m.set_names(2, 1050);
+                m.tick(input(1060));
+                m.recall(1100);
+                if let Focus::Cast(_) = stop {
+                    m.point(Focus::Dock, 1110);
+                    m.press(1120);
+                }
+                m.point(stop, 1130);
+                if m.focus != stop {
+                    continue; // the scene has no such stop
+                }
+                let to = m.key(dir, 1140);
+                m.tick(input(1150));
+                assert!(m.view() != View::None && !m.is_hidden() && m.motion.wanted() != 0, "{stop:?} {dir:?}");
+                if to == Keyed::ToTransport {
+                    assert_eq!((dir, m.focus), (Dir::Down, Focus::Transport), "only Down leaves, from {stop:?}");
+                }
+            }
+        }
+        // Down from anywhere reaches the transport; Back hides it
+        let mut m = shown(s.clone());
+        m.recall(1100);
+        while m.key(Dir::Down, 1200) == Keyed::Consumed {}
+        assert_eq!((m.focus, m.is_hidden()), (Focus::Transport, false));
+        assert!(m.recall(1300) && m.back(1400));
+        assert!(m.is_hidden());
+    }
+}
+
+#[test]
+fn five_crowded_faces_with_every_spot_blocked_are_still_placed_quickly() {
+    let faces: Vec<_> = (0..5).map(|i| (Rect::new(500.0 + 180.0 * i as f32, 380.0, 170.0, 240.0), size())).collect();
+    let everywhere = [Rect::new(0.0, 0.0, SCR_W, SCR_H)];
+    let all: Vec<_> = (0..faces.len()).map(|i| candidates(i, &faces, &everywhere)).collect();
+    let visited = Search::over(&all).visited;
+    assert!(visited < 5_000, "{visited} partial placements");
 }

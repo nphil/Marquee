@@ -4656,6 +4656,27 @@ fn clear_remux_run() {
     s.playpos_ns.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[test]
+fn a_video_copying_conversion_names_its_first_keyframe_as_the_playhead_labels_it() {
+    use crate::player::conversion_keyframe;
+    let mut ps = PlaybackSession::IDLE;
+    let _g = fresh_registry(&mut ps);
+    let anchor = |pts| {
+        *crate::player::SHARED.side_anchor.lock().unwrap() = Some(crate::ff::subside::Anchor::of(pts, &[7; 912]));
+    };
+    anchor(83_000_000);
+    assert_eq!(conversion_keyframe(&ps), None, "a direct play sends none");
+    let live = sidecar_over_admitted_remux(&mut ps);
+    remux_started_at(439_000_000_000, 83_000_000);
+    anchor(83_000_000);
+    assert_eq!(conversion_keyframe(&ps), Some(plx_plex::plex::mray::Keyframe { ms: 439_083, size: 912 }));
+    ps.cur_contract.remux = false;
+    assert_eq!(conversion_keyframe(&ps), None, "a re-encode sends none");
+    live.finish();
+    clear_remux_run();
+    cleanup(&mut ps);
+}
+
 /// **The measured case.** With Boost Dialog on, a direct play is a PMS remux that (re)starts on a
 /// Part keyframe EARLIER than or at the requested offset — not always the last one (917 s started
 /// on 914.914 s while 916.916 s existed) — while the app labels that frame with the REQUESTED
@@ -4687,10 +4708,7 @@ fn sidecar_clock_a_sidecar_over_a_remux_is_drawn_on_the_clock_of_the_content_it_
         );
         // and it keeps that offset while playing
         assert_eq!(crate::player::sidecar_clock_ns(&ps, playhead + 10_000_000_000), kf + 10_000_000_000);
-        // the pause screen asks its service for the same film time
-        assert_eq!(crate::player::film_time_ns(playhead), kf);
         clear_remux_run();
-        assert_eq!(crate::player::film_time_ns(playhead), playhead, "unmeasured: the playhead as it is");
     }
     live.finish();
     cleanup(&mut ps);
