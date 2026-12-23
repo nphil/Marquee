@@ -65,6 +65,13 @@ impl Watch {
     pub fn latest(&self) -> Result<Status, Unusable> {
         lock(&self.shared.latest).clone()
     }
+
+    /// Stand in for the helper: a test's answer, which the worker's "no helper" leaves standing.
+    #[cfg(test)]
+    pub(crate) fn publish(&self, answer: Result<Status, Unusable>) {
+        *lock(&self.shared.latest) = answer;
+        self.shared.revision.fetch_add(1, Ordering::Release);
+    }
 }
 
 impl Drop for Watch {

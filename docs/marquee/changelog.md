@@ -4,6 +4,8 @@
 
 - With LumaTV's Multi Link, each extra connection now stays on the network link it is meant for, so the wired port and Wi-Fi really back each other up and playback over both is faster.
 - A film from a server on the home network that stops arriving (a Wi-Fi hang, for example) is now picked up again after about 3 seconds instead of 15 to 30.
+- Unplugging a network cable, or a restart of LumaTV's helper, no longer ends a film that Multi Link was carrying.
+- While Wi-Fi or a USB adapter can carry a film by itself, Multi Link now leaves the wired port free for game streaming and the remotes, and no longer switches to it just because the queues are full.
 
 ## 0.20.0
 

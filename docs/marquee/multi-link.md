@@ -61,10 +61,16 @@ The stream moves from the default reader to the links once a link other than the
 proven. The file ahead of the demuxer is cut into ranges of about 150 ms at the fetching link's
 rate (128 KiB to 1 MiB), each fetched over one link and read out in file order.
 
-A link that has not carried yet shows its rate over its first eight ranges. The fastest then
-carries alone while it covers the film, which is 115% of the film's mean bitrate. The others
-join when it does not. They also join while less than 8 s of film is queued, until 16 s are,
-unless the fastest alone brings four times the film's bitrate.
+A link that has not carried yet shows its rate over its first eight ranges. A link covers the
+film when it brings 115% of the film's mean bitrate. While any proven link other than the wired
+port does, the wired port stands by, however much faster it is, and is left to game streaming and
+the remotes: the fastest of the others leads and carries alone. The wired port leads only when no
+other proven link covers the film. The others join a lead that does not cover it. They also join,
+the wired port included, while less than 8 s of film is queued, until 16 s are, unless the lead
+alone brings four times the film's bitrate.
+
+While the queues are full the demuxer reads at the film's own pace, so a rate seen then can only
+raise a link's rate, never lower it.
 
 While another link carries too, the wired port is given ranges at no more than 70 Mbit/s, so the
 TV's own traffic and its remote controls keep the rest. Where the wired port alone at its full
@@ -99,7 +105,9 @@ moves too when the demuxer would wait for it, but its request stays out: the lin
 connections is held against no link, and neither is a link that nothing is asked of.
 
 With no proven link left, or a helper state that stops vouching for itself, the default reader
-reopens at the read position and the film goes on over the wired port.
+reopens at the read position and the film goes on over the wired port. A helper that withdraws
+every link, or restarts, leaves the bytes already in hand: they are read out first, and the
+default reader is opened where they end.
 
 ## Log
 

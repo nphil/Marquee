@@ -369,6 +369,8 @@ pub struct Engine {
     fill: Option<Fill>,
     /// When the machine was last stepped.
     stepped_at: Micros,
+    /// The last step that found the queues full, and so the demuxer setting the pace.
+    full_at: Option<Micros>,
     /// The first ranges after the last seek, until one is whole: what each stage cost.
     landing: Option<Landing>,
 }
@@ -399,14 +401,19 @@ impl Engine {
             told: (Vec::new(), false, 0, 0),
             fill: None,
             stepped_at: 0,
+            full_at: None,
             landing: None,
         }
     }
 
     pub fn step(&mut self, now: Micros, event: Event<'_>, fx: &mut Vec<Fx>) {
         let gap = now.saturating_sub(self.stepped_at);
+        if self.demand.full {
+            self.full_at = Some(now);
+        }
         if gap > UNWATCHED {
-            if self.stepped_at != 0 && gap >= AWAY_LOGGED {
+            // Away from the transport on a full queue is ordinary parking.
+            if self.stepped_at != 0 && gap >= AWAY_LOGGED && !self.demand.full {
                 fx.push(Fx::Log(format!("multilink: the reader left the transport for {} ms", gap / MS)));
             }
             self.unwatched(gap);
@@ -480,6 +487,22 @@ impl Engine {
         done
     }
 
+    /// Whether ranges can feed a demuxer that moves to `to` without the default reader: anywhere
+    /// while carrying, and only inside what is in hand once retired.
+    pub fn reaches(&self, to: u64) -> bool {
+        match self.mode {
+            Mode::Standby => false,
+            Mode::Carrying => true,
+            Mode::Draining => to >= self.head && to - self.head < self.readable() as u64,
+        }
+    }
+
+    /// Whether the queues were full at any time since `since`: a rate seen over that time is the
+    /// player's, not the link's, and lowers no link's rate.
+    fn full_since(&self, since: Micros) -> bool {
+        self.demand.full || self.full_at.is_some_and(|at| at > since)
+    }
+
     pub fn phase(&self) -> Phase {
         match self.mode {
             Mode::Standby if self.takes_over() => Phase::Ready,
@@ -488,6 +511,12 @@ impl Engine {
             Mode::Draining if self.head < self.tail => Phase::Carrying,
             Mode::Draining => Phase::HandBack,
         }
+    }
+
+    /// What `interface` is planned at, in bytes a second.
+    #[cfg(test)]
+    pub(super) fn rate(&self, interface: &str) -> u64 {
+        self.links.iter().find(|l| l.who.interface == interface).map_or(0, |l| l.rate)
     }
 
     /// The next byte the demuxer reads.
@@ -646,7 +675,7 @@ impl Engine {
         if to == self.head {
             return;
         }
-        if self.mode == Mode::Carrying && to > self.head && to - self.head <= self.readable() as u64 {
+        if self.mode != Mode::Standby && to > self.head && to - self.head <= self.readable() as u64 {
             // Inside what is in hand: read past it, and keep everything asked for.
             self.abandon_proofs(now, fx);
             self.calm_from = now + CALM;
@@ -991,6 +1020,7 @@ impl Engine {
     /// took, unless the transport stood unmoved for some of that. The rate rises fast and falls
     /// slowly, so one slow range does not halve the next.
     fn measured(&mut self, now: Micros, key: u16, sample: Option<(u64, Micros)>) {
+        let full = sample.is_some_and(|(_, took)| self.full_since(now.saturating_sub(took)));
         let Some(link) = self.links.iter_mut().find(|l| l.key == key) else { return };
         link.carried_until = now + SHARE_HOLD;
         let Some((bytes, took)) = sample else { return };
@@ -999,6 +1029,8 @@ impl Engine {
             rate
         } else if rate > link.rate {
             (link.rate + rate) / 2
+        } else if full {
+            link.rate
         } else {
             (link.rate * 3 + rate) / 4
         };
@@ -1027,9 +1059,16 @@ impl Engine {
                 link.filled = 0;
             }
         }
+        // The wired port is the TV's own traffic's and its remote controls': while another proven
+        // link covers the film it does not lead, whatever its rate.
+        let spare = |link: &Link| {
+            link.proven() && !link.wire() && demand.film_bps > 0 && link.rate * 8 * 100 >= demand.film_bps * COVERS_PERCENT
+        };
+        let wire_stands_by = self.links.iter().any(spare);
+        let may_lead = |link: &Link| if wire_stands_by { spare(link) } else { link.proven() };
         let mut fastest: Option<usize> = None;
         for (at, link) in self.links.iter().enumerate() {
-            if link.proven() && fastest.is_none_or(|best| link.rate > self.links[best].rate) {
+            if may_lead(link) && fastest.is_none_or(|best| link.rate > self.links[best].rate) {
                 fastest = Some(at);
             }
         }
@@ -1038,7 +1077,7 @@ impl Engine {
         let lead = self
             .using
             .first()
-            .and_then(|&key| self.links.iter().position(|l| l.key == key && l.proven()))
+            .and_then(|&key| self.links.iter().position(|l| l.key == key && may_lead(l)))
             .filter(|&at| self.links[at].rate * 5 >= self.links[fastest].rate * 4)
             .unwrap_or(fastest);
         // A film whose rate is not known is covered by one link except while the reserve fills.
@@ -1051,6 +1090,7 @@ impl Engine {
         // The wire alone at its whole rate carries more than the others beside its share: they
         // are not worth what limiting it takes.
         let alone = !self.covered
+            && !wire_stands_by
             && self.links.iter().find(|l| l.proven() && l.wire()).is_some_and(|wire| {
                 let mut others = self.links.iter().filter(|l| l.proven() && !l.wire()).peekable();
                 others.peek().is_some() && others.clone().all(tried) && wire.rate > others.map(|l| l.rate).sum::<u64>() + wire.rate.min(WIRE_SHARE)
@@ -1088,15 +1128,18 @@ impl Engine {
     /// link that slows is planned for at once, and a pause is not taken for a collapse. A stretch
     /// that brought nothing shows no rate: it is a stall, which has its own deadline.
     fn judge(&mut self, now: Micros) {
-        for slot in &mut self.slots {
-            let Some(fetch) = slot.fetch.as_mut() else { continue };
-            if fetch.headed.is_none() || now < fetch.judged_at + JUDGED_AFTER {
+        for at in 0..self.slots.len() {
+            let Some(judged_at) = self.slots[at].fetch.as_ref().filter(|f| f.headed.is_some()).map(|f| f.judged_at) else { continue };
+            if now < judged_at + JUDGED_AFTER {
                 continue;
             }
-            let seen = (slot.got - fetch.judged_got) * SECOND / (now - fetch.judged_at);
+            let full = self.full_since(judged_at);
+            let slot = &mut self.slots[at];
+            let Some(fetch) = slot.fetch.as_mut() else { continue };
+            let seen = (slot.got - fetch.judged_got) * SECOND / (now - judged_at);
             (fetch.judged_at, fetch.judged_got) = (now, slot.got);
             if let Some(link) = self.links.iter_mut().find(|l| l.key == fetch.link) {
-                if seen > 0 && seen < link.rate {
+                if !full && seen > 0 && seen < link.rate {
                     link.rate = seen.max(link.rate / 2);
                 }
             }
@@ -1126,9 +1169,12 @@ impl Engine {
             }
             self.slots[at].fetch = None;
             let mut heard_out = false;
+            let full = self.full_since(headed);
             if let Some(link) = self.links.iter_mut().find(|l| l.key == key) {
                 if now < heard + JUDGED_AFTER {
-                    link.rate = link.rate.min(seen).max(1);
+                    if !full {
+                        link.rate = link.rate.min(seen).max(1);
+                    }
                 } else if link.doubted.is_none() {
                     link.doubted = Some((id, heard + STALL));
                     heard_out = true;
