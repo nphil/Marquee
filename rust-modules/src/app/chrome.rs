@@ -460,7 +460,7 @@ mod tests {
             "Requests only while the plugin is on");
     }
 
-    /// Nitin's report: the TV Shows tab lost Refine and Moods. The tab reopens the page the profile
+    /// Nphil's report: the TV Shows tab lost Refine and Moods. The tab reopens the page the profile
     /// last left that library on (Recommended, Collections), and those pages answer `Screen::find`
     /// with `None`, which used to drop the two marks. The strip is now one list for every page.
     #[test]

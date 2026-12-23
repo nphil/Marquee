@@ -203,7 +203,7 @@ fn the_roster_lists_the_owner_first_and_guests_last_whatever_their_names() {
     let wire = vec![
         user("g1", "Aaron", false, true),
         user("m1", "Zed", false, false),
-        user("o", "Nitin", true, false),
+        user("o", "Nphil", true, false),
         user("g2", "Guest", false, true),
         user("m2", "Ann", false, false),
     ];
