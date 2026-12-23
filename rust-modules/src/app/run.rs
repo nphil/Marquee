@@ -1265,6 +1265,7 @@ unsafe fn ingest_sdl_event_with_window(app: &mut App, fr: &mut Frame,
         app.rec.input(super::recorder::enc_lifecycle(et));
     }
     if et == SDL_QUIT {
+        plx_base::eventlog::log("quit: asked by the system (SDL_QUIT)");
         app.running = false;
     } else if et == 0x103 || et == 0x104 {
         // WILL/DID ENTER BACKGROUND
