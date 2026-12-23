@@ -2469,8 +2469,9 @@ struct AvioState {
     parked_at_end: bool,
     /// Reopens of a cut direct-play body that brought nothing back. See [`reconnect`].
     heal: HealBudget,
-    /// The server is on the home network: silence and reopens are bounded by [`LAN_SILENCE`].
-    lan: bool,
+    /// For a server on the home network, the silence a read is given and the connect a healing
+    /// reopen is given: [`LAN_SILENCE`].
+    lan_silence: Option<std::time::Duration>,
     /// Ranges over the links the LumaTV helper offers, for a direct-play file that may have them.
     /// While they have the stream `src` is parked, open at no byte the demuxer will read.
     multi: Option<MultiReader>,
@@ -2893,10 +2894,7 @@ const BODY_SILENCE: std::time::Duration = std::time::Duration::from_millis(400);
 /// byte, and only a fresh one takes the route the TV has by then. A healthy server on the LAN is
 /// never silent this long; one that is (a disk spinning up) costs reopens inside [`reconnect`]'s
 /// budget.
-#[cfg(not(test))]
 const LAN_SILENCE: std::time::Duration = std::time::Duration::from_secs(3);
-#[cfg(test)]
-const LAN_SILENCE: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Whether `host` is a literal address on the home network, or the `plex.direct` name of one.
 fn on_home_network(host: &str) -> bool {
@@ -3053,11 +3051,7 @@ extern "C" fn read_cb(op: *mut c_void, dst: *mut u8, n: c_int) -> c_int {
             // silent that long while the PMS catches up, and cannot be reopened at a byte (its
             // restart would answer 200 from the head). It keeps the pre-heal behaviour.
             let direct_play = s.acquisition.is_none();
-            let silence = match &s.src {
-                _ if s.lan => Some(LAN_SILENCE),
-                Src::Socket { .. } => Some(BODY_SILENCE),
-                _ => None,
-            };
+            let silence = s.lan_silence.or(matches!(s.src, Src::Socket { .. }).then_some(BODY_SILENCE));
             let silence_deadline = silence
                 .filter(|_| s.may_heal_at_offset() && blocking_deadline.is_none())
                 .map(|quiet| std::time::Instant::now() + quiet);
@@ -3277,7 +3271,7 @@ extern "C" fn seek_cb(op: *mut c_void, offset: i64, whence: c_int) -> i64 {
         let reopen_began = std::time::Instant::now();
         // A reopen that heals a LAN transfer may dial over the dead route before the TV has
         // replaced it: it is given up soon, and the next attempt dials afresh.
-        let quick = s.lan && s.heal.attempts() > 0;
+        let quick = s.lan_silence.filter(|_| s.heal.attempts() > 0);
         let ok = match &mut s.src {
             // Redirects are followed here too (`stream::redirect`), and the effective target is
             // written back so the NEXT seek starts from it rather than replaying the chain. A hop
@@ -3296,7 +3290,7 @@ extern "C" fn seek_cb(op: *mut c_void, offset: i64, whence: c_int) -> i64 {
                     path: &from,
                     credentials: None,
                     range_from: Some(target),
-                    deadline: quick.then(|| reopen_began + LAN_SILENCE),
+                    deadline: quick.map(|most| reopen_began + most),
                     same_origin_only: false,
                     credential_gate: plx_plex::http::credential_transport_allowed,
                 };
@@ -3357,7 +3351,7 @@ extern "C" fn seek_cb(op: *mut c_void, offset: i64, whence: c_int) -> i64 {
             // deliberate: bytes from the head of the file, delivered as though they were the bytes
             // at `target`, are corruption that looks like success.
             Src::Curl(cs) => {
-                cs.bound_connect(quick.then_some(LAN_SILENCE));
+                cs.bound_connect(quick);
                 let ok = cs.seek(target);
                 permanent = !ok && cs.seek_failure().is_some_and(|e| reconnect::open_err_is_permanent(&e));
                 ok
@@ -5241,7 +5235,7 @@ unsafe fn hls_input(
             bounce_pos: 0,
             parked_at_end: false,
             heal: HealBudget::default(),
-            lan: false,
+            lan_silence: None,
             multi: None,
         }),
         avio: std::ptr::null_mut(),
@@ -9714,7 +9708,7 @@ pub fn demux(
                     bounce_pos: 0,
                     parked_at_end: false,
                     heal: HealBudget::default(),
-                    lan: on_home_network(origin.host()),
+                    lan_silence: on_home_network(origin.host()).then_some(LAN_SILENCE),
                     multi,
                 });
                 let buf = av_malloc(65536) as *mut u8;

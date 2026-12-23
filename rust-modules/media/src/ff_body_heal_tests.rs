@@ -191,7 +191,7 @@ fn with_sized_source<R>(port: u16, size: i64, f: impl FnOnce(*mut c_void) -> R) 
         bounce_pos: 0,
         parked_at_end: false,
         heal: HealBudget::ticking(std::time::Duration::from_millis(1)),
-        lan: false,
+        lan_silence: None,
         multi: None,
     };
     let op = &mut state as *mut AvioState as *mut c_void;
@@ -241,8 +241,8 @@ fn a_silent_lan_server_is_given_up_sooner() {
     let srv = ShortBody::start(SHORT_HEAD, true, false);
     let began = std::time::Instant::now();
     let got = with_source(srv.port, |op| {
-        // Loopback is not the home network: the state is told it is.
-        unsafe { (*(op as *mut AvioState)).lan = true };
+        // Loopback is not the home network: the state is given a LAN server's bound, a short one.
+        unsafe { (*(op as *mut AvioState)).lan_silence = Some(std::time::Duration::from_millis(150)) };
         read_to_end(op).0
     });
     assert_eq!(got, BODY);
