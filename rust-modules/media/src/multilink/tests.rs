@@ -209,7 +209,9 @@ fn work_moves_to_the_wire_as_wifi_slows_and_the_reserve_runs_down() {
     sim.run_ms(300);
     assert_eq!(sim.net.bytes(WIRE, covered + 50 * MS, sim.now), 0, "the wire is left to the television");
 
-    // Neither link covers the film now: the wire joins, held to its share.
+    // Neither link covers the film now: the wire joins, held to its share. The queues are no
+    // longer full, so what Wi-Fi brings now is its own rate.
+    sim.film.as_mut().expect("a film").queued = 30_000 * MS;
     let slowed = sim.now;
     sim.net.path(WIFI).rates.push((slowed, mbit(60)));
     assert!(sim.run_until(800, |s| s.logged("(held to 70)")), "the wire joins\n{}", sim.logs.join("\n"));
@@ -238,6 +240,40 @@ fn work_moves_to_the_wire_as_wifi_slows_and_the_reserve_runs_down() {
     assert_eq!(sim.handbacks, 0);
     sim.assert_exact();
     assert_no_byte_twice(&sim);
+}
+
+#[test]
+fn a_rate_seen_while_the_queues_are_full_lowers_no_link_s_rate_and_parking_is_not_told() {
+    let mut sim = wire_and_wifi(64 << 20);
+    sim.film = Some(Film::new(8, 30_000));
+    assert!(sim.run_until(3_000, |s| s.logged("carrying from byte")), "{}", sim.logs.join("\n"));
+    sim.run_ms(500);
+    sim.film.as_mut().expect("a film").queued = 60_000 * MS;
+    sim.run_ms(300);
+    let measured = sim.engine.rate("wlan0");
+
+    // From here Wi-Fi brings less, and the queues stay full.
+    let held = sim.now;
+    sim.net.path(WIFI).rates.push((held, mbit(20)));
+    sim.run_ms(3_000);
+    assert!(sim.engine.rate("wlan0") >= measured, "{} fell from {measured}\n{}", sim.engine.rate("wlan0"), sim.logs.join("\n"));
+
+    sim.away(700);
+    sim.run_ms(5);
+    assert!(!sim.logged("left the transport"), "{}", sim.logs.join("\n"));
+    sim.assert_exact();
+}
+
+#[test]
+fn the_wire_stands_by_while_a_slower_link_covers_the_film() {
+    let mut sim = Sim::new(64 << 20, vec![Path::new(WIRE, mbit(94)), Path::new(WIFI, mbit(60))], vec![wire(), wifi()]);
+    sim.film = Some(Film::new(30, 30_000));
+    let alone = |s: &Sim| s.logs.iter().rfind(|l| l.contains("using ")).is_some_and(|l| l.contains("wlan0") && !l.contains("eth0"));
+    assert!(sim.run_until(3_000, alone), "Wi-Fi leads\n{}", sim.logs.join("\n"));
+    let from = sim.now + 200 * MS;
+    sim.run_ms(1_500);
+    assert_eq!(sim.net.bytes(WIRE, from, sim.now), 0, "the wire is left to the television\n{}", sim.logs.join("\n"));
+    sim.assert_exact();
 }
 
 #[test]

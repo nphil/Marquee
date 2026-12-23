@@ -85,10 +85,12 @@ impl<W: Wire> Reader<W> {
         self.epoch.elapsed().as_micros() as Micros
     }
 
-    /// The helper offers no link and nothing is out. Only its next answer changes that, so the
-    /// default reader's reads cost one comparison until then.
+    /// The helper offers no link, nothing is out and ranges do not have the stream. Only the
+    /// helper's next answer changes that, so the default reader's reads cost one comparison until
+    /// then. A retired engine still reading out what is in hand has the stream: the default reader
+    /// is parked until [`Read::HandBack`].
     fn dormant(&self) -> bool {
-        !self.offering && self.watch.revision() == self.revision && self.engine.in_flight() == 0
+        !self.offering && !self.carries() && self.watch.revision() == self.revision && self.engine.in_flight() == 0
     }
 
     /// The reader follows the stream: the helper offers links, or has said something new.
@@ -201,10 +203,10 @@ impl<W: Wire> Reader<W> {
         }
     }
 
-    /// The demuxer moved to `to`. True when ranges have the stream and follow it there; false
-    /// when the move is the default reader's to make.
+    /// The demuxer moved to `to`. True when ranges have the stream and will feed it from there;
+    /// false when the move is the default reader's to make, by opening at `to`.
     pub fn seek(&mut self, to: u64) -> bool {
-        if self.engine.phase() != Phase::Carrying {
+        if !self.engine.reaches(to) {
             return false;
         }
         let now = self.now();
@@ -224,6 +226,9 @@ impl<W: Wire> Reader<W> {
         if self.dormant() {
             return false;
         }
+        // Parked means full, whatever the last read saw: what arrives from here on is taken at
+        // the player's pace, not the links'.
+        self.demand(Demand { full: true, ..self.demand });
         let now = self.now();
         self.turn(now);
         self.engine.in_flight() > 0
@@ -232,6 +237,12 @@ impl<W: Wire> Reader<W> {
     /// The bytes this reader holds or has asked for.
     pub fn held(&self) -> u64 {
         self.engine.held_bytes()
+    }
+
+    /// Where a test stands in for the helper's answers.
+    #[cfg(test)]
+    pub(crate) fn watch(&self) -> &Watch {
+        &self.watch
     }
 }
 

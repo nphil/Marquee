@@ -10876,3 +10876,7 @@ mod eof_seek_tests;
 #[cfg(test)]
 #[path = "ff_body_heal_tests.rs"]
 mod body_heal_tests;
+
+#[cfg(test)]
+#[path = "ff_multilink_tests.rs"]
+mod multilink_tests;
