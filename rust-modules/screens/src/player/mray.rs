@@ -2,20 +2,24 @@
 //!
 //! The pure half (when to ask, placement, focus, motion, cache) is `plx_appkit::mray`; this file
 //! feeds it from the page and paints it. It is a layer of [`PlayerScreen`], not a focus group of the
-//! engine: while it holds focus it answers the keys first (`mray_key`), and the transport takes
-//! them when focus is handed down. Off, it costs one boolean per frame: no request, timer or
-//! cache, and the pause screen is the HUD alone.
+//! engine: while it holds focus it answers the keys first (`mray_key`) and the transport shows no
+//! focus of its own; its pointer stops are registered over the transport's (`record_mray_stops`).
+//! Off, it costs one boolean per frame on the pause screen and one look a half second at the title
+//! playing (`Prepare`).
 //!
 //! Flat translucent glass, not the backdrop glass: the video plane's frame is not readable by the
 //! compositor, so the pills use the same flat track material the hold hint falls back to.
 
 use std::ffi::CString;
+use std::os::raw::{c_int, c_uint};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use plx_appkit::mray::{self as model, Dir, Focus, Input, Keyed, Model, View};
-use plx_plex::plex::mray::{MrayError, Person, Scene, Source};
+use plx_data::metadata::{Cast, Detail};
+use plx_plex::plex::mray::{MrayError, Person, Scene, Source, MAX_CAST};
 use plx_machine::machine::Measure;
-use plx_ui::consts::{MARGIN_Y, SCR_H, SCR_W};
+use plx_ui::consts::{MARGIN_X, MARGIN_Y, SCR_H, SCR_W};
 use plx_ui::widgets::{self, Art, Spinner};
 use plx_ui::{theme, Env, Painter, Rect, View as _};
 
@@ -28,26 +32,45 @@ struct Pending {
     rx: Receiver<Result<Scene, MrayError>>,
 }
 
+/// A title has played this long before the service is told to prepare it.
+const PREPARE_AFTER_MS: u32 = 5000;
+/// How often the title playing is looked at.
+const PREPARE_LOOK_MS: u32 = 500;
+
+/// Once per title, a few seconds into playback, the service is asked to get the title ready.
+#[derive(Default)]
+struct Prepare {
+    rk: String,
+    since: u32,
+    sent: bool,
+    next_look: u32,
+}
+
+impl Prepare {
+    fn due(&mut self, rk: &str, now: u32) -> bool {
+        if rk != self.rk {
+            self.rk.clear();
+            self.rk.push_str(rk);
+            self.since = now;
+            self.sent = false;
+        }
+        let due = !self.sent && !rk.is_empty() && now.saturating_sub(self.since) >= PREPARE_AFTER_MS;
+        self.sent |= due;
+        due
+    }
+}
+
 pub struct Layer {
     pub model: Model,
     pending: Option<Pending>,
-    /// The people of the title's own cast row ([`Self::model`]'s `own_cast`), in row order: what
-    /// Plex's person page opens from.
-    own: Vec<OwnPerson>,
-}
-
-/// One person of the title's own cast: the Detail page's `Role[]` identity.
-struct OwnPerson {
-    sid: plx_plex::plex::ServerId,
-    key: String,
-    guid: String,
-    name: String,
-    thumb: String,
+    prepare: Prepare,
+    /// The pressable pieces the last frame drew: element and rect.
+    stops: Vec<(u32, Rect)>,
 }
 
 impl Layer {
     pub fn new() -> Self {
-        Self { model: Model::new(false), pending: None, own: Vec::new() }
+        Self { model: Model::new(false), pending: None, prepare: Prepare::default(), stops: Vec::new() }
     }
     /// Nothing drawn, nothing asked, nothing waiting.
     fn dormant(&self) -> bool {
@@ -59,29 +82,101 @@ impl Layer {
     }
 }
 
-const AVATAR: f32 = 64.0;
-const PAD: f32 = 12.0;
-const HEAD_RES: (std::os::raw::c_int, std::os::raw::c_int) = (192, 192);
-trait RectExt {
-    fn translate_y(self, dy: f32) -> Rect;
-}
-impl RectExt for Rect {
-    fn translate_y(self, dy: f32) -> Rect {
-        Rect { y: self.y + dy, ..self }
+/// M-Ray's pointer elements, clear of every transport range.
+const ELEM_BASE: u32 = 0x2000;
+const ELEM_DOCK: u32 = ELEM_BASE + 8;
+const ELEM_TRIVIA: u32 = ELEM_BASE + 9;
+const ELEM_CAST: u32 = ELEM_BASE + 16;
+const ELEM_END: u32 = ELEM_CAST + MAX_CAST as u32;
+
+/// The piece a click on `elem` means.
+fn elem_focus(elem: u32) -> Option<Focus> {
+    match elem {
+        ELEM_DOCK => Some(Focus::Dock),
+        ELEM_TRIVIA => Some(Focus::Trivia),
+        e if (ELEM_BASE..ELEM_DOCK).contains(&e) => Some(Focus::Tag((e - ELEM_BASE) as usize)),
+        e if (ELEM_CAST..ELEM_END).contains(&e) => Some(Focus::Cast((e - ELEM_CAST) as usize)),
+        _ => None,
     }
 }
 
-const BLACK: [f32; 3] = [0.0, 0.0, 0.0];
+pub(super) fn is_elem(elem: u32) -> bool {
+    (ELEM_BASE..ELEM_END).contains(&elem)
+}
+
+const AVATAR: f32 = 64.0;
+const PAD: f32 = 12.0;
+const HEAD_RES: (c_int, c_int) = (192, 192);
+/// The focused circle grows and lifts this much; the others in a focused row step back.
+const CIRCLE_GROW: f32 = 0.22;
+const CIRCLE_LIFT: f32 = 8.0;
+const CIRCLE_REST_DIM: f32 = 0.3;
+const TRIVIA_W: f32 = 760.0;
 
 fn cstr(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
 }
 
+/// The detail page's cast, when it is the playing item's (or, for an episode, its show's).
+fn credits<'a>(detail: Option<&'a Detail>, titles: &[&str]) -> Option<&'a Detail> {
+    detail.filter(|d| titles.contains(&d.rk.as_str()))
+}
+
+/// The title's own cast as the cast row's people: the actors with a headshot and something to
+/// open, in billing order.
+fn own_cast(detail: Option<&Detail>, titles: &[&str]) -> Vec<Person> {
+    let Some(d) = credits(detail, titles) else { return Vec::new() };
+    d.cast
+        .iter()
+        .filter(|c| !c.thumb.is_empty() && !c.tag.is_empty() && !c.person_key().is_empty())
+        .take(MAX_CAST)
+        .map(|c| Person { tmdb: 0, name: c.tag.clone(), character: c.role.clone(), headshot: c.thumb.clone() })
+        .collect()
+}
+
+/// The title's own credit for the person called `name`, with something Plex's person page opens.
+fn own_credit<'a>(detail: Option<&'a Detail>, titles: &[&str], name: &str) -> Option<(&'a Detail, &'a Cast)> {
+    let d = credits(detail, titles)?;
+    d.cast.iter().find(|c| c.tag == name && !c.person_key().is_empty()).map(|c| (d, c))
+}
+
+/// The page `person` opens: the Requests person page while Seerr is set up and the service named
+/// them, else Plex's own person page where the title credits them, else none.
+fn person_page(person: &Person, seerr: bool, detail: Option<&Detail>, titles: &[&str]) -> Option<ContentArg> {
+    if let Some(tmdb) = u32::try_from(person.tmdb).ok().filter(|&id| seerr && id > 0) {
+        return Some(ContentArg::RequestPerson { tmdb });
+    }
+    let (d, c) = own_credit(detail, titles, &person.name)?;
+    Some(ContentArg::Person { sid: d.sid, key: c.person_key(), guid: c.tag_key.clone(), name: c.tag.clone(), thumb: c.thumb.clone() })
+}
+
 impl PlayerScreen {
+    /// Tells the service which title is playing, once, a few seconds in.
+    fn mray_prepare<H: PlayerLike>(&mut self, now: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        let p = &mut self.mray.prepare;
+        if now < p.next_look {
+            return;
+        }
+        p.next_look = now.saturating_add(PREPARE_LOOK_MS);
+        let ps = H::session(cx);
+        if !plx_media::player::is_playing(ps)
+            || plx_media::route::is_preview(ps)
+            || !matches!(plx_media::route::cur_kind(ps), "movie" | "episode")
+        {
+            return;
+        }
+        let rk = plx_media::route::cur_rk(ps);
+        if p.due(&rk, now) {
+            // the app drops it unless the plugin is on and linked
+            fx.push(Fx::App(AppFx::Preferences(PreferenceCmd::MrayPrepare { item: rk })));
+        }
+    }
+
     /// One frame of the layer: poll the reply, run the model, step the motion.
     pub(super) fn step_mray<H: PlayerLike + crate::registry::MetadataLike>(
         &mut self, tick: &plx_machine::machine::Tick, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>,
     ) {
+        self.mray_prepare(tick.ms, cx, fx);
         let on = self.model.mray_on;
         if !on && self.mray.dormant() {
             return;
@@ -98,7 +193,11 @@ impl PlayerScreen {
             && !self.repair_alert.visible()
             && !player_hud::transport_hidden(ps);
         let rk = if paused { plx_media::route::cur_rk(ps) } else { String::new() };
-        let position_ms = (self.model.playpos_ns.max(0) / 1_000_000) as u64;
+        // the frame on screen in the film's own time: the service cuts exactly that frame
+        let position_ms = (plx_media::player::film_time_ns(self.model.playpos_ns).max(0) / 1_000_000) as u64;
+        // face boxes are relative to the film's picture, wherever the picture mode puts it
+        let v = plx_media::player::video_viewport(SCR_W as i32, SCR_H as i32);
+        let picture = Rect::new(v.x as f32, v.y as f32, v.width as f32, v.height as f32);
         if !on {
             self.mray.pending = None;
         }
@@ -114,7 +213,7 @@ impl PlayerScreen {
             }
         }
         self.mray.model.motion.set_reduced(self.model.reduced_motion);
-        let ask = self.mray.model.tick(Input { now: tick.ms, on, paused, shown, rk: &rk, position_ms });
+        let ask = self.mray.model.tick(Input { now: tick.ms, on, paused, shown, rk: &rk, position_ms, picture });
         if let Some(a) = ask {
             let (tx, rx) = channel();
             self.mray.pending = Some(Pending { rk: a.rk.clone(), position_ms: a.position_ms, rx });
@@ -122,21 +221,38 @@ impl PlayerScreen {
         }
         if self.mray.model.wants_fallback() {
             // no request: the cast the title page already holds
-            let (cast, own) = own_cast(H::metadata(cx).current(), &[rk.as_str(), plx_media::route::cur_show_rk(ps)]);
-            self.mray.own = own;
+            let cast = own_cast(H::metadata(cx).current(), &[rk.as_str(), plx_media::route::cur_show_rk(ps)]);
             self.mray.model.use_own_cast(cast, tick.ms);
         }
         let mut present = fx.present();
         self.mray.model.motion.step(*tick, &mut present);
         let m = &self.mray.model;
-        if m.visible() && (m.focus_t(tick.ms) < 1.0 || (m.hint_visible(tick.ms) && m.hint_alpha(tick.ms) < 1.0)) {
+        if m.visible()
+            && (m.focus_t(tick.ms) < 1.0 || m.trivia_fade(tick.ms).is_some() || (m.hint_visible(tick.ms) && m.hint_alpha(tick.ms) < 1.0))
+        {
             present.note(plx_machine::present::PresentEvent::Motion);
         }
     }
 
+    fn open_person<H: AppLike>(&self, ps: &plx_media::route::PlaybackSession, meta: plx_data::metadata::MetadataView<'_>, fx: &mut Effects<'_, H>) {
+        let Some(person) = self.mray.model.focused_person() else { return };
+        let rk = plx_media::route::cur_rk(ps);
+        let titles = [rk.as_str(), plx_media::route::cur_show_rk(ps)];
+        if let Some(arg) = person_page(person, self.model.mray_seerr, meta.current(), &titles) {
+            fx.push(Fx::App(AppFx::Content(ContentReq::Present(arg))));
+        }
+    }
+
+    /// Focus was handed down from M-Ray: it lands on the progress bar.
+    fn focus_scrub<H: AppLike>(&mut self, fx: &mut Effects<'_, H>) {
+        self.hud.nav.focus = GROUP_SCRUB;
+        Self::repair_focus(fx, GROUP_SCRUB);
+    }
+
     /// M-Ray's keys, ahead of the transport's. `None` leaves the key to the player.
     pub(super) fn mray_key<H: AppLike>(
-        &mut self, key: consts::Key, edge: Edge, now: u32, chapters: bool, fx: &mut Effects<'_, H>,
+        &mut self, ps: &plx_media::route::PlaybackSession, key: consts::Key, edge: Edge, now: u32,
+        meta: plx_data::metadata::MetadataView<'_>, fx: &mut Effects<'_, H>,
     ) -> Option<Handled> {
         use consts::Key;
         if !self.model.mray_on || self.mray.model.view() == View::None {
@@ -159,47 +275,72 @@ impl PlayerScreen {
             };
             if let Some(dir) = dir {
                 let moves_on_repeat = matches!(dir, Dir::Left | Dir::Right);
-                if edge == Edge::Down || (edge == Edge::Repeat && moves_on_repeat) {
-                    if self.mray.model.key(dir, now) == Keyed::ToTransport {
-                        self.hud.nav.focus = GROUP_SCRUB;
-                        Self::repair_focus(fx, GROUP_SCRUB);
-                    }
+                if (edge == Edge::Down || (edge == Edge::Repeat && moves_on_repeat))
+                    && self.mray.model.key(dir, now) == Keyed::ToTransport
+                {
+                    self.focus_scrub(fx);
                 }
                 return Some(Handled::Yes);
             }
             return match key {
                 Key::Ok => {
-                    if edge == Edge::Down {
-                        if let Keyed::Person(id) = self.mray.model.press(now) {
-                            if self.mray.model.own_cast() {
-                                let at = if let Focus::Cast(i) = self.mray.model.focus { i } else { usize::MAX };
-                                if let Some(o) = self.mray.own.get(at) {
-                                    let arg = ContentArg::Person { sid: o.sid, key: o.key.clone(), guid: o.guid.clone(), name: o.name.clone(), thumb: o.thumb.clone() };
-                                    fx.push(Fx::App(AppFx::Content(ContentReq::Present(arg))));
-                                }
-                            } else if let Ok(tmdb) = u32::try_from(id) {
-                                fx.push(Fx::App(AppFx::Content(ContentReq::Present(ContentArg::RequestPerson { tmdb }))));
-                            }
-                        }
+                    if edge == Edge::Down && self.mray.model.press(now) == Keyed::Person {
+                        self.open_person(ps, meta, fx);
                     }
                     Some(Handled::Yes)
                 }
-                Key::Back if edge == Edge::Down => {
-                    self.mray.model.back(now);
+                Key::Back => {
+                    if edge == Edge::Down && self.mray.model.back(now) {
+                        self.focus_scrub(fx);
+                    }
                     Some(Handled::Yes)
                 }
-                Key::Back => Some(Handled::Yes),
                 _ => None,
             };
         }
-        // Focus is on the transport: Up off its top row brings M-Ray back.
-        if key == Key::Up && edge == Edge::Down && !self.hud.sections.any() {
-            let group = self.hud.nav.focus;
-            if self.travel_order(chapters).top() == Some(group) && self.mray.model.recall(now) {
-                return Some(Handled::Yes);
-            }
+        // Focus is on the transport: Up off its top row enters M-Ray.
+        (key == Key::Up
+            && edge == Edge::Down
+            && !self.hud.sections.any()
+            && self.on_top_row(plx_appkit::chapters_panel::has_chapters(meta))
+            && self.mray.model.recall(now))
+        .then_some(Handled::Yes)
+    }
+
+    fn on_top_row(&self, chapters: bool) -> bool {
+        self.travel_order(chapters).top() == Some(self.hud.nav.focus)
+    }
+
+    /// A pointer click on one of M-Ray's stops.
+    pub(super) fn mray_click<H: AppLike>(
+        &mut self, ps: &plx_media::route::PlaybackSession, elem: u32, now: u32,
+        meta: plx_data::metadata::MetadataView<'_>, fx: &mut Effects<'_, H>,
+    ) {
+        let Some(focus) = elem_focus(elem) else { return };
+        self.mray.model.point(focus, now);
+        if self.mray.model.press(now) == Keyed::Person {
+            self.open_person(ps, meta, fx);
         }
-        None
+    }
+
+    /// Registers what the last [`Self::draw_mray`] drew, over the transport's stops.
+    pub(super) fn record_mray_stops<H: PlayerLike>(&self, f: &mut DrawFrame<'_, '_, H>) {
+        if !f.records_stops() || self.repair_alert.visible() {
+            return;
+        }
+        for &(elem, rect) in &self.mray.stops {
+            f.stop(
+                Painter::root(),
+                Stop {
+                    key: FocusKey { entry: self.entry, elem },
+                    rect,
+                    rest_rect: rect,
+                    clip: Rect::FULL,
+                    hover: Hover::Ignore,
+                    activate: Activate::Direct,
+                },
+            );
+        }
     }
 
     /// The top of everything the transport draws, where the dock and the trivia pill must stand clear.
@@ -213,116 +354,157 @@ impl PlayerScreen {
             - 12.0
     }
 
-    pub(super) fn draw_mray<H: PlayerLike + crate::registry::MetadataLike>(&self, f: &DrawFrame<'_, '_, H>, ps: &plx_media::route::PlaybackSession, now: u32) {
+    /// The spotlight on the focused tag's face: drawn over the picture only, under the captions and
+    /// the transport.
+    pub(super) fn draw_mray_dim<H: Host>(&self, f: &DrawFrame<'_, '_, H>, now: u32) {
         let m = &self.mray.model;
         if !m.visible() {
             return;
         }
+        let faces = m.faces();
+        let t = m.focus_t(now);
+        for (focus, amount) in [(m.focus, t), (m.focus_changed().0, 1.0 - t)] {
+            let Focus::Tag(i) = focus else { continue };
+            let Some(face) = faces.get(i) else { continue };
+            let r = model::face_rect(&face.bbox, m.picture());
+            let a = model::DIM_MAX * amount * m.motion.alpha(i.min(model::P_DOCK - 1));
+            dim_around(f.painter, model::visible_face(r).unwrap_or(r), a);
+        }
+    }
+
+    pub(super) fn draw_mray<H: PlayerLike + crate::registry::MetadataLike>(&mut self, f: &DrawFrame<'_, '_, H>, ps: &plx_media::route::PlaybackSession, now: u32) {
+        let mut stops = std::mem::take(&mut self.mray.stops);
+        stops.clear();
+        if self.mray.model.visible() {
+            self.paint_mray(f, ps, now, &mut stops);
+        }
+        self.mray.stops = stops;
+    }
+
+    fn paint_mray<H: PlayerLike + crate::registry::MetadataLike>(
+        &self, f: &DrawFrame<'_, '_, H>, ps: &plx_media::route::PlaybackSession, now: u32, stops: &mut Vec<(u32, Rect)>,
+    ) {
+        let m = &self.mray.model;
         let measure = f.measure;
         let p = f.painter;
         let sid = plx_media::route::cur_sid(ps).raw();
-        let top = self.mray_hud_top(f.cx);
-        let m_alpha = |i: usize| m.motion.alpha(i);
+        let wanted = m.motion.wanted();
+        let alpha = |i: usize| m.motion.alpha(i);
+        let piece = |i: usize| p.alpha(m.motion.alpha(i)).translate(0.0, m.motion.rise(i));
+        let pressable = |i: usize| wanted & (1 << i) != 0;
 
         let faces = m.faces();
         let order = m.tag_order();
-        let loading = m.view() == View::Loading;
         let cast = m.cast();
-        let tags_view = m.view() == View::Tags;
 
         // ---- sizes of the fixed pieces
         let dock_label = cstr(&plx_platform::i18n::msg::mray_dock());
-        let dock_w = dock_width(measure, &dock_label, cast);
-        let cast_n = cast.len().min(model::CAST_VISIBLE);
-        let cast_w = (cast_n as f32 * model::CAST_STEP).max(dock_w);
-        let trivia = m.trivia_now();
-        let trivia_w = if loading { 560.0 } else { 760.0 };
-        let trivia_lines = trivia.map(|t| wrap2(measure, &t.text, trivia_w - 160.0));
-        let trivia_h = if loading { model::DOCK_H } else if trivia_lines.as_ref().is_some_and(|l| l.1.is_some()) { 104.0 } else { model::DOCK_H };
-        let hint = hint_layout(measure);
-        let z = model::layout_zones(top, model::Widths { dock: dock_w, cast: cast_w, trivia: trivia_w, trivia_h, hint: hint.width });
-
-        // ---- tag placement
-        let sizes: Vec<(Rect, (f32, f32))> = order
-            .iter()
-            .map(|&i| {
-                let fc = faces[i];
-                (model::face_rect(&fc.bbox), tag_size(measure, &fc.person))
-            })
-            .collect();
-        let cast_zone = if m.cast_open() { z.cast_row } else { z.dock };
-        let keep = [cast_zone, z.trivia, z.hint, z.hud];
-        let tags = if tags_view { model::place_tags(&sizes, &keep) } else { Vec::new() };
-
-        // ---- the dim around the focused face(s)
-        let t = m.focus_t(now);
-        let (prev, _) = m.focus_changed();
-        let face_of = |f: Focus| -> Option<Rect> {
-            let Focus::Tag(fi) = f else { return None };
-            let at = order.iter().position(|x| *x == fi)?;
-            Some(sizes[at].0)
+        let dock_w = if cast.is_empty() { 0.0 } else { dock_width(measure, &dock_label, cast) };
+        let cast_w = cast.len().min(model::CAST_VISIBLE) as f32 * model::CAST_STEP;
+        let trivia = m.trivia();
+        let lines = |i: usize| trivia.get(i).map(|t| wrap2(measure, &t.text, TRIVIA_W - 160.0));
+        let line = lines(m.trivia_index());
+        let fade = m.trivia_fade(now);
+        let old_line = fade.and_then(|(from, _)| lines(from));
+        let two = [&line, &old_line].iter().any(|l| l.as_ref().is_some_and(|l| l.1.is_some()));
+        let trivia_w = if line.is_some() { TRIVIA_W } else { 0.0 };
+        let trivia_h = if two { 104.0 } else { model::DOCK_H };
+        let note = (alpha(model::P_NOTE) > 0.0).then(|| {
+            let text = plx_platform::i18n::msg::mray_finding_c().to_string_lossy();
+            let line = measure.fit_line(&text, 520.0, theme::size::BODY, false);
+            let w = 28.0 + Spinner::inline_gutter() + measure.width(&line, theme::size::BODY, false) + 28.0;
+            (line, w)
+        });
+        let inside = m.holds_focus();
+        let meta = H::metadata(f.cx);
+        let chapters = plx_appkit::chapters_panel::has_chapters(meta);
+        let glyph = match m.focus {
+            Focus::Tag(_) | Focus::Cast(_) => m.focused_person().filter(|person| {
+                let rk = plx_media::route::cur_rk(ps);
+                let titles = [rk.as_str(), plx_media::route::cur_show_rk(ps)];
+                (self.model.mray_seerr && person.tmdb > 0) || own_credit(meta.current(), &titles, &person.name).is_some()
+            }).map(|_| plx_ui::icons::Icon::User),
+            Focus::Dock => Some(plx_ui::icons::Icon::Crowd),
+            Focus::Trivia => (trivia.len() > 1).then_some(plx_ui::icons::Icon::Bulb),
+            Focus::Transport => None,
         };
-        let appear = m_alpha(0);
-        if let Some(r) = face_of(m.focus) {
-            dim_around(p, r, model::DIM_MAX * t * appear);
-        }
-        if t < 1.0 {
-            if let Some(r) = face_of(prev) {
-                dim_around(p, r, model::DIM_MAX * (1.0 - t) * appear);
+        // from the transport the chip says how to get in, and only where that works
+        let hint_on = inside || (!self.hud.sections.any() && self.on_top_row(chapters) && m.can_enter());
+        let hint = hint_layout(measure, inside, glyph);
+        let caption = self.render.subtitle_bounds;
+        let z = model::layout_zones(
+            self.mray_hud_top(f.cx),
+            caption,
+            m.cast_open(),
+            model::Widths { dock: dock_w, cast: cast_w, trivia: trivia_w, trivia_h, note: note.as_ref().map_or(0.0, |n| n.1), hint: hint.width },
+        );
+
+        // ---- tags
+        if !faces.is_empty() {
+            let sizes: Vec<(Rect, (f32, f32))> = order
+                .iter()
+                .map(|&i| {
+                    let r = model::face_rect(&faces[i].bbox, m.picture());
+                    (model::visible_face(r).unwrap_or(r), tag_size(measure, &faces[i].person))
+                })
+                .collect();
+            let mut keep = vec![z.hint, z.below];
+            if !cast.is_empty() {
+                keep.push(if m.cast_open() { z.cast_row } else { z.dock });
+            }
+            if trivia_w > 0.0 {
+                keep.push(z.trivia);
+            }
+            if let Some(c) = caption {
+                keep.push(c.inset(-8.0));
+            }
+            let t = m.focus_t(now);
+            let prev = m.focus_changed().0;
+            for (n, tag) in model::place_tags(&sizes, &keep).iter().enumerate() {
+                let fi = order[n];
+                let focus = if m.focus == Focus::Tag(fi) { t } else if prev == Focus::Tag(fi) { 1.0 - t } else { 0.0 };
+                let slot = n.min(model::P_DOCK - 1);
+                draw_tag(piece(slot), measure, tag.rect, &faces[fi].person, sid, focus);
+                if pressable(slot) {
+                    stops.push((ELEM_BASE + fi as u32, tag.rect));
+                }
             }
         }
 
-        // ---- tags
-        for (n, tag) in tags.iter().enumerate() {
-            let fi = order[n];
-            let person = &faces[fi].person;
-            let focus = if m.focus == Focus::Tag(fi) { t } else if prev == Focus::Tag(fi) { 1.0 - t } else { 0.0 };
-            let q = p.alpha(m_alpha(n)).translate(0.0, m.motion.rise(n));
-            draw_tag(q, measure, tag.rect, person, sid, focus);
+        // ---- dock and cast row (crossfading), trivia, note
+        if alpha(model::P_DOCK) > 0.0 && !cast.is_empty() {
+            draw_dock(piece(model::P_DOCK), measure, z.dock, &dock_label, cast, sid, focus_amount(m, Focus::Dock, now));
+            if pressable(model::P_DOCK) {
+                stops.push((ELEM_DOCK, z.dock));
+            }
         }
-
-        // ---- dock or cast row, trivia / loading pill
-        let slot_dock = tags.len();
-        if tags_view && !m.cast_open() || loading {
-            let q = p.alpha(m_alpha(slot_dock)).translate(0.0, m.motion.rise(slot_dock));
-            let focus = focus_amount(m, Focus::Dock, now);
-            draw_dock(q, measure, z.dock, &dock_label, cast, sid, focus);
-        } else if m.view() != View::None && !cast.is_empty() && (m.cast_open() || m.view() == View::Cast) {
-            let q = p.alpha(m_alpha(slot_dock)).translate(0.0, m.motion.rise(slot_dock));
-            draw_cast_row(q, measure, z.cast_row, cast, sid, m, now);
+        if alpha(model::P_CAST) > 0.0 && !cast.is_empty() {
+            let shown = draw_cast_row(piece(model::P_CAST), measure, z.cast_row, cast, sid, m, now);
+            if pressable(model::P_CAST) {
+                stops.extend(shown.map(|(i, r)| (ELEM_CAST + i as u32, r)));
+            }
         }
-        let slot_pill = slot_dock + 1;
-        let q = p.alpha(m_alpha(slot_pill)).translate(0.0, m.motion.rise(slot_pill));
-        if loading {
-            draw_loading(q, measure, z.trivia, now);
-        } else if let (Some(t), Some((l1, l2))) = (trivia, trivia_lines) {
-            let focus = focus_amount(m, Focus::Trivia, now);
-            draw_trivia(q, measure, z.trivia, t, &l1, l2.as_deref(), m.trivia().len(), m.trivia_index(), focus);
+        if let (true, Some(line)) = (alpha(model::P_TRIVIA) > 0.0, line.as_ref()) {
+            let at = m.trivia_index();
+            let old = old_line.as_ref().zip(fade).map(|(l, (_, t))| (l, 1.0 - t));
+            draw_trivia(
+                piece(model::P_TRIVIA), z.trivia, trivia[at].source, (line, fade.map_or(1.0, |f| f.1)), old,
+                trivia.len(), at, focus_amount(m, Focus::Trivia, now),
+            );
+            if pressable(model::P_TRIVIA) {
+                stops.push((ELEM_TRIVIA, z.trivia));
+            }
+        }
+        if let Some((line, _)) = &note {
+            draw_note(piece(model::P_NOTE), z.note, line, now);
         }
 
         // ---- the key hint chip
-        let ha = m.hint_alpha(now);
-        if ha > 0.0 {
-            draw_hint(p.alpha(ha * m_alpha(7)), measure, z.hint, &hint);
+        let ha = m.hint_alpha(now) * alpha(model::P_HINT);
+        if ha > 0.0 && hint_on {
+            draw_hint(p.alpha(ha), measure, z.hint, &hint);
         }
     }
-}
-
-/// The title's own cast as the cast row's people, when the loaded page is the playing item (or,
-/// for an episode, its show): the
-/// actors with a headshot and something to open, in billing order, plus what opens each.
-fn own_cast(detail: Option<&plx_data::metadata::Detail>, titles: &[&str]) -> (Vec<Person>, Vec<OwnPerson>) {
-    let Some(d) = detail.filter(|d| titles.contains(&d.rk.as_str())) else { return (Vec::new(), Vec::new()) };
-    d.cast
-        .iter()
-        .filter(|c| !c.thumb.is_empty() && !c.tag.is_empty() && !c.person_key().is_empty())
-        .take(plx_plex::plex::mray::MAX_CAST)
-        .map(|c| {
-            let person = Person { tmdb: 0, name: c.tag.clone(), character: c.role.clone(), headshot: c.thumb.clone() };
-            let open = OwnPerson { sid: d.sid, key: c.person_key(), guid: c.tag_key.clone(), name: c.tag.clone(), thumb: c.thumb.clone() };
-            (person, open)
-        })
-        .unzip()
 }
 
 fn focus_amount(m: &Model, which: Focus, now: u32) -> f32 {
@@ -330,36 +512,64 @@ fn focus_amount(m: &Model, which: Focus, now: u32) -> f32 {
     if m.focus == which { t } else if m.focus_changed().0 == which { 1.0 - t } else { 0.0 }
 }
 
+/// Raised glass: focus lifts the piece's shadow and brightens it, with no outline.
 fn glass(p: Painter, r: Rect, rad: f32, focus: f32) {
     let boost = theme::GLASS_RIM_LIGHT[3] - theme::GLASS_RIM[3];
+    if focus > 0.0 {
+        p.focus_shadow_outside(r, rad, focus);
+    }
     p.rect_rimmed(r, rad, theme::TAB_TRACK_TOP, theme::TAB_TRACK_BOT, theme::GLASS_RIM, boost);
     if focus > 0.0 {
-        // brightness +0.18, no outline
         p.rrect(r, rad, rad, [1.0, 1.0, 1.0, 0.18 * focus]);
     }
 }
 
-/// The dim around a focused face: clear inside an ellipse about the face, darkening outward to
-/// `a` in feathered bands, then flat to the screen edge.
+const SPOT_PX: usize = 128;
+/// The clear middle of the spotlight, as a share of its radius.
+const SPOT_CLEAR: f32 = 0.25;
+static SPOT_TEX: AtomicU32 = AtomicU32::new(0);
+
+/// A white radial ramp, clear in the middle and opaque from the inscribed circle outward.
+fn spot_tex() -> c_uint {
+    let cached = SPOT_TEX.load(Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let mut px = vec![255u8; SPOT_PX * SPOT_PX * 4];
+    let mid = (SPOT_PX - 1) as f32 * 0.5;
+    for y in 0..SPOT_PX {
+        for x in 0..SPOT_PX {
+            let (dx, dy) = (x as f32 - mid, y as f32 - mid);
+            let d = (dx * dx + dy * dy).sqrt() / mid;
+            let t = ((d - SPOT_CLEAR) / (1.0 - SPOT_CLEAR)).clamp(0.0, 1.0);
+            px[(y * SPOT_PX + x) * 4 + 3] = (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8;
+        }
+    }
+    let tex = plx_gfx::gfx::upload_rgba(0, SPOT_PX as c_int, SPOT_PX as c_int, px.as_ptr());
+    SPOT_TEX.store(tex, Relaxed);
+    tex
+}
+
+/// The dim around a focused face: one smooth falloff from clear over the face to `a`, then flat to
+/// the screen edge.
 fn dim_around(p: Painter, face: Rect, a: f32) {
     if a <= 0.004 {
         return;
     }
-    const BANDS: usize = 8;
-    let (ex, ey) = (face.w * 0.9 + 60.0, face.h * 0.75 + 60.0);
-    let base = Rect::new(face.cx() - ex, face.cy() - ey, ex * 2.0, ey * 2.0);
-    let step = 36.0;
-    let col = |k: usize| [BLACK[0], BLACK[1], BLACK[2], a * (k as f32 + 1.0) / BANDS as f32];
-    for k in 0..BANDS {
-        let outer = base.inset(-(k as f32 + 1.0) * step);
-        p.rring(outer, outer.w.min(outer.h) * 0.5, step, col(k));
-    }
-    let edge = base.inset(-(BANDS as f32) * step);
-    let full = [BLACK[0], BLACK[1], BLACK[2], a];
-    p.rrect(Rect::new(0.0, 0.0, SCR_W, edge.y.max(0.0)), 0.0, 0.0, full);
-    p.rrect(Rect::new(0.0, edge.y + edge.h, SCR_W, (SCR_H - edge.y - edge.h).max(0.0)), 0.0, 0.0, full);
-    p.rrect(Rect::new(0.0, edge.y, edge.x.max(0.0), edge.h), 0.0, 0.0, full);
-    p.rrect(Rect::new(edge.x + edge.w, edge.y, (SCR_W - edge.x - edge.w).max(0.0), edge.h), 0.0, 0.0, full);
+    let (rx, ry) = (face.w * 1.5 + 220.0, face.h * 1.2 + 220.0);
+    let q = Rect::new((face.cx() - rx).round(), (face.cy() - ry).round(), (rx * 2.0).round(), (ry * 2.0).round());
+    let ink = [0.0, 0.0, 0.0, a];
+    p.tex(spot_tex(), q, 0.0, ink);
+    let flat = |r: Rect| {
+        if r.w > 0.0 && r.h > 0.0 {
+            p.rrect(r, 0.0, 0.0, ink);
+        }
+    };
+    let (top, bottom) = (q.y.max(0.0), (q.y + q.h).min(SCR_H));
+    flat(Rect::new(0.0, 0.0, SCR_W, top));
+    flat(Rect::new(0.0, bottom, SCR_W, SCR_H - bottom));
+    flat(Rect::new(0.0, top, q.x.max(0.0), bottom - top));
+    flat(Rect::new(q.x + q.w, top, SCR_W - q.x - q.w, bottom - top));
 }
 
 fn headshot(p: Painter, r: Rect, sid: u16, person: &Person) {
@@ -369,11 +579,12 @@ fn headshot(p: Painter, r: Rect, sid: u16, person: &Person) {
 fn tag_size(m: &dyn Measure, person: &Person) -> (f32, f32) {
     let name = m.width_str(&person.name, theme::size::BODY, true);
     let role = m.width_str(&person.character, theme::size::CAPTION, false);
-    (PAD + AVATAR + 14.0 + name.max(role).min(300.0) + 24.0, model::TAG_H)
+    (PAD + AVATAR + 14.0 + name.max(role).min(360.0) + 24.0, model::TAG_H)
 }
 
 fn draw_tag(p: Painter, m: &dyn Measure, r: Rect, person: &Person, sid: u16, focus: f32) {
-    let r = r.scaled(1.0 + 0.04 * focus).translate_y(-model::FOCUS_LIFT * focus);
+    let s = 1.0 + 0.04 * focus;
+    let r = Rect { y: r.y - model::FOCUS_LIFT * focus, ..r }.scaled(s);
     glass(p, r, r.h * 0.5, focus);
     let av = Rect::new(r.x + PAD, r.cy() - AVATAR * 0.5, AVATAR, AVATAR);
     headshot(p, av, sid, person);
@@ -385,7 +596,9 @@ fn draw_tag(p: Painter, m: &dyn Measure, r: Rect, person: &Person, sid: u16, foc
     p.text(name.as_ptr(), tx, ny, theme::size::BODY, theme::TEXT_PRIMARY, 0, 1);
     if has_role {
         let role = m.fit_line(&person.character, budget, theme::size::CAPTION, false);
-        p.text(role.as_ptr(), tx, r.cy() + 4.0, theme::size::CAPTION, theme::TEXT_SECONDARY, 0, 0);
+        // the brighter glass of a focused tag needs the brighter ink
+        let ink = std::array::from_fn(|i| theme::TEXT_SECONDARY[i] + (theme::TEXT_PRIMARY[i] - theme::TEXT_SECONDARY[i]) * focus);
+        p.text(role.as_ptr(), tx, r.cy() + 4.0, theme::size::CAPTION, ink, 0, 0);
     }
 }
 
@@ -398,10 +611,10 @@ fn dock_width(m: &dyn Measure, label: &CString, cast: &[Person]) -> f32 {
 }
 
 fn draw_dock(p: Painter, m: &dyn Measure, r: Rect, label: &CString, cast: &[Person], sid: u16, focus: f32) {
-    let r = r.scaled(1.0 + 0.04 * focus).translate_y(-model::FOCUS_LIFT * focus);
+    let r = Rect { y: r.y - model::FOCUS_LIFT * focus, ..r }.scaled(1.0 + 0.04 * focus);
     glass(p, r, r.h * 0.5, focus);
     let mut x = r.x + 20.0;
-    plx_ui::icons::draw(p, plx_ui::icons::Icon::Crowd, Rect::new(x, r.cy() - 14.0, 28.0, 28.0), theme::TEXT_SECONDARY);
+    plx_ui::icons::draw(p, plx_ui::icons::Icon::Crowd, Rect::new(x, r.cy() - 14.0, 28.0, 28.0), theme::TEXT_PRIMARY);
     x += 28.0 + 12.0;
     p.text(label.as_ptr(), x, plx_gfx::text::text_vcenter_y(theme::size::BODY, 1, r.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 1);
     let lw = m.width(label, theme::size::BODY, true);
@@ -413,49 +626,61 @@ fn draw_dock(p: Painter, m: &dyn Measure, r: Rect, label: &CString, cast: &[Pers
     if more > 0 {
         let s = cstr(&format!("+{more}"));
         let ex = sx + 36.0 + 22.0 * (cast.len().min(3).saturating_sub(1)) as f32 + 12.0;
-        p.text(s.as_ptr(), ex, plx_gfx::text::text_vcenter_y(theme::size::CAPTION, 0, r.cy()), theme::size::CAPTION, theme::TEXT_SECONDARY, 0, 0);
+        let ink = if focus > 0.0 { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY };
+        p.text(s.as_ptr(), ex, plx_gfx::text::text_vcenter_y(theme::size::CAPTION, 0, r.cy()), theme::size::CAPTION, ink, 0, 0);
     }
 }
 
-fn draw_cast_row(p: Painter, m: &dyn Measure, r: Rect, cast: &[Person], sid: u16, model_: &Model, now: u32) {
-    let y = r.y + 40.0 + (model::DOCK_H - model::CAST_R) * 0.5;
-    let t = model_.focus_t(now);
-    let prev = model_.focus_changed().0;
-    let first = model::cast_first(if let Focus::Cast(i) = model_.focus { i } else { 0 });
-    for (i, person) in cast.iter().enumerate().skip(first).take(model::CAST_VISIBLE) {
-        let f = if model_.focus == Focus::Cast(i) { t } else if prev == Focus::Cast(i) { 1.0 - t } else { 0.0 };
-        let base = Rect::new(r.x + (i - first) as f32 * model::CAST_STEP, y, model::CAST_R, model::CAST_R);
-        let rr = base.scaled(1.0 + 0.12 * f).translate_y(-model::FOCUS_LIFT * f);
-        headshot(p, rr, sid, person);
+/// The open cast row; the focused circle stands out and is named above. Returns the circles drawn.
+fn draw_cast_row<'a>(
+    p: Painter, m: &dyn Measure, r: Rect, cast: &'a [Person], sid: u16, model_: &Model, now: u32,
+) -> impl Iterator<Item = (usize, Rect)> + 'a {
+    let y = r.y + model::CAST_LABEL_H + model::CAST_LABEL_GAP + (model::DOCK_H - model::CAST_R) * 0.5;
+    let first = model::cast_first(model_.cast_at());
+    let base = move |i: usize| Rect::new(r.x + (i - first) as f32 * model::CAST_STEP, y, model::CAST_R, model::CAST_R);
+    let shown = first..cast.len().min(first + model::CAST_VISIBLE);
+    let amount = |i: usize| focus_amount(model_, Focus::Cast(i), now);
+    // how far the row as a whole holds focus
+    let row = shown.clone().map(amount).sum::<f32>().min(1.0);
+    for i in shown.clone() {
+        let f = amount(i);
+        let rr = Rect { y: y - CIRCLE_LIFT * f, ..base(i) }.scaled(1.0 + CIRCLE_GROW * f);
+        let q = p.alpha(1.0 - CIRCLE_REST_DIM * (row - f).max(0.0));
         if f > 0.0 {
-            p.rrect(rr, rr.w * 0.5, rr.w * 0.5, [1.0, 1.0, 1.0, 0.18 * f]);
+            q.focus_shadow(rr, rr.w * 0.5, f);
+        }
+        headshot(q, rr, sid, &cast[i]);
+        if f > 0.0 {
+            q.rrect(rr, rr.w * 0.5, rr.w * 0.5, [1.0, 1.0, 1.0, 0.12 * f]);
         }
     }
     if let Focus::Cast(i) = model_.focus {
         if let Some(person) = cast.get(i) {
             let line = if person.character.is_empty() { person.name.clone() } else { format!("{} · {}", person.name, person.character) };
             let s = m.fit_line(&line, 900.0, theme::size::BODY, true);
-            let lw = m.width(&s, theme::size::BODY, true);
-            let pill = Rect::new(r.x, r.y - 6.0, lw + 40.0, 48.0);
-            glass(p, pill, pill.h * 0.5, 0.0);
-            p.text(s.as_ptr(), pill.x + 20.0, plx_gfx::text::text_vcenter_y(theme::size::BODY, 1, pill.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 1);
+            let w = m.width(&s, theme::size::BODY, true) + 40.0;
+            let x = (base(i).cx() - w * 0.5).clamp(MARGIN_X, SCR_W - MARGIN_X - w);
+            let pill = Rect::new(x, r.y, w, model::CAST_LABEL_H);
+            let q = p.alpha(model_.focus_t(now));
+            glass(q, pill, pill.h * 0.5, 0.0);
+            q.text(s.as_ptr(), pill.x + 20.0, plx_gfx::text::text_vcenter_y(theme::size::BODY, 1, pill.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 1);
         }
     }
+    shown.map(move |i| (i, base(i)))
 }
 
-fn draw_loading(p: Painter, m: &dyn Measure, r: Rect, now: u32) {
+fn draw_note(p: Painter, r: Rect, line: &std::ffi::CStr, now: u32) {
     glass(p, r, r.h * 0.5, 0.0);
-    let s = plx_platform::i18n::msg::mray_finding_c();
-    let budget = r.w - 40.0 - Spinner::inline_gutter() - 20.0;
-    let line = m.fit_line(&s.to_string_lossy(), budget, theme::size::BODY, false);
     let x = r.x + 28.0;
     // placeholder-exempt: an inline busy NOTE beside one line of pill text, not a content stand-in
     Spinner::leading(x, r.cy()).phase(now).tint(theme::TEXT_SECONDARY).draw(&Env::inert(), p);
     p.text(line.as_ptr(), x + Spinner::inline_gutter(), plx_gfx::text::text_vcenter_y(theme::size::BODY, 0, r.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 0);
 }
 
+type Lines = (std::rc::Rc<std::ffi::CStr>, Option<std::rc::Rc<std::ffi::CStr>>);
+
 /// Two lines at most: the second is cut with an ellipsis.
-fn wrap2(m: &dyn Measure, text: &str, budget: f32) -> (std::rc::Rc<std::ffi::CStr>, Option<std::rc::Rc<std::ffi::CStr>>) {
+fn wrap2(m: &dyn Measure, text: &str, budget: f32) -> Lines {
     let size = theme::size::CAPTION;
     let mut first = String::new();
     let mut rest = text;
@@ -472,30 +697,33 @@ fn wrap2(m: &dyn Measure, text: &str, budget: f32) -> (std::rc::Rc<std::ffi::CSt
     (l1, l2)
 }
 
+/// The trivia pill; `old` is the line fading out under the one fading in.
 #[allow(clippy::too_many_arguments)]
 fn draw_trivia(
-    p: Painter, _m: &dyn Measure, r: Rect, t: &plx_plex::plex::mray::Trivia,
-    l1: &std::ffi::CStr, l2: Option<&std::ffi::CStr>, n: usize, at: usize, focus: f32,
+    p: Painter, r: Rect, source: Source, line: (&Lines, f32), old: Option<(&Lines, f32)>, n: usize, at: usize, focus: f32,
 ) {
-    let r = r.scaled(1.0 + 0.04 * focus).translate_y(-model::FOCUS_LIFT * focus);
+    let r = Rect { y: r.y - model::FOCUS_LIFT * focus, ..r }.scaled(1.0 + 0.04 * focus);
     glass(p, r, 36.0_f32.min(r.h * 0.5), focus);
     let bulb = Rect::new(r.x + 24.0, r.cy() - 14.0, 28.0, 28.0);
-    plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, theme::TEXT_SECONDARY);
+    plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, theme::TEXT_PRIMARY);
     let x = bulb.x + 28.0 + 18.0;
     let sz = theme::size::CAPTION;
-    match l2 {
-        Some(l2) => {
-            p.text(l1.as_ptr(), x, r.cy() - 28.0, sz, theme::TEXT_PRIMARY, 0, 0);
-            p.text(l2.as_ptr(), x, r.cy() + 2.0, sz, theme::TEXT_PRIMARY, 0, 0);
-        }
-        None => {
-            p.text(l1.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 0, r.cy()), sz, theme::TEXT_PRIMARY, 0, 0);
+    for ((l1, l2), alpha) in [Some(line), old].into_iter().flatten() {
+        let q = p.alpha(alpha);
+        match l2 {
+            Some(l2) => {
+                q.text(l1.as_ptr(), x, r.cy() - 28.0, sz, theme::TEXT_PRIMARY, 0, 0);
+                q.text(l2.as_ptr(), x, r.cy() + 2.0, sz, theme::TEXT_PRIMARY, 0, 0);
+            }
+            None => {
+                q.text(l1.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 0, r.cy()), sz, theme::TEXT_PRIMARY, 0, 0);
+            }
         }
     }
     // source badge, then the pager dots
     let b = Rect::new(r.x + r.w - 24.0 - 32.0, r.cy() - 16.0, 32.0, 32.0);
     p.rring(b, 16.0, 1.5, theme::TEXT_SECONDARY);
-    let letter = match t.source {
+    let letter = match source {
         Source::Wikipedia => plx_platform::i18n::msg::mray_badge_wikipedia_c(),
         Source::Fandom => plx_platform::i18n::msg::mray_badge_fandom_c(),
     };
@@ -512,16 +740,24 @@ fn draw_trivia(
 struct HintLayout {
     width: f32,
     word: CString,
+    /// Focus is in M-Ray: move, OK, Back. Else: Up leads to a person.
+    inside: bool,
+    /// What OK does on the focused piece; `None` where it does nothing.
+    ok: Option<plx_ui::icons::Icon>,
 }
 
-/// Glyph steps of the hint: move, then OK to a person, then Back to hide. No words, as the house style asks.
 const HINT_GLYPH: f32 = 32.0;
+/// One "key > result" pair, and the air after it.
+const HINT_PAIR: f32 = 2.0 * HINT_GLYPH + 18.0;
+const HINT_SEP: f32 = 26.0;
 
-fn hint_layout(m: &dyn Measure) -> HintLayout {
+/// The hint is glyphs only, no words, as the house style asks.
+fn hint_layout(m: &dyn Measure, inside: bool, ok: Option<plx_ui::icons::Icon>) -> HintLayout {
     let word = cstr("M-Ray");
-    let sz = theme::size::CAPTION;
-    let width = 24.0 + m.width(&word, sz, true) + 24.0 + HINT_GLYPH + 26.0 + 2.0 * (HINT_GLYPH + 18.0 + HINT_GLYPH) + 26.0 + 24.0;
-    HintLayout { width, word }
+    let pairs = if inside { 1.0 + f32::from(ok.is_some()) } else { 1.0 };
+    let dpad = if inside { HINT_GLYPH + HINT_SEP } else { 0.0 };
+    let width = 24.0 + m.width(&word, theme::size::CAPTION, true) + 24.0 + dpad + pairs * HINT_PAIR + (pairs - 1.0) * HINT_SEP + 24.0;
+    HintLayout { width, word, inside, ok }
 }
 
 fn draw_hint(p: Painter, m: &dyn Measure, r: Rect, h: &HintLayout) {
@@ -533,13 +769,18 @@ fn draw_hint(p: Painter, m: &dyn Measure, r: Rect, h: &HintLayout) {
     p.text(h.word.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 1, cy), sz, theme::TEXT_PRIMARY, 0, 1);
     x += m.width(&h.word, sz, true) + 24.0;
     let g = |x: f32| Rect::new(x, cy - HINT_GLYPH * 0.5, HINT_GLYPH, HINT_GLYPH);
-    draw(p, Icon::Dpad, g(x), theme::TEXT_PRIMARY);
-    x += HINT_GLYPH + 26.0;
-    for (from, to) in [(Icon::Select, Icon::User), (Icon::Undo, Icon::EyeSlash)] {
+    let pairs = if h.inside {
+        draw(p, Icon::Dpad, g(x), theme::TEXT_PRIMARY);
+        x += HINT_GLYPH + HINT_SEP;
+        [h.ok.map(|to| (Icon::Select, to)), Some((Icon::Undo, Icon::EyeSlash))]
+    } else {
+        [Some((Icon::ChevronUp, Icon::User)), None]
+    };
+    for (from, to) in pairs.into_iter().flatten() {
         draw(p, from, g(x), theme::TEXT_PRIMARY);
         draw(p, Icon::Chevron, Rect::new(x + HINT_GLYPH + 2.0, cy - 9.0, 18.0, 18.0), theme::TEXT_SECONDARY);
         draw(p, to, g(x + HINT_GLYPH + 18.0), theme::TEXT_PRIMARY);
-        x += 2.0 * HINT_GLYPH + 18.0 + 26.0;
+        x += HINT_PAIR + HINT_SEP;
     }
 }
 
@@ -586,37 +827,66 @@ mod tests {
             trivia: vec![],
         }
     }
-    /// A page whose layer shows `s`, as it would after the pause delay and the service's reply.
+    /// A page whose layer shows `s`, as it would a second into the pause.
     fn shown(s: Scene) -> PlayerScreen {
         let mut page = PlayerScreen::new(EntryId(1), plx_appkit::player_hud::loaded::classic_for_test());
         page.model.mray_on = true;
-        let at = |now| Input { now, on: true, paused: true, shown: true, rk: "7", position_ms: 5_000 };
+        let at = |now| Input { now, on: true, paused: true, shown: true, rk: "7", position_ms: 5_000, picture: Rect::new(0.0, 0.0, SCR_W, SCR_H) };
         page.mray.model.tick(at(0));
-        assert!(page.mray.model.tick(at(model::DELAY_MS)).is_some());
-        page.mray.model.deliver("7", 5_000, Ok(s), model::DELAY_MS + 10);
+        assert!(page.mray.model.tick(at(model::DEBOUNCE_MS)).is_some());
+        page.mray.model.deliver("7", 5_000, Ok(s), model::DEBOUNCE_MS + 10);
+        page.mray.model.tick(at(model::SHOW_MS));
+        page.hud.nav.focus = page.travel_order(false).top().expect("a transport");
         page
     }
+    fn apps(out: Vec<plx_machine::machine::Stamped<TestHost>>) -> Vec<AppFx> {
+        out.into_iter().filter_map(|e| match e.fx { Fx::App(a) => Some(a), _ => None }).collect()
+    }
     fn press(page: &mut PlayerScreen, key: consts::Key, now: u32) -> (Option<Handled>, Vec<AppFx>) {
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        let meta = STORE.with(|c| unsafe { &mut *c.get() }.view());
         let mut out = Vec::new();
         let mut present = plx_machine::present::Present::new();
-        let r = page.mray_key(key, Edge::Down, now, false, &mut Effects::<TestHost>::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present));
-        (r, out.into_iter().filter_map(|e| match e.fx { Fx::App(a) => Some(a), _ => None }).collect())
+        let r = page.mray_key(&ps, key, Edge::Down, now, meta, &mut Effects::<TestHost>::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present));
+        (r, apps(out))
     }
 
     #[test]
     fn the_titles_own_cast_keeps_billing_order_and_drops_people_without_a_headshot_or_an_id() {
-        let cast = |tag: &str, thumb: &str, id: i64| plx_data::metadata::Cast { tag: tag.into(), role: format!("as {tag}"), thumb: thumb.into(), id, tag_key: String::new() };
-        let d = plx_data::metadata::Detail {
-            rk: "7".into(),
-            cast: vec![cast("A", "/a.jpg", 1), cast("B", "", 2), cast("C", "/c.jpg", 0), cast("D", "/d.jpg", 4)],
-            ..Default::default()
-        };
-        let (people, open) = own_cast(Some(&d), &["7"]);
+        let d = detail(vec![cast("A", "/a.jpg", 1), cast("B", "", 2), cast("C", "/c.jpg", 0), cast("D", "/d.jpg", 4)]);
+        let people = own_cast(Some(&d), &["7"]);
         assert_eq!(people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["A", "D"]);
-        assert_eq!(open.iter().map(|o| o.key.as_str()).collect::<Vec<_>>(), ["1", "4"]);
-        assert!(own_cast(Some(&d), &["8", ""]).0.is_empty(), "another title's page is not this title's cast");
-        assert!(own_cast(None, &["7"]).0.is_empty());
-        assert_eq!(own_cast(Some(&d), &["9", "7"]).0.len(), 2, "an episode falls back on its show's cast");
+        assert!(own_cast(Some(&d), &["8", ""]).is_empty(), "another title's page is not this title's cast");
+        assert!(own_cast(None, &["7"]).is_empty());
+        assert_eq!(own_cast(Some(&d), &["9", "7"]).len(), 2, "an episode falls back on its show's cast");
+    }
+
+    fn cast(tag: &str, thumb: &str, id: i64) -> Cast {
+        Cast { tag: tag.into(), role: format!("as {tag}"), thumb: thumb.into(), id, tag_key: String::new() }
+    }
+    fn detail(cast: Vec<Cast>) -> Detail {
+        Detail { rk: "7".into(), cast, ..Default::default() }
+    }
+
+    #[test]
+    fn without_seerr_a_person_opens_plexs_page_or_nothing() {
+        let d = detail(vec![cast("P10", "/a.jpg", 1)]);
+        let p = person(10);
+        assert!(matches!(person_page(&p, true, Some(&d), &["7"]), Some(ContentArg::RequestPerson { tmdb: 10 })));
+        assert!(matches!(person_page(&p, false, Some(&d), &["7"]), Some(ContentArg::Person { .. })));
+        assert!(person_page(&person(11), false, Some(&d), &["7"]).is_none());
+        assert!(person_page(&p, false, None, &["7"]).is_none());
+    }
+
+    #[test]
+    fn a_title_is_prepared_once_a_few_seconds_in() {
+        let mut p = Prepare::default();
+        assert!(!p.due("1", 0));
+        assert!(!p.due("1", PREPARE_AFTER_MS - 1));
+        assert!(p.due("1", PREPARE_AFTER_MS));
+        assert!(!p.due("1", 60_000));
+        assert!(!p.due("2", 61_000));
+        assert!(p.due("2", 61_000 + PREPARE_AFTER_MS));
     }
 
     #[test]
@@ -639,10 +909,13 @@ mod tests {
     }
 
     #[test]
-    fn ok_on_a_tag_opens_that_persons_page_and_focus_stays_for_the_return() {
+    fn ok_resumes_until_up_enters_and_then_opens_the_person() {
         let mut page = shown(scene(2, 4));
+        page.model.mray_seerr = true;
+        assert_eq!(press(&mut page, consts::Key::Ok, 2000).0, None, "OK is the player's");
+        assert_eq!(press(&mut page, consts::Key::Up, 2000).0, Some(Handled::Yes));
         let focus = page.mray.model.focus;
-        let (r, fx) = press(&mut page, consts::Key::Ok, 2000);
+        let (r, fx) = press(&mut page, consts::Key::Ok, 2100);
         assert_eq!(r, Some(Handled::Yes));
         assert!(matches!(fx.as_slice(), [AppFx::Content(ContentReq::Present(ContentArg::RequestPerson { tmdb: 10 | 11 }))]));
         // the page underneath is untouched, so Back from the person page lands on the same tag
@@ -651,8 +924,31 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_piece_is_that_pieces_press() {
+        let mut page = shown(scene(2, 4));
+        page.model.mray_seerr = true;
+        let ps = plx_media::route::PlaybackSession::IDLE;
+        let meta = STORE.with(|c| unsafe { &mut *c.get() }.view());
+        let mut out = Vec::new();
+        let mut present = plx_machine::present::Present::new();
+        let mut fx = Effects::<TestHost>::new(&mut out, MachineId::Instance(InstanceId(1)), &mut present);
+        page.mray_click(&ps, ELEM_BASE + 1, 2000, meta, &mut fx);
+        page.mray_click(&ps, ELEM_DOCK, 2100, meta, &mut fx);
+        assert!(page.mray.model.cast_open());
+        page.mray_click(&ps, ELEM_CAST + 2, 2200, meta, &mut fx);
+        assert!(matches!(
+            apps(out).as_slice(),
+            [
+                AppFx::Content(ContentReq::Present(ContentArg::RequestPerson { tmdb: 11 })),
+                AppFx::Content(ContentReq::Present(ContentArg::RequestPerson { tmdb: 102 }))
+            ]
+        ));
+    }
+
+    #[test]
     fn down_hands_focus_to_the_transport() {
         let mut page = shown(scene(1, 4));
+        press(&mut page, consts::Key::Up, 2000);
         press(&mut page, consts::Key::Down, 2000);
         let (_, fx) = press(&mut page, consts::Key::Down, 2010);
         assert!(fx.is_empty());
@@ -661,11 +957,14 @@ mod tests {
     }
 
     #[test]
-    fn back_hides_once_then_belongs_to_the_player() {
+    fn back_from_inside_hides_it_and_focuses_the_progress_bar() {
         let mut page = shown(scene(1, 4));
-        assert_eq!(press(&mut page, consts::Key::Back, 2000).0, Some(Handled::Yes));
+        assert_eq!(press(&mut page, consts::Key::Back, 2000).0, None, "from the transport Back is the player's");
+        press(&mut page, consts::Key::Up, 2000);
+        assert_eq!(press(&mut page, consts::Key::Back, 2100).0, Some(Handled::Yes));
         assert!(page.mray.model.is_hidden());
-        assert_eq!(press(&mut page, consts::Key::Back, 2100).0, None);
+        assert_eq!(page.hud.nav.focus, GROUP_SCRUB);
+        assert_eq!(press(&mut page, consts::Key::Back, 2200).0, None);
     }
 
     #[test]

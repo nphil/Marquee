@@ -2388,6 +2388,15 @@ fn sidecar_delta_ns(ps: &crate::route::PlaybackSession) -> Option<i64> {
     subside::exact_delta_ns()
 }
 
+/// **The film's own time of the frame at playhead `playhead_ns`.** A remux started at an offset
+/// begins on a keyframe at or before the requested second while the playhead counts from that
+/// second, so it runs ahead of the picture by up to a keyframe interval; the side reader's measured
+/// delta ([`subside::exact_delta_ns`], published by an embedded track's run and a sidecar's alike)
+/// corrects it. Unmeasured, or on a direct play, the playhead is returned as it is.
+pub fn film_time_ns(playhead_ns: i64) -> i64 {
+    playhead_ns.saturating_add(subside::exact_delta_ns().unwrap_or(0))
+}
+
 /// The oldest cue end a store must still hold: the LATEST delay ([`SUBTITLE_OFFSET_LATEST_MS`])
 /// plus two seconds behind the playhead, whatever the offset is NOW. A positive offset makes the
 /// subtitle clock trail the playhead, and the demuxer never republishes a cue it has read, so a

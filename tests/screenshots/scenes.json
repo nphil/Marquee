@@ -150,7 +150,7 @@
   "review_scenes": [
     {
       "name": "mray-cast",
-      "state": "The pause screen with M-Ray on after OK on the Cast dock: the cast row open under the tags.",
+      "state": "The pause screen with M-Ray on after Up, Down and OK: the cast row open from the Cast dock, under the tags.",
       "mray_link": true,
       "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020", "mraykeys": ""},
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
@@ -159,12 +159,21 @@
     },
     {
       "name": "mray-tags",
-      "state": "The pause screen with M-Ray on: name tags beside the three faces of the frame, the Cast dock bottom-left and a trivia pill bottom-right.",
+      "state": "The pause screen with M-Ray on, focus still on the transport: name tags beside the three faces of the frame, the Cast dock bottom-left and a trivia pill bottom-right.",
       "mray_link": true,
       "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020"},
       "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
       "expect_http": [{"path": "/v1/scene"}],
       "outputs": [{"file": "mray-tags.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "mray-focus",
+      "state": "The pause screen with M-Ray on after Up: the largest face's tag focused, the picture dimmed around that face.",
+      "mray_link": true,
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "autopause": "at=446020", "mraykeys": "up"},
+      "expect": ["simvideo: first picture decoded", "autopause: Pause accepted"],
+      "expect_http": [{"path": "/v1/scene"}],
+      "outputs": [{"file": "mray-focus.jpg", "size": "1920x1080"}]
     },
     {
       "name": "mray-loading",

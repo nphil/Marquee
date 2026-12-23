@@ -87,6 +87,8 @@ pub struct HudModel {
     /// M-Ray is switched on and linked, read only while paused (`app/run.rs::hud_model`). The screen
     /// asks for no scene and draws nothing of it while this is false.
     pub mray_on: bool,
+    /// Seerr is set up, read with `mray_on`: a person M-Ray names opens the Requests person page.
+    pub mray_seerr: bool,
     /// Reduced motion was asked for (`PLX_REDUCED_MOTION`): M-Ray fades in opacity only, 120 ms at most.
     pub reduced_motion: bool,
 }
@@ -130,6 +132,7 @@ impl Default for HudModel {
             seek_stills: plx_media::seekprev::Feed::default(),
             take_still: no_still,
             mray_on: false,
+            mray_seerr: false,
             reduced_motion: false,
         }
     }

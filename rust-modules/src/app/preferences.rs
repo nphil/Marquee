@@ -189,6 +189,16 @@ pub(super) fn execute(command: PreferenceCmd) {
                 plx_machine::idle::invalidate();
             });
         }
+        PreferenceCmd::MrayPrepare { item } => {
+            let link = plx_plex::plex::session::peek().mray();
+            if !link.is_ready() {
+                return;
+            }
+            let _ = plx_base::task::spawn_small("mray-prepare", move || {
+                // an older service has no such route; the pause asks either way
+                let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).prepare(&item);
+            });
+        }
         PreferenceCmd::FinishCleanup => super::delete_media::finish_cleanup(),
         PreferenceCmd::SpeechDockOrigin { origin, reply } => {
             let Ok(origin) = plx_media::player::speechdock_settings::normalize_origin(&origin) else {

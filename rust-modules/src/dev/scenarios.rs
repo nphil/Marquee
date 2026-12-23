@@ -1664,12 +1664,25 @@ fn autopause_arm(app: &mut App, fr: &mut Frame) {
             }
         }
     }
-    // Down then OK on the paused screen, once M-Ray has had time to draw its tags: the cast row opened from the dock.
+    // `mraykeys`: keys on the paused screen, once M-Ray has had time to draw. The trigger lists them
+    // (`up,down,ok`); empty is that walk, which opens the cast row from the dock.
     if let Some((due, step)) = app.scenarios.mray_keys {
         if script_step_due(fr.now, due, 0) {
-            let key = if step < 2 { Key::Down } else { Key::Ok };
-            app.inputs.push(crate::app::bridge::script_key(key, Tick { ms: fr.now, dt_us: 0 })[usize::from(step % 2)].clone());
-            app.scenarios.mray_keys = (step < 3).then(|| (fr.now.wrapping_add(if step == 1 { 500 } else { 150 }), step + 1));
+            let script = plx_base::devtrig::read("mraykeys").unwrap_or_default();
+            let script = if script.trim().is_empty() { "up,down,ok" } else { script.trim() };
+            let key = script.split(',').nth(usize::from(step / 2)).and_then(|name| match name.trim() {
+                "up" => Some(Key::Up),
+                "down" => Some(Key::Down),
+                "left" => Some(Key::Left),
+                "right" => Some(Key::Right),
+                "ok" => Some(Key::Ok),
+                "back" => Some(Key::Back),
+                _ => None,
+            });
+            app.scenarios.mray_keys = key.map(|key| {
+                app.inputs.push(crate::app::bridge::script_key(key, Tick { ms: fr.now, dt_us: 0 })[usize::from(step % 2)].clone());
+                (fr.now.wrapping_add(if step % 2 == 0 { 150 } else { 500 }), step + 1)
+            });
         }
     }
     if let Some(resume_at) = app.scenarios.pause_resume_at {

@@ -36,6 +36,7 @@ class MrayFixture:
         self.enabled = True
         self.mode = "ok"  # "faces": no faces; "loading": never ready; "down": 503
         self.asked = set()
+        self.scene = None  # a service answer to give instead of the demo's (tools/mray_real.py)
         self.calls = []  # (path, query) of every call, for the harness
 
     headshots = []  # people thumb paths on the demo PMS, set by mock_pms before each call
@@ -66,9 +67,17 @@ class MrayFixture:
         if p in ("/v1/enable", "/v1/disable") and method == "POST":
             self.enabled = p == "/v1/enable"
             return _json(self.status())
+        if p == "/v1/prepare" and method == "POST":
+            return _json({"status": "ok"})
         if p != "/v1/scene":
             return None
         host = headers.get("Host", "127.0.0.1")
+        if self.scene is not None and self.mode == "ok":
+            answer = json.loads(json.dumps(self.scene))
+            for person in answer.get("faces", []) + answer.get("cast", []):
+                if person["headshot_url"].startswith("/"):
+                    person["headshot_url"] = f"http://{host}{person['headshot_url']}"
+            return _json(answer)
         if not self.enabled or q.get("item") != self.item:
             return _json({"item": q.get("item"), "status": "unavailable", "reason": "disabled" if not self.enabled else "unknown_item"})
         key = (q.get("item"), int(q.get("t", "0")) // BUCKET_MS)

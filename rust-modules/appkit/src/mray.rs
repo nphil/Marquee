@@ -2,39 +2,45 @@
 //! drawing and no IO (the player screen owns both). The plugin is off by default; while it is, the
 //! player never builds a [`Model`] input with `on` set, and nothing here runs.
 //!
-//! * **When**: [`Model::tick`] asks for the scene once the film has been paused for [`DELAY_MS`],
-//!   re-asks every [`POLL_MS`] while the service answers `loading`, and keeps answers in a bounded
-//!   cache keyed by (rating key, [`bucket`]).
-//! * **What**: faces at or above [`MIN_CONFIDENCE`] become name tags; none usable falls back to the
-//!   cast row; a scene with nothing to show leaves the pause screen exactly as it was.
-//! * **Where**: [`place_tags`] puts each tag beside its face (right, else left, below, above), clear
-//!   of every face, the screen margins and the zones the other pieces occupy.
-//! * **Focus**: [`Model::key`] walks tags (left to right), the dock, the trivia pill and the cast
-//!   row, and reports when focus leaves for the transport.
-//! * **Motion**: [`Motion`] is the item-menu spring (`APPEAR_K`), staggered, or an opacity-only
-//!   ramp when reduced motion is asked for.
+//! * **When**: [`Model::tick`] asks for the scene [`DEBOUNCE_MS`] into a pause, shows nothing
+//!   before [`SHOW_MS`], re-asks every [`POLL_MS`] while the service answers `loading` (showing the
+//!   cast and trivia those replies already carry) and stops after [`LIMIT_MS`]. Final answers go
+//!   in a bounded cache. A scene is one frame: the cache and the running pause are keyed by the
+//!   title and the film's own time, [`SAME_FRAME_MS`] apart at most.
+//! * **What**: faces at or above [`MIN_CONFIDENCE`] that are on screen become name tags; a face
+//!   the picture mode crops off joins the cast. No faces leaves the cast row.
+//! * **Where**: face boxes are relative to the film's picture ([`face_rect`]); [`place_tags`] puts
+//!   each tag beside its face (right, else left, below, above), clear of every face, the screen
+//!   margins and the zones the other pieces and the captions occupy.
+//! * **Focus**: it stays on the transport until the viewer enters ([`Model::recall`]), so OK keeps
+//!   resuming. A late answer never moves a focus the viewer has set.
+//! * **Motion**: [`Motion`] gives each piece its own item-menu spring (`APPEAR_K`), so whatever
+//!   arrives later enters then, or an opacity-only ramp when reduced motion is asked for.
 
-use plx_plex::plex::mray::{Face, FaceBox, MrayError, Person, Phase, Scene, Trivia, MIN_CONFIDENCE};
+use plx_plex::plex::mray::{Face, FaceBox, MrayError, Person, Phase, Scene, Trivia, MAX_CAST, MIN_CONFIDENCE};
 use plx_ui::consts::{MARGIN_X, MARGIN_Y, SCR_H, SCR_W};
 use plx_ui::Rect;
 
-/// Pause time before the first ask.
-pub const DELAY_MS: u32 = 1000;
+/// Pause time before the first ask, so a scrub does not ask for every frame it passes.
+pub const DEBOUNCE_MS: u32 = 250;
+/// Pause time before anything is drawn.
+pub const SHOW_MS: u32 = 1000;
 /// Re-ask period while the service says `loading`.
 pub const POLL_MS: u32 = 1000;
-/// The loading pill gives up after this long without a scene; the pause screen is then left as it was.
-pub const LOAD_TIMEOUT_MS: u32 = 4000;
-/// The key-hint chip fades this long after the last key.
+/// Asking stops this long into a pause; a new scene takes 10 to 18 s.
+pub const LIMIT_MS: u32 = 45_000;
+/// The key-hint chip fades this long after the last key or arrival.
 pub const HINT_MS: u32 = 6000;
-/// Scenes within one bucket of the same title share a cache entry.
-pub const BUCKET_MS: u64 = 10_000;
+/// Film times this close are the same frame: the boxes of an answer belong to one frame only, and a
+/// playhead settling after the pause must not ask twice.
+pub const SAME_FRAME_MS: u64 = 120;
 /// Scenes kept in memory.
 pub const CACHE_MAX: usize = 8;
 /// A focused tag lifts this far, in px.
 pub const FOCUS_LIFT: f32 = 4.0;
-/// Focus transitions take this long.
+/// Focus transitions and the trivia crossfade take this long.
 pub const FOCUS_MS: u32 = 150;
-/// Items enter this far apart, the first six only.
+/// Pieces arriving together enter this far apart, the first six only.
 pub const STAGGER_MS: u32 = 30;
 /// Rise at the start of an entry, px.
 pub const RISE: f32 = 16.0;
@@ -51,21 +57,35 @@ pub const DOCK_H: f32 = 72.0;
 pub const PILL_GAP: f32 = 24.0;
 pub const CAST_R: f32 = 72.0;
 pub const CAST_STEP: f32 = 92.0;
+/// The focused circle's name pill, and the air between it and the circles.
+pub const CAST_LABEL_H: f32 = 48.0;
+pub const CAST_LABEL_GAP: f32 = 32.0;
+/// Circles drawn at once: as many as end left of the trivia pill.
+pub const CAST_VISIBLE: usize = 10;
 
-pub fn bucket(position_ms: u64) -> u64 {
-    position_ms / BUCKET_MS
+/// The pieces [`Motion`] animates: one slot per name tag (`0..5`), then these.
+pub const P_DOCK: usize = 5;
+pub const P_CAST: usize = 6;
+pub const P_TRIVIA: usize = 7;
+/// The "finding" note.
+pub const P_NOTE: usize = 8;
+pub const P_HINT: usize = 9;
+const PIECES: usize = 10;
+
+fn same_frame(a: u64, b: u64) -> bool {
+    a.abs_diff(b) <= SAME_FRAME_MS
 }
 
-/// What is on screen.
+/// What the layer is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     /// Nothing: not paused long enough, off, or nothing to show.
     None,
-    /// Dock plus the "Finding who's on screen" pill.
+    /// The "finding" note, with whatever cast and trivia have arrived.
     Loading,
     /// Tags, dock, trivia.
     Tags,
-    /// The cast row (fallback, or opened from the dock), trivia.
+    /// The cast row (no faces, or the title's own cast), trivia.
     Cast,
 }
 
@@ -93,10 +113,10 @@ pub enum Keyed {
     /// Not M-Ray's; the player handles it.
     Pass,
     Consumed,
-    /// Focus left for the transport (Down off the dock/trivia/cast row).
+    /// Focus left for the transport (Down off the bottom).
     ToTransport,
-    /// Open this person's page.
-    Person(u64),
+    /// Open [`Model::focused_person`]'s page.
+    Person,
     /// The trivia pill's pager moved.
     Trivia,
 }
@@ -117,8 +137,18 @@ pub enum Side {
     Above,
 }
 
-pub fn face_rect(b: &FaceBox) -> Rect {
-    Rect::new(b.x * SCR_W, b.y * SCR_H, b.w * SCR_W, b.h * SCR_H)
+/// A face box on the screen. The box is relative to the film's own picture, which `picture` places
+/// on the canvas: letterboxed, pillarboxed, or larger than the screen under Fill and Zoom.
+pub fn face_rect(b: &FaceBox, picture: Rect) -> Rect {
+    Rect::new(picture.x + b.x * picture.w, picture.y + b.y * picture.h, b.w * picture.w, b.h * picture.h)
+}
+
+/// The part of a face the screen shows, or `None` when more than half of it is cropped away.
+pub fn visible_face(r: Rect) -> Option<Rect> {
+    let x = r.x.max(0.0);
+    let y = r.y.max(0.0);
+    let (w, h) = ((r.x + r.w).min(SCR_W) - x, (r.y + r.h).min(SCR_H) - y);
+    (w > 0.0 && h > 0.0 && w * h >= 0.5 * r.w * r.h).then(|| Rect::new(x, y, w, h))
 }
 
 fn overlap(a: Rect, b: Rect) -> f32 {
@@ -186,55 +216,79 @@ pub fn place_tags(faces: &[(Rect, (f32, f32))], keep_out: &[Rect]) -> Vec<Tag> {
     placed
 }
 
-/// Where the fixed pieces sit, above the transport (`hud_top` is the top of the HUD's tallest
-/// stop). Sizes are the drawn ones.
+/// Where the fixed pieces sit. Sizes are the drawn ones; a zero width is a piece that is not there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zones {
     pub dock: Rect,
     pub cast_row: Rect,
     pub trivia: Rect,
+    pub note: Rect,
     pub hint: Rect,
-    pub hud: Rect,
+    /// Everything from the floor down: the transport, and the captions when they are below.
+    pub below: Rect,
 }
 
 /// The measured widths (and the trivia pill's height) the zones are laid out from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Widths {
     pub dock: f32,
     pub cast: f32,
     pub trivia: f32,
     pub trivia_h: f32,
+    pub note: f32,
     pub hint: f32,
 }
 
-pub fn layout_zones(hud_top: f32, w: Widths) -> Zones {
-    let Widths { dock: dock_w, cast: cast_w, trivia: trivia_w, trivia_h, hint: hint_w } = w;
-    let y = hud_top - PILL_GAP - DOCK_H;
+/// Lays the pieces out above the transport (`hud_top` is the top of its tallest stop) and clear of
+/// `caption`, the drawn captions' bounds: a low caption lifts the bottom pieces above it, a high
+/// one pushes the hint chip below it.
+pub fn layout_zones(hud_top: f32, caption: Option<Rect>, cast_open: bool, w: Widths) -> Zones {
+    let (mut floor, mut top) = (hud_top, MARGIN_Y);
+    if let Some(c) = caption.filter(|c| c.w > 0.0 && c.h > 0.0) {
+        if c.cy() >= SCR_H * 0.5 {
+            floor = floor.min(c.y);
+        } else {
+            top = top.max(c.y + c.h + PILL_GAP);
+        }
+    }
+    let y = floor - PILL_GAP - DOCK_H;
+    let dock = Rect::new(MARGIN_X, y, w.dock, DOCK_H);
+    let head = CAST_LABEL_H + CAST_LABEL_GAP;
+    let trivia = Rect::new(SCR_W - MARGIN_X - w.trivia, floor - PILL_GAP - w.trivia_h, w.trivia, w.trivia_h);
+    let note = if cast_open {
+        // the row holds the left: the note stands over the trivia pill
+        let under = if w.trivia > 0.0 { trivia.y - PILL_GAP - DOCK_H } else { y };
+        Rect::new(SCR_W - MARGIN_X - w.note, under, w.note, DOCK_H)
+    } else {
+        let x = if w.dock > 0.0 { MARGIN_X + w.dock + PILL_GAP } else { MARGIN_X };
+        Rect::new(x, y, w.note, DOCK_H)
+    };
     Zones {
-        dock: Rect::new(MARGIN_X, y, dock_w, DOCK_H),
-        cast_row: Rect::new(MARGIN_X, y - 40.0, cast_w, DOCK_H + 40.0),
-        trivia: Rect::new(SCR_W - MARGIN_X - trivia_w, hud_top - PILL_GAP - trivia_h, trivia_w, trivia_h),
-        hint: Rect::new(SCR_W - MARGIN_X - hint_w, MARGIN_Y, hint_w, 48.0),
-        hud: Rect::new(0.0, hud_top, SCR_W, SCR_H - hud_top),
+        dock,
+        cast_row: Rect::new(MARGIN_X, y - head, w.cast, DOCK_H + head),
+        trivia,
+        note,
+        hint: Rect::new(SCR_W - MARGIN_X - w.hint, top, w.hint, 48.0),
+        below: Rect::new(0.0, floor, SCR_W, SCR_H - floor),
     }
 }
 
 // ---- motion -----------------------------------------------------------------------------------
 
-/// One staggered entry spring per item slot (tags 0..5, dock, trivia, hint), the shared
-/// `APPEAR_K` spring each, or a linear opacity ramp under reduced motion.
+/// One entry spring per piece, the shared `APPEAR_K` spring each, or a linear opacity ramp under
+/// reduced motion. A piece enters when it is first wanted, whenever that is.
 #[derive(Clone, Debug)]
 pub struct Motion {
-    pos: [f32; 8],
-    vel: [f32; 8],
-    on: bool,
-    since: u32,
+    pos: [f32; PIECES],
+    vel: [f32; PIECES],
+    want: u16,
+    since: [u32; PIECES],
     reduced: bool,
 }
 
 impl Motion {
     pub fn new(reduced: bool) -> Self {
-        Self { pos: [0.0; 8], vel: [0.0; 8], on: false, since: 0, reduced }
+        Self { pos: [0.0; PIECES], vel: [0.0; PIECES], want: 0, since: [0; PIECES], reduced }
     }
     pub fn set_reduced(&mut self, r: bool) {
         self.reduced = r;
@@ -242,30 +296,36 @@ impl Motion {
     pub fn reduced(&self) -> bool {
         self.reduced
     }
-    /// Aim every slot at in (`true`) or out. Entering restarts the stagger clock.
-    pub fn aim(&mut self, on: bool, now: u32) {
-        if on && !self.on {
-            self.since = now;
+    /// Aim the slots whose bits are set at in, the rest at out. Slots that become wanted together
+    /// are staggered.
+    pub fn aim(&mut self, want: u16, now: u32) {
+        let mut order = 0;
+        for i in 0..PIECES {
+            if want & !self.want & (1 << i) != 0 {
+                self.since[i] = now.saturating_add(STAGGER_MS * order);
+                order = (order + 1).min(5);
+            }
         }
-        self.on = on;
+        self.want = want;
     }
-    pub fn is_on(&self) -> bool {
-        self.on
+    pub fn wanted(&self) -> u16 {
+        self.want
     }
     /// Step one frame. Returns whether anything still moves.
     pub fn step(&mut self, t: plx_machine::machine::Tick, present: &mut plx_machine::machine::PresentHandle<'_>) -> bool {
         let mut moving = false;
-        for i in 0..8 {
-            let delay = STAGGER_MS * (i as u32).min(5);
-            let go = self.on && t.ms >= self.since.saturating_add(delay);
+        for i in 0..PIECES {
+            let go = self.want & (1 << i) != 0 && t.ms >= self.since[i];
             let target = if go { 1.0 } else { 0.0 };
+            if self.pos[i] == target && self.vel[i] == 0.0 {
+                moving |= self.want & (1 << i) != 0 && !go;
+                continue;
+            }
             if self.reduced {
                 let step = t.dt() * 1000.0 / REDUCED_MS as f32;
                 self.pos[i] = if target > self.pos[i] { (self.pos[i] + step).min(1.0) } else { (self.pos[i] - step).max(0.0) };
                 self.vel[i] = 0.0;
-                if self.pos[i] != target {
-                    present.note(plx_machine::present::PresentEvent::Motion);
-                }
+                present.note(plx_machine::present::PresentEvent::Motion);
             } else {
                 plx_machine::motion::spring(&mut self.pos[i], &mut self.vel[i], target, plx_ui::containers::modal::APPEAR_K, t, present);
                 if target == 0.0 && self.pos[i] < GONE {
@@ -284,20 +344,22 @@ impl Motion {
     }
     /// 0..1 opacity of slot `i`.
     pub fn alpha(&self, i: usize) -> f32 {
-        self.pos[i.min(7)].clamp(0.0, 1.0)
+        self.pos[i].clamp(0.0, 1.0)
     }
     /// Rise remaining at slot `i`, px (0 under reduced motion).
     pub fn rise(&self, i: usize) -> f32 {
-        if self.reduced { 0.0 } else { (1.0 - self.pos[i.min(7)]).clamp(0.0, 1.0) * RISE }
+        if self.reduced { 0.0 } else { (1.0 - self.pos[i]).clamp(0.0, 1.0) * RISE }
     }
     /// Nothing visible any more.
     pub fn gone(&self) -> bool {
-        !self.on && self.pos.iter().all(|p| *p < GONE)
+        self.want == 0 && self.pos.iter().all(|p| *p < GONE)
     }
     /// Is anything not yet at rest?
     pub fn animating(&self) -> bool {
-        let target = if self.on { 1.0 } else { 0.0 };
-        self.pos.iter().any(|p| (p - target).abs() > 0.002)
+        (0..PIECES).any(|i| {
+            let target = if self.want & (1 << i) != 0 { 1.0 } else { 0.0 };
+            (self.pos[i] - target).abs() > 0.002
+        })
     }
 }
 
@@ -309,18 +371,18 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn get(&mut self, rk: &str, b: u64) -> Option<&Scene> {
-        let i = self.entries.iter().position(|(r, k, _)| r == rk && *k == b)?;
+    pub fn get(&mut self, rk: &str, position_ms: u64) -> Option<&Scene> {
+        let i = self.entries.iter().position(|(r, t, _)| r == rk && same_frame(*t, position_ms))?;
         let e = self.entries.remove(i);
         self.entries.push(e);
         self.entries.last().map(|(_, _, s)| s)
     }
-    pub fn put(&mut self, rk: &str, b: u64, scene: Scene) {
-        self.entries.retain(|(r, k, _)| !(r == rk && *k == b));
+    pub fn put(&mut self, rk: &str, position_ms: u64, scene: Scene) {
+        self.entries.retain(|(r, t, _)| !(r == rk && same_frame(*t, position_ms)));
         if self.entries.len() >= CACHE_MAX {
             self.entries.remove(0);
         }
-        self.entries.push((rk.to_owned(), b, scene));
+        self.entries.push((rk.to_owned(), position_ms, scene));
     }
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -344,7 +406,10 @@ pub struct Input<'a> {
     /// dim drops this, and M-Ray goes with the transport.
     pub shown: bool,
     pub rk: &'a str,
+    /// The film's time of the frame on screen.
     pub position_ms: u64,
+    /// Where the video picture sits on the canvas.
+    pub picture: Rect,
 }
 
 /// The ask [`Model::tick`] wants made.
@@ -357,7 +422,7 @@ pub struct Ask {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Load {
     Idle,
-    /// Paused, waiting out [`DELAY_MS`].
+    /// Paused, waiting out [`DEBOUNCE_MS`].
     Waiting,
     Inflight,
     /// Service said `loading`; ask again at this time.
@@ -370,26 +435,36 @@ pub struct Model {
     cache: Cache,
     load: Load,
     paused_at: u32,
-    loading_since: u32,
     key: Option<(String, u64)>,
-    scene: Option<Scene>,
+    /// The latest answer: partial while the service is still looking.
+    data: Option<Scene>,
+    picture: Rect,
+    /// Indexes into `data.faces` of the faces on screen.
+    faces: Vec<usize>,
+    /// The cast row's people: the cropped-off faces', then the answer's.
+    cast: Vec<Person>,
     view: View,
     pub focus: Focus,
     last_tag: Option<usize>,
+    /// The circle last focused: where the row is scrolled and where focus returns to.
+    cast_at: usize,
     cast_open: bool,
-    /// The user hid M-Ray with the glyph; lasts until playback resumes.
+    /// The viewer put M-Ray away (Back, Play/Pause); lasts until playback resumes.
     hidden: bool,
-    /// The service gave nothing usable (timeout, error, unavailable): the page is asked for the
-    /// title's own cast, see [`Self::use_own_cast`].
+    /// The service gave nothing usable (error, unavailable): the page is asked for the title's own
+    /// cast, see [`Self::use_own_cast`].
     fallback_due: bool,
-    /// The cast row on show is the title's own, so its people open Plex's person page.
-    own_cast: bool,
-    /// Back closed M-Ray; the next Back is the player's.
     trivia_i: usize,
+    /// The trivia line being faded out, and since when.
+    trivia_from: Option<(usize, u32)>,
     last_key: u32,
     focus_at: u32,
     focus_prev: Focus,
+    /// Counts data changes, for the idle gate.
+    generation: u8,
 }
+
+const NO_PICTURE: Rect = Rect::new(0.0, 0.0, SCR_W, SCR_H);
 
 impl Model {
     pub fn new(reduced: bool) -> Self {
@@ -398,28 +473,29 @@ impl Model {
             cache: Cache::default(),
             load: Load::Idle,
             paused_at: 0,
-            loading_since: 0,
             key: None,
-            scene: None,
+            data: None,
+            picture: NO_PICTURE,
+            faces: Vec::new(),
+            cast: Vec::new(),
             view: View::None,
             focus: Focus::Transport,
             last_tag: None,
+            cast_at: 0,
             cast_open: false,
             hidden: false,
             fallback_due: false,
-            own_cast: false,
             trivia_i: 0,
+            trivia_from: None,
             last_key: 0,
             focus_at: 0,
             focus_prev: Focus::Transport,
+            generation: 0,
         }
     }
 
     pub fn view(&self) -> View {
         self.view
-    }
-    pub fn scene(&self) -> Option<&Scene> {
-        self.scene.as_ref()
     }
     pub fn cache_len(&self) -> usize {
         self.cache.len()
@@ -430,8 +506,19 @@ impl Model {
     pub fn cast_open(&self) -> bool {
         self.cast_open
     }
+    /// The circle the cast row is scrolled to.
+    pub fn cast_at(&self) -> usize {
+        self.cast_at
+    }
     pub fn is_hidden(&self) -> bool {
         self.hidden
+    }
+    pub fn picture(&self) -> Rect {
+        self.picture
+    }
+    /// Still asking: the "finding" note is on.
+    pub fn finding(&self) -> bool {
+        matches!(self.load, Load::Inflight | Load::Polling(_))
     }
     /// M-Ray has focus (any piece but the hand-off).
     pub fn holds_focus(&self) -> bool {
@@ -439,7 +526,11 @@ impl Model {
     }
     /// Drawn at all this frame.
     pub fn visible(&self) -> bool {
-        self.view != View::None && !self.motion.gone()
+        !self.motion.gone()
+    }
+    /// Is there a piece to move onto?
+    pub fn can_enter(&self) -> bool {
+        self.view != View::None && (!self.faces.is_empty() || !self.cast.is_empty() || !self.trivia().is_empty())
     }
     pub fn focus_changed(&self) -> (Focus, u32) {
         (self.focus_prev, self.focus_at)
@@ -448,8 +539,14 @@ impl Model {
     pub fn focus_t(&self, now: u32) -> f32 {
         (now.saturating_sub(self.focus_at) as f32 / FOCUS_MS as f32).clamp(0.0, 1.0)
     }
+    /// The trivia line being faded out and how far the new one is in.
+    pub fn trivia_fade(&self, now: u32) -> Option<(usize, f32)> {
+        self.trivia_from
+            .filter(|(_, at)| now.saturating_sub(*at) < FOCUS_MS)
+            .map(|(from, at)| (from, now.saturating_sub(at) as f32 / FOCUS_MS as f32))
+    }
     pub fn hint_visible(&self, now: u32) -> bool {
-        self.holds_focus() && now.saturating_sub(self.last_key) < HINT_MS
+        self.view != View::None && !self.hidden && now.saturating_sub(self.last_key) < HINT_MS
     }
     pub fn hint_alpha(&self, now: u32) -> f32 {
         if !self.hint_visible(now) {
@@ -459,9 +556,9 @@ impl Model {
         (left as f32 / 400.0).clamp(0.0, 1.0)
     }
 
-    /// Faces M-Ray draws a tag for.
+    /// Faces M-Ray draws a tag for: confident and on screen.
     pub fn faces(&self) -> Vec<&Face> {
-        self.scene.as_ref().map_or_else(Vec::new, |s| s.faces.iter().filter(|f| f.confidence >= MIN_CONFIDENCE).collect())
+        self.data.as_ref().map_or_else(Vec::new, |s| self.faces.iter().map(|&i| &s.faces[i]).collect())
     }
     /// Tag order: left to right by face centre. Entries are indexes into [`Self::faces`].
     pub fn tag_order(&self) -> Vec<usize> {
@@ -471,43 +568,50 @@ impl Model {
         o
     }
     pub fn cast(&self) -> &[Person] {
-        self.scene.as_ref().map_or(&[], |s| &s.cast)
+        &self.cast
     }
     pub fn trivia(&self) -> &[Trivia] {
-        self.scene.as_ref().map_or(&[], |s| &s.trivia)
+        self.data.as_ref().map_or(&[], |s| &s.trivia)
     }
-    pub fn trivia_now(&self) -> Option<&Trivia> {
-        self.trivia().get(self.trivia_i)
+    pub fn focused_person(&self) -> Option<&Person> {
+        match self.focus {
+            Focus::Tag(i) => self.faces.get(i).and_then(|&f| self.data.as_ref().map(|s| &s.faces[f].person)),
+            Focus::Cast(i) => self.cast.get(i),
+            _ => None,
+        }
     }
 
-    /// Per-frame state: the pause clock, the ask, the fade target. Returns the ask to make.
+    fn largest_face(&self) -> Option<usize> {
+        let faces = self.faces();
+        (0..faces.len()).max_by(|a, b| area(&faces[*a].bbox).total_cmp(&area(&faces[*b].bbox)))
+    }
+
+    /// Per-frame state: the pause clock, the ask, what is shown. Returns the ask to make.
     pub fn tick(&mut self, i: Input<'_>) -> Option<Ask> {
         if !i.on || !i.paused || i.rk.is_empty() {
             // Playing again, or off: everything resets except the cache.
-            self.reset(i.now);
-            self.motion.aim(false, i.now);
+            self.reset();
+            self.motion.aim(0, i.now);
             return None;
         }
-        if self.load == Load::Idle {
+        if !self.key.as_ref().is_some_and(|(r, t)| r == i.rk && same_frame(*t, i.position_ms)) {
+            // A new pause, a seek while paused or a corrected clock: another frame.
+            self.drop_data();
+            self.key = Some((i.rk.to_owned(), i.position_ms));
             self.load = Load::Waiting;
             self.paused_at = i.now;
         }
-        let bk = bucket(i.position_ms);
-        let same = self.key.as_ref().is_some_and(|(r, b)| r == i.rk && *b == bk);
-        if !same && self.load != Load::Waiting {
-            // A seek while paused: a different scene.
-            self.drop_scene();
-            self.load = Load::Waiting;
-            self.paused_at = i.now;
+        let waited = i.now.saturating_sub(self.paused_at);
+        if i.picture != self.picture {
+            self.picture = i.picture;
+            self.recompute();
         }
         let mut ask = None;
-        if self.load == Load::Waiting && i.now.saturating_sub(self.paused_at) >= DELAY_MS {
-            self.key = Some((i.rk.to_owned(), bk));
-            if let Some(s) = self.cache.get(i.rk, bk).cloned() {
-                self.adopt(s, i.now);
+        if self.load == Load::Waiting && waited >= DEBOUNCE_MS {
+            if let Some(s) = self.cache.get(i.rk, i.position_ms).cloned() {
+                self.load = Load::Done;
+                self.set_data(s);
             } else {
-                self.view = View::Loading;
-                self.loading_since = i.now;
                 self.load = Load::Inflight;
                 ask = Some(Ask { rk: i.rk.to_owned(), position_ms: i.position_ms });
             }
@@ -518,44 +622,120 @@ impl Model {
                 ask = Some(Ask { rk: i.rk.to_owned(), position_ms: i.position_ms });
             }
         }
-        if self.view == View::Loading && i.now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS {
-            self.view = View::None;
+        if self.finding() && waited >= LIMIT_MS {
+            // only the note leaves; what has arrived stays
             self.load = Load::Done;
-            self.fallback_due = true;
             ask = None;
         }
-        let want = self.view != View::None && !self.hidden && i.shown;
-        self.motion.aim(want, i.now);
-        if self.motion.gone() && self.view == View::None {
-            self.focus = Focus::Transport;
+        if !i.shown {
+            // nothing may hold focus while it is not drawn
+            self.set_focus(Focus::Transport, i.now);
         }
+        self.refresh(i.now);
+        self.motion.aim(if i.shown { self.pieces() } else { 0 }, i.now);
         ask
+    }
+
+    /// The pieces on screen now.
+    fn pieces(&self) -> u16 {
+        if self.view == View::None || self.hidden {
+            return 0;
+        }
+        let mut bits = 1 << P_HINT;
+        if self.view == View::Tags {
+            bits |= (1 << self.faces.len().min(P_DOCK)) - 1;
+        }
+        if !self.cast.is_empty() {
+            bits |= 1 << if self.cast_open { P_CAST } else { P_DOCK };
+        }
+        if !self.trivia().is_empty() {
+            bits |= 1 << P_TRIVIA;
+        }
+        if self.view == View::Loading {
+            bits |= 1 << P_NOTE;
+        }
+        bits
+    }
+
+    fn refresh(&mut self, now: u32) {
+        let view = if now.saturating_sub(self.paused_at) < SHOW_MS {
+            View::None
+        } else if !self.faces.is_empty() {
+            View::Tags
+        } else if self.finding() {
+            View::Loading
+        } else if !self.cast.is_empty() || !self.trivia().is_empty() {
+            View::Cast
+        } else {
+            View::None
+        };
+        if view != self.view {
+            // no faces: the row stands in for the tags, unless the viewer is on the dock
+            if view == View::Cast && self.focus != Focus::Dock {
+                self.cast_open = !self.cast.is_empty();
+            }
+            if self.view == View::None || view == View::Tags {
+                self.last_key = now;
+            }
+            self.view = view;
+        }
+        self.settle_focus(now);
+    }
+
+    /// Focus never stays on a piece that is not there.
+    fn settle_focus(&mut self, now: u32) {
+        let shown = self.view != View::None;
+        let ok = match self.focus {
+            Focus::Tag(i) => self.view == View::Tags && i < self.faces.len(),
+            Focus::Dock => shown && !self.cast_open && !self.cast.is_empty(),
+            Focus::Cast(i) => shown && self.cast_open && i < self.cast.len(),
+            Focus::Trivia => shown && !self.trivia().is_empty(),
+            Focus::Transport => true,
+        };
+        if !ok {
+            let to = match self.focus {
+                Focus::Dock | Focus::Cast(_) if shown && self.cast_open && !self.cast.is_empty() => Focus::Cast(0),
+                Focus::Cast(_) if shown && !self.cast.is_empty() => Focus::Dock,
+                _ => Focus::Transport,
+            };
+            self.set_focus(to, now);
+        }
     }
 
     /// A reply to an earlier ask for (`rk`, `position_ms`). Stale replies are dropped.
     pub fn deliver(&mut self, rk: &str, position_ms: u64, r: Result<Scene, MrayError>, now: u32) {
-        if self.key.as_ref() != Some(&(rk.to_owned(), bucket(position_ms))) || self.load != Load::Inflight {
+        let asked = self.key.as_ref().is_some_and(|(r, t)| r == rk && same_frame(*t, position_ms));
+        if !asked || self.load != Load::Inflight {
             return;
         }
         match r {
             Ok(s) => match s.phase {
-                Phase::Loading => self.load = Load::Polling(now + POLL_MS),
+                Phase::Loading => {
+                    self.load = Load::Polling(now + POLL_MS);
+                    if !s.cast.is_empty() || !s.trivia.is_empty() {
+                        self.set_data(Scene { faces: Vec::new(), ..s });
+                    }
+                }
                 Phase::Ready | Phase::NoFaces => {
-                    self.cache.put(rk, bucket(position_ms), s.clone());
-                    self.adopt(s, now);
+                    self.cache.put(rk, position_ms, s.clone());
+                    self.load = Load::Done;
+                    self.set_data(s);
                 }
                 // an `error` reply keeps the cast it had resolved; any other has none
-                Phase::Unavailable if !s.cast.is_empty() => self.adopt(s, now),
+                Phase::Unavailable if !s.cast.is_empty() => {
+                    self.load = Load::Done;
+                    self.set_data(s);
+                }
                 Phase::Unavailable => self.give_up(),
             },
             Err(_) => self.give_up(),
         }
+        self.refresh(now);
     }
 
     fn give_up(&mut self) {
-        self.view = View::None;
         self.load = Load::Done;
-        self.fallback_due = true;
+        self.fallback_due = self.cast.is_empty();
     }
 
     /// The service gave nothing usable and the page should offer the title's own cast.
@@ -569,82 +749,98 @@ impl Model {
         if cast.is_empty() {
             return;
         }
-        self.adopt(Scene { phase: Phase::NoFaces, faces: Vec::new(), cast, trivia: Vec::new() }, now);
-        self.own_cast = true;
-    }
-    pub fn own_cast(&self) -> bool {
-        self.own_cast
+        let trivia = self.trivia().to_vec();
+        self.set_data(Scene { phase: Phase::NoFaces, faces: Vec::new(), cast, trivia });
+        self.refresh(now);
     }
 
     pub fn awaiting_reply(&self) -> bool {
         self.load == Load::Inflight
     }
     pub fn timers_pending(&self, now: u32) -> bool {
-        if self.fallback_due || (self.view == View::Loading && now.saturating_sub(self.loading_since) >= LOAD_TIMEOUT_MS) {
-            return true;
+        let waited = now.saturating_sub(self.paused_at);
+        let due = match self.load {
+            Load::Idle => return false,
+            Load::Waiting => waited >= DEBOUNCE_MS,
+            Load::Polling(at) => now >= at || waited >= LIMIT_MS,
+            Load::Inflight => waited >= LIMIT_MS,
+            Load::Done => false,
+        };
+        due || self.fallback_due || (self.view == View::None && waited >= SHOW_MS && (self.finding() || self.data.is_some()))
+    }
+
+    fn set_data(&mut self, s: Scene) {
+        // focus stays with the person, wherever the new list puts them
+        let person = match self.focus {
+            Focus::Cast(i) => self.cast.get(i).map(|p| (p.tmdb, p.name.clone())),
+            _ => None,
+        };
+        if self.trivia_i >= s.trivia.len() {
+            self.trivia_i = 0;
         }
-        match self.load {
-            Load::Waiting => now.saturating_sub(self.paused_at) >= DELAY_MS,
-            Load::Polling(at) => now >= at,
-            _ => false,
+        self.trivia_from = None;
+        self.data = Some(s);
+        self.recompute();
+        if let Some((tmdb, name)) = person {
+            if let Some(i) = self.cast.iter().position(|p| p.tmdb == tmdb && p.name == name) {
+                self.focus = Focus::Cast(i);
+                self.cast_at = i;
+            }
         }
     }
 
-    fn drop_scene(&mut self) {
-        self.scene = None;
+    fn recompute(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.faces.clear();
+        self.cast.clear();
+        let Some(s) = &self.data else { return };
+        for (i, f) in s.faces.iter().enumerate().filter(|(_, f)| f.confidence >= MIN_CONFIDENCE) {
+            if visible_face(face_rect(&f.bbox, self.picture)).is_some() {
+                self.faces.push(i);
+            } else {
+                self.cast.push(f.person.clone());
+            }
+        }
+        let cropped = self.cast.len();
+        for p in &s.cast {
+            if !self.cast[..cropped].iter().any(|c| c.tmdb == p.tmdb) {
+                self.cast.push(p.clone());
+            }
+        }
+        self.cast.truncate(MAX_CAST);
+    }
+
+    fn drop_data(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.data = None;
+        self.faces.clear();
+        self.cast.clear();
         self.view = View::None;
         self.fallback_due = false;
-        self.own_cast = false;
         self.cast_open = false;
+        self.cast_at = 0;
         self.focus = Focus::Transport;
         self.last_tag = None;
         self.trivia_i = 0;
+        self.trivia_from = None;
     }
 
-    fn reset(&mut self, _now: u32) {
-        if self.load != Load::Idle || self.view != View::None || self.hidden {
-            self.load = Load::Idle;
-            self.fallback_due = false;
-            self.key = None;
-            self.hidden = false;
-            // keep `scene` drawn while it fades out; it is dropped once gone
-            if self.motion.gone() {
-                self.drop_scene();
-            }
-        } else if self.motion.gone() && self.scene.is_some() {
-            self.drop_scene();
+    fn reset(&mut self) {
+        self.load = Load::Idle;
+        self.key = None;
+        self.hidden = false;
+        self.fallback_due = false;
+        self.focus = Focus::Transport;
+        // kept drawn while it fades out; dropped once gone
+        if self.motion.gone() && (self.data.is_some() || self.view != View::None) {
+            self.drop_data();
         }
-    }
-
-    fn adopt(&mut self, s: Scene, now: u32) {
-        self.load = Load::Done;
-        self.scene = Some(s);
-        self.trivia_i = 0;
-        let nf = self.faces().len();
-        let has_cast = !self.cast().is_empty();
-        let has_trivia = !self.trivia().is_empty();
-        if nf > 0 {
-            self.view = View::Tags;
-            self.cast_open = false;
-            let faces = self.faces();
-            let largest = (0..faces.len()).max_by(|a, b| area(&faces[*a].bbox).total_cmp(&area(&faces[*b].bbox))).unwrap_or(0);
-            self.set_focus(Focus::Tag(largest), now);
-            self.last_tag = Some(largest);
-        } else if has_cast {
-            self.view = View::Cast;
-            self.cast_open = true;
-            self.set_focus(Focus::Cast(0), now);
-        } else if has_trivia {
-            self.view = View::Cast;
-            self.cast_open = false;
-            self.set_focus(Focus::Trivia, now);
-        } else {
-            self.view = View::None;
-        }
-        self.last_key = now;
     }
 
     fn set_focus(&mut self, f: Focus, now: u32) {
+        if let Focus::Cast(i) = f {
+            self.cast_at = i;
+        }
         if f != self.focus {
             self.focus_prev = self.focus;
             self.focus = f;
@@ -652,44 +848,54 @@ impl Model {
         }
     }
 
-    /// A key press (down edge). `Keyed::Pass` leaves it to the player.
+    /// The last tag the viewer was on, else the largest face.
+    fn tag_to_return_to(&self) -> Option<Focus> {
+        if self.view != View::Tags {
+            return None;
+        }
+        self.last_tag.filter(|t| *t < self.faces.len()).or_else(|| self.largest_face()).map(Focus::Tag)
+    }
+
+    /// A key press (down edge) while M-Ray holds focus. `Keyed::Pass` leaves it to the player.
     pub fn key(&mut self, dir: Dir, now: u32) -> Keyed {
         if !self.holds_focus() {
             return Keyed::Pass;
         }
         self.last_key = now;
-        let order = self.tag_order();
         let has_trivia = !self.trivia().is_empty();
-        let has_cast = !self.cast().is_empty();
+        let has_cast = !self.cast.is_empty();
+        let row = || Focus::Cast(self.cast_at.min(self.cast.len().saturating_sub(1)));
         let next = match (self.focus, dir) {
             (Focus::Tag(f), Dir::Left | Dir::Right) => {
+                let order = self.tag_order();
                 let at = order.iter().position(|x| *x == f).unwrap_or(0);
                 let to = if dir == Dir::Left { at.checked_sub(1) } else { (at + 1 < order.len()).then_some(at + 1) };
                 to.map(|i| Focus::Tag(order[i]))
             }
             (Focus::Tag(f), Dir::Down) => {
                 self.last_tag = Some(f);
-                Some(if has_cast { Focus::Dock } else if has_trivia { Focus::Trivia } else { Focus::Transport })
+                Some(match () {
+                    () if has_cast && self.cast_open => row(),
+                    () if has_cast => Focus::Dock,
+                    () if has_trivia => Focus::Trivia,
+                    () => Focus::Transport,
+                })
             }
-            (Focus::Tag(_), Dir::Up) => None,
             (Focus::Dock, Dir::Right) => has_trivia.then_some(Focus::Trivia),
-            (Focus::Dock, Dir::Up) | (Focus::Trivia, Dir::Up) => self.last_tag.filter(|t| order.contains(t)).map(Focus::Tag),
+            (Focus::Dock | Focus::Trivia, Dir::Up) => self.tag_to_return_to(),
             (Focus::Dock | Focus::Trivia | Focus::Cast(_), Dir::Down) => Some(Focus::Transport),
-            (Focus::Trivia, Dir::Left) if self.cast_open => Some(Focus::Cast(self.cast().len().saturating_sub(1))),
-            (Focus::Trivia, Dir::Left) => has_cast.then_some(Focus::Dock),
+            (Focus::Trivia, Dir::Left) => has_cast.then(|| if self.cast_open { row() } else { Focus::Dock }),
             (Focus::Cast(i), Dir::Left) => i.checked_sub(1).map(Focus::Cast),
             (Focus::Cast(i), Dir::Right) => {
-                let last = self.cast().len().saturating_sub(1);
-                if i < last { Some(Focus::Cast(i + 1)) } else { has_trivia.then_some(Focus::Trivia) }
+                if i + 1 < self.cast.len() { Some(Focus::Cast(i + 1)) } else { has_trivia.then_some(Focus::Trivia) }
             }
             (Focus::Cast(_), Dir::Up) => {
                 // back to the tags, closing the row
-                if self.view == View::Tags {
+                let to = self.tag_to_return_to();
+                if to.is_some() {
                     self.cast_open = false;
-                    self.last_tag.filter(|t| order.contains(t)).map(Focus::Tag)
-                } else {
-                    None
                 }
+                to
             }
             _ => None,
         };
@@ -713,8 +919,7 @@ impl Model {
         }
         self.last_key = now;
         match self.focus {
-            Focus::Tag(f) => self.faces().get(f).map_or(Keyed::Consumed, |x| Keyed::Person(x.person.tmdb)),
-            Focus::Cast(i) => self.cast().get(i).map_or(Keyed::Consumed, |p| Keyed::Person(p.tmdb)),
+            Focus::Tag(_) | Focus::Cast(_) => Keyed::Person,
             Focus::Dock => {
                 self.cast_open = true;
                 self.set_focus(Focus::Cast(0), now);
@@ -723,6 +928,7 @@ impl Model {
             Focus::Trivia => {
                 let n = self.trivia().len();
                 if n > 1 {
+                    self.trivia_from = Some((self.trivia_i, now));
                     self.trivia_i = (self.trivia_i + 1) % n;
                     Keyed::Trivia
                 } else {
@@ -733,41 +939,51 @@ impl Model {
         }
     }
 
-    /// Back: closes the cast row (when it was opened from the dock), else hides M-Ray. The
-    /// returned bool is whether M-Ray took the key; after hiding, the next Back is the player's.
-    pub fn back(&mut self, now: u32) -> bool {
+    /// The pointer is on `f`, which is drawn: focus goes there.
+    pub fn point(&mut self, f: Focus, now: u32) {
         if self.view == View::None || self.hidden {
+            return;
+        }
+        if let Focus::Tag(i) = f {
+            self.last_tag = Some(i);
+        }
+        self.set_focus(f, now);
+        self.settle_focus(now);
+        self.last_key = now;
+    }
+
+    /// Back from inside: puts M-Ray away. `false` when focus is not in it, so Back is the player's.
+    pub fn back(&mut self, now: u32) -> bool {
+        if !self.holds_focus() {
             return false;
         }
-        if self.view == View::Tags && self.cast_open {
-            self.cast_open = false;
-            self.set_focus(Focus::Dock, now);
-            return true;
-        }
-        if !self.holds_focus() && self.view != View::Loading {
-            return false;
-        }
-        self.hidden = true;
+        self.hide();
+        self.set_focus(Focus::Transport, now);
         true
     }
 
-    /// The hide glyph: a clean frame until playback resumes.
+    /// A clean frame until playback resumes.
     pub fn hide(&mut self) {
         self.hidden = true;
     }
 
-    /// Up from the transport brings M-Ray back with focus on the tags (or the dock).
+    /// Up from the transport enters M-Ray, bringing it back if it was put away: the largest face,
+    /// else the cast, else the trivia.
     pub fn recall(&mut self, now: u32) -> bool {
-        if self.view == View::None {
+        if !self.can_enter() {
             return false;
         }
-        self.hidden = false;
-        let f = match (self.view, self.last_tag) {
-            (View::Tags, Some(t)) => Focus::Tag(t),
-            (View::Cast, _) if self.cast_open => Focus::Cast(0),
-            (_, _) if !self.cast().is_empty() => Focus::Dock,
-            _ => Focus::Trivia,
+        let f = match self.largest_face().filter(|_| self.view == View::Tags) {
+            Some(t) => {
+                self.last_tag = Some(t);
+                Focus::Tag(t)
+            }
+            None if !self.cast.is_empty() => {
+                if self.cast_open { Focus::Cast(0) } else { Focus::Dock }
+            }
+            None => Focus::Trivia,
         };
+        self.hidden = false;
         self.set_focus(f, now);
         self.last_key = now;
         true
@@ -780,7 +996,7 @@ impl Model {
             Focus::Dock => 10,
             Focus::Trivia => 11,
             Focus::Cast(i) => 12 + i as u64,
-            Focus::Transport => 40,
+            Focus::Transport => 60,
         };
         (self.view as u64)
             | (f << 4)
@@ -789,19 +1005,18 @@ impl Model {
             | (u64::from(self.hint_visible(now)) << 14)
             | (u64::from(self.timers_pending(now)) << 15)
             | ((self.trivia_i as u64) << 16)
-            | (u64::from(self.motion.is_on()) << 20)
+            | (u64::from(self.trivia_fade(now).is_some()) << 20)
             | (u64::from(self.motion.animating()) << 21)
+            | (u64::from(self.generation) << 24)
+            | (u64::from(self.motion.wanted()) << 32)
             // the ask in flight is polled by the screen, ten times a second
-            | (if self.awaiting_reply() { u64::from(now / 100) << 24 } else { 0 })
+            | (if self.awaiting_reply() { u64::from(now / 100) << 42 } else { 0 })
     }
 }
 
-/// Cast row length on screen.
-pub const CAST_VISIBLE: usize = 12;
-
-/// The first cast circle drawn when `focus` is on circle `focus`: the row scrolls so the focused one is the last shown.
-pub fn cast_first(focus: usize) -> usize {
-    (focus + 1).saturating_sub(CAST_VISIBLE)
+/// The first cast circle drawn when the row is at circle `at`: it scrolls so `at` is the last shown.
+pub fn cast_first(at: usize) -> usize {
+    (at + 1).saturating_sub(CAST_VISIBLE)
 }
 
 fn area(b: &FaceBox) -> f32 {

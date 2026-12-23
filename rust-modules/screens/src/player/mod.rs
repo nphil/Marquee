@@ -457,7 +457,8 @@ impl PlayerScreen {
             open: self.hud.sections.bits(),
             slot: self.draw_slot(),
             busy: self.busy,
-            focus: self.hud.nav.focus,
+            // while M-Ray holds focus the transport shows none: one focus on screen
+            focus: if self.mray.model.holds_focus() { GroupId(u8::MAX.into()) } else { self.hud.nav.focus },
             btn: self.hud.nav.btn,
             tab: self.hud.nav.tab,
             now,
@@ -983,7 +984,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                     }
                     InputKind::Click { hit, x, .. } => {
                         self.end_jump_gesture();
-                        self.handle_click(ps, *hit, *x, plx_appkit::chapters_panel::has_chapters(H::metadata(cx)), input.at.ms, fx)
+                        self.handle_click(ps, *hit, *x, H::metadata(cx), input.at.ms, fx)
                     }
                     // §7.5: a drag drives its CONTROL. Only the scrubber has one here, and only
                     // once a click has seated the gesture on it — a drag that began anywhere else
@@ -1098,10 +1099,11 @@ impl PlayerScreen {
         ps: &plx_media::route::PlaybackSession,
         hit: Option<u32>,
         x: f32,
-        chapters: bool,
+        meta: plx_data::metadata::MetadataView<'_>,
         now: u32,
         fx: &mut Effects<'_, H>,
     ) -> Handled {
+        let chapters = plx_appkit::chapters_panel::has_chapters(meta);
         use player_hud::{ELEM_FAILURE_BASE, ELEM_FAILURE_END, ELEM_SCRUB, ELEM_TAB_BASE};
         let failed = plx_appkit::player_hud::transport_hidden(ps);
         let Some(elem) = hit else {
@@ -1131,6 +1133,10 @@ impl PlayerScreen {
         self.hud.extend(now, input::HUD_LINGER_MS);
         self.publish();
         match elem {
+            e if mray::is_elem(e) => {
+                self.mray_click(ps, e, now, meta, fx);
+                Handled::Yes
+            }
             e if (ELEM_FAILURE_BASE..ELEM_FAILURE_END).contains(&e) => {
                 // the same gate `group_drawn` registers the row behind: a row that is not drawn
                 // is not clickable
@@ -1288,7 +1294,7 @@ impl PlayerScreen {
             return Handled::Yes;
         }
         // M-Ray answers first while it holds focus, and takes focus back on Up off the transport's top.
-        if let Some(handled) = self.mray_key(key, edge, now, plx_appkit::chapters_panel::has_chapters(meta), fx) {
+        if let Some(handled) = self.mray_key(ps, key, edge, now, meta, fx) {
             return handled;
         }
         // FAST-FORWARD and REWIND under a MODAL page drive a bar the page has taken the middle from: they do nothing
@@ -2661,6 +2667,8 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Screen<H> for PlayerScreen {
         // the read-outs, so its ground and scrim cannot cover them; on a frame it draws nothing (held at appear 0,
         // or faded) they stay where they always were, under the transport's scrim.
         let over_section = self.row.sections_visible();
+        // M-Ray's spotlight dims the picture alone: under the captions and the transport
+        self.draw_mray_dim(f, now);
         if !over_section {
             self.draw_captions(ps, f.cx.measure, subs_lift, band);
         }
@@ -2698,6 +2706,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Screen<H> for PlayerScreen {
             self.repair_alert.draw(plx_platform::i18n::msg::settings_cancel_c(), plx_platform::i18n::msg::widgets_repair_action_c(), f.measure);
         }
         self.record_stops(f, hud_drawn);
+        self.record_mray_stops(f);
     }
     fn render(&self) -> RenderStrategy {
         RenderStrategy::VideoPlane

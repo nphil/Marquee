@@ -848,6 +848,13 @@ fn hud_model(
     } else {
         None
     };
+    // the session lock is taken only while paused, the one time M-Ray shows anything
+    let (mray_on, mray_seerr) = if paused {
+        let session = plx_plex::plex::session::peek();
+        (session.mray().is_ready(), session.seerr().is_ready())
+    } else {
+        (false, false)
+    };
     plx_appkit::player_hud::model::HudModel {
         paused,
         is_episode: now_playing.is_some_and(|n| n.is_real_episode),
@@ -871,8 +878,8 @@ fn hud_model(
         bitmap_by_key: plx_media::player::bitmap_by_key,
         seek_stills: plx_media::seekprev::feed(),
         take_still: plx_media::seekprev::take,
-        // the session lock is taken only while paused, the one time M-Ray can ask for anything
-        mray_on: paused && plx_plex::plex::session::peek().mray().is_ready(),
+        mray_on,
+        mray_seerr,
         reduced_motion: reduced_motion(),
     }
 }

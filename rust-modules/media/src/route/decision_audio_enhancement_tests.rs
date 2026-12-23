@@ -4687,7 +4687,10 @@ fn sidecar_clock_a_sidecar_over_a_remux_is_drawn_on_the_clock_of_the_content_it_
         );
         // and it keeps that offset while playing
         assert_eq!(crate::player::sidecar_clock_ns(&ps, playhead + 10_000_000_000), kf + 10_000_000_000);
+        // the pause screen asks its service for the same film time
+        assert_eq!(crate::player::film_time_ns(playhead), kf);
         clear_remux_run();
+        assert_eq!(crate::player::film_time_ns(playhead), playhead, "unmeasured: the playhead as it is");
     }
     live.finish();
     cleanup(&mut ps);

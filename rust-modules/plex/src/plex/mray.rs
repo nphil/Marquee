@@ -211,6 +211,11 @@ pub fn parse_status(body: &[u8]) -> Result<Status, MrayError> {
     })
 }
 
+/// A rating key as a query value.
+fn query_key(rating_key: &str) -> String {
+    rating_key.chars().filter(char::is_ascii_alphanumeric).collect()
+}
+
 pub struct Mray<'a, T: Transport> {
     link: &'a MrayLink,
     transport: &'a T,
@@ -233,8 +238,14 @@ impl<'a, T: Transport> Mray<'a, T> {
     /// The scene at `position_ms` of the title `rating_key`. The service holds the request up to a
     /// second and a half before it answers `loading`.
     pub fn scene(&self, rating_key: &str, position_ms: u64) -> Result<Scene, MrayError> {
-        let key: String = rating_key.chars().filter(char::is_ascii_alphanumeric).collect();
+        let key = query_key(rating_key);
         parse_scene(&self.call("GET", &format!("/v1/scene?item={key}&t={position_ms}&wait=1500"), None)?)
+    }
+
+    /// Asks the service to get the title `rating_key` ready, so the first pause answers sooner.
+    pub fn prepare(&self, rating_key: &str) -> Result<(), MrayError> {
+        let key = query_key(rating_key);
+        self.call("POST", &format!("/v1/prepare?item={key}"), Some(b"{}")).map(drop)
     }
 
     pub fn status(&self) -> Result<Status, MrayError> {
