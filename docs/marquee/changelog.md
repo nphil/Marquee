@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## 0.20.3
+
+- A network failure in the middle of a film no longer shows an error screen: what is already loaded plays out and playback picks up where it ends, after a short pause at most. A film converted for dialogue boost now notices a dead home network in about 5 seconds.
+
 ## 0.20.2
 
 - Unplugging a network cable, or a restart of LumaTV's helper, no longer ends a film that Multi Link was carrying.

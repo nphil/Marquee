@@ -7842,27 +7842,50 @@ pub enum SeekDispatch {
 /// until the landing installs or discards it. The caller (the pump) holds presentation for the
 /// flight.
 pub fn dispatch_transcode_seek(ps: &mut PlaybackSession, target_ns: i64) -> SeekDispatch {
+    match dispatch_rebase_flight(ps, target_ns, FlightOwner::Start) {
+        Ok(ticket) => SeekDispatch::Flying { serial: ticket.serial },
+        Err(outcome) => outcome,
+    }
+}
+
+/// The same rebuild for a lost conversion (`player::stream_restart`), at the end of what is
+/// queued. Its landing stays in the mailbox until the pump takes it ([`install_restart_flight`]).
+/// The error is [`SeekDispatch::Busy`] or [`SeekDispatch::Refused`].
+pub fn dispatch_restart_rebase(ps: &mut PlaybackSession, at_ns: i64) -> Result<RouteStartTransaction, SeekDispatch> {
+    dispatch_rebase_flight(ps, at_ns, FlightOwner::Restart)
+}
+
+fn dispatch_rebase_flight(
+    ps: &mut PlaybackSession,
+    target_ns: i64,
+    owner: fn(RouteStartTransaction) -> FlightOwner,
+) -> Result<RouteStartTransaction, SeekDispatch> {
     let plan = match plan_rebase(ps, target_ns / 1_000_000_000, RebaseFor::Seek) {
         Ok(plan) => plan,
-        Err(RebaseRefusal::Busy) => return SeekDispatch::Busy,
-        Err(RebaseRefusal::Refused) => return SeekDispatch::Refused,
+        Err(RebaseRefusal::Busy) => return Err(SeekDispatch::Busy),
+        Err(RebaseRefusal::Refused) => return Err(SeekDispatch::Refused),
     };
     let ticket = plan.route_start.expect("a seek flight owns its start transaction");
     begin_flight(ticket.serial);
     if spawn_flight(
-        FlightOwner::Start(ticket),
+        owner(ticket),
         target_ns,
         target_ns,
         None,
         ClaimWork::Rebase(Box::new(plan)),
         RetranscodeFallback::RejectWith(SEEK_REJECTED),
     ) {
-        SeekDispatch::Flying { serial: ticket.serial }
+        Ok(ticket)
     } else {
         // The OS refused the thread: nothing was registered, so there is nothing to stop.
         let _ = reject_route_start_preparation(ticket);
-        SeekDispatch::Refused
+        Err(SeekDispatch::Refused)
     }
+}
+
+/// Whether a viewer's route change (track, quality, boost) waits to be claimed.
+pub fn user_intent_pending() -> bool {
+    PLAYER_CONTROL.lock().unwrap_or_else(|e| e.into_inner()).pending_user.is_some()
 }
 
 use plx_base::cbuf::set as set_c; // shared fixed-C-buffer write (the session's HUD title/ctxline)

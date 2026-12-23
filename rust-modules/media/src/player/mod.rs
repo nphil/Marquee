@@ -66,6 +66,7 @@ mod foreground_flight_tests;
 mod resume_tests;
 mod shared;
 mod export_watch; // the exported window's watch: a window from a gone compositor connection is rebuilt (pure machine); `pump` drives it
+mod stream_restart; // a conversion lost mid-film: play out, reopen, reload (pure machine); `pump` drives it
 mod stall_watch; // the freeze safety net: a player waiting on a source that has stopped (pure machine); `pump` drives it
 pub mod sidecar;
 pub mod speechdock_settings;

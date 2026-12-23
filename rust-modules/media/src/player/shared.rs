@@ -703,6 +703,9 @@ pub struct Shared {
     /// Unlike `demux_failed`, this is not gated on a zero-frame start: a truncated live transfer
     /// is an error rather than a successful early EOF.
     pub demux_io_failed: AtomicBool,
+    /// The demuxer's read failed mid-stream (set with `demux_io_failed`, never by an open): what
+    /// is queued is not the end of the film, so no end-of-stream is pushed behind it.
+    pub stream_read_lost: AtomicBool,
     pub server_stopped: AtomicBool,
     pub server_stop: Mutex<super::ServerStopNote>,
     /// WHY the demuxer found nothing to feed, when the answer is "the stream itself": the server
@@ -1189,6 +1192,7 @@ impl Shared {
             pb_state: AtomicU8::new(PlaybackState::Idle as u8),
             demux_failed: AtomicBool::new(false),
             demux_io_failed: AtomicBool::new(false),
+            stream_read_lost: AtomicBool::new(false),
             server_stopped: AtomicBool::new(false),
             server_stop: Mutex::new(super::ServerStopNote::EMPTY),
             demux_no_video: AtomicBool::new(false),
@@ -1946,6 +1950,7 @@ impl Shared {
             .store(PlaybackState::Idle as u8, Ordering::Relaxed);
         self.demux_failed.store(false, Ordering::Relaxed);
         self.demux_io_failed.store(false, Ordering::Relaxed);
+        self.stream_read_lost.store(false, Ordering::Relaxed);
         if !for_reload {
             let mut note = self.server_stop.lock().unwrap_or_else(|e| e.into_inner());
             *note = super::ServerStopNote::EMPTY;

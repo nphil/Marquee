@@ -59,6 +59,9 @@ pub struct PlayerAdapter {
     /// The freeze safety net's memory (`stall_watch`), held beside the Engine slot because it must
     /// outlive the reloads it asks for.
     stall: super::stall_watch::StallWatch,
+    /// A lost conversion's restart, beside the Engine slot because it outlives the Engine it
+    /// replaces.
+    restart: super::stream_restart::StreamRestart,
     /// The exported window's watch, held here for the same reason: a rebuild must not forget it.
     export: super::export_watch::ExportWatch,
     /// The URI-mode probe's session (issue #1064, dev trigger `plxnative-uriprobe`): the probe plays
@@ -107,6 +110,7 @@ impl PlayerAdapter {
             queued_watch: QueuedWatch::Unwatched,
             preview_admission: None,
             stall: super::stall_watch::StallWatch::default(),
+            restart: super::stream_restart::StreamRestart::default(),
             export: super::export_watch::ExportWatch::default(),
             #[cfg(feature = "devtriggers")]
             uri: None,
@@ -378,6 +382,10 @@ impl PlayerAdapter {
     /// The freeze safety net's memory, for the pump's last word on each tick.
     pub(super) fn stall_watch(&mut self) -> &mut super::stall_watch::StallWatch {
         &mut self.stall
+    }
+
+    pub(super) fn stream_restart(&mut self) -> &mut super::stream_restart::StreamRestart {
+        &mut self.restart
     }
 
     /// The exported window's watch, for the pump's tick.

@@ -42,8 +42,23 @@ A direct-play read from a server on the home network (RFC 1918, link-local or un
 address, also inside a `plex.direct` name) that brings nothing for 3 s is reopened at the byte
 reached, over HTTP or HTTPS, and each such reopen's connect is given up after 3 s. Other servers
 keep 15 s over HTTP and libcurl's 30 s low-speed floor over HTTPS. A conversion (`start.mkv`,
-which dialogue boost plays) has no length, cannot be reopened at a byte and is read as before,
-over one link.
+which dialogue boost plays) has no length, cannot be reopened at a byte and is read over one link.
+Its connections to a server on the home network use TCP keepalive (first probe after 2 s idle,
+then every second, three unanswered), so a dead link ends the read in about 5 s while a server
+that is only silent is left alone.
+
+## A stream that fails during playback
+
+When a read fails for good after the film has shown a picture, on any server, conversion or file,
+there is no error, end of stream, scrobble or Up Next: the queued media plays out and playback
+restarts where it ends (`player/stream_restart.rs`). A conversion opens a new server session with
+the same tracks once less than 8 s is queued, and reloads onto it when the queue runs out; a file
+is reloaded then. Nothing opens while the viewer is paused. Attempts wait as reconnects do, and
+after 30 s of stopped picture the usual error screen shows. A seek, track or quality change, stop,
+app switch or new title takes over from a pending restart. A read that fails before the first
+picture goes through the failed-open recovery, and a queue that already reaches the end of the
+film ends normally. The event log has one line each for the loss, the restart, a cancellation and
+giving up.
 
 ## Proof
 

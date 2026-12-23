@@ -91,6 +91,10 @@ pub(super) enum FlightOwner {
     Claim(ClaimedRouteAction),
     /// A seek on a transcode: the start transaction its plan reserved, `Preparing(serial)`.
     Start(RouteStartTransaction),
+    /// A lost conversion's rebuild, `Preparing(serial)` like a seek's. Only the restart's own
+    /// calls take its landing ([`restart_flight_status`], [`install_restart_flight`]), when the
+    /// queue has run out.
+    Restart(RouteStartTransaction),
     /// A RECOVERY: the replacement route a failed start is owed (the rollback's rebase after a
     /// failed Original trial, the HLS fallback of a source that never opened, the rebuild that has
     /// the server convert audio the pipeline refused) — and the cold
@@ -107,7 +111,7 @@ impl FlightOwner {
     pub(super) fn serial(&self) -> u64 {
         match self {
             Self::Claim(action) => action.serial(),
-            Self::Start(ticket) | Self::Recovery(ticket) => ticket.serial,
+            Self::Start(ticket) | Self::Restart(ticket) | Self::Recovery(ticket) => ticket.serial,
         }
     }
 }
@@ -275,9 +279,64 @@ pub(super) fn take_claim_landing() -> Option<RetranscodeClaimLanding> {
 }
 
 /// [`take_claim_landing`] for one family of owners: a recovery's landing is the pump's failure
-/// branches' to drain, every other kind the playing branch's, and neither takes the other's.
+/// branches' to drain, a claim's or a seek's the playing branch's, a restart's its own.
 fn take_claim_landing_for(recovery: bool) -> Option<RetranscodeClaimLanding> {
-    take_claim_landing_if(|l| matches!(l.owner, FlightOwner::Recovery(_)) == recovery)
+    take_claim_landing_if(|l| match l.owner {
+        FlightOwner::Recovery(_) => recovery,
+        FlightOwner::Claim(_) | FlightOwner::Start(_) => !recovery,
+        FlightOwner::Restart(_) => false,
+    })
+}
+
+/// Where a lost conversion's rebuild stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartFlight {
+    Pending,
+    /// The server registered the replacement; nothing is installed.
+    Prepared,
+    Refused,
+    /// The reducer no longer waits on it.
+    Gone,
+}
+
+pub fn restart_flight_status(ticket: RouteStartTransaction) -> RestartFlight {
+    if !flight_is_current(ticket.serial) {
+        return RestartFlight::Gone;
+    }
+    if !RETRANSCODE_CLAIM_LANDED.load(Ordering::Acquire) {
+        return RestartFlight::Pending;
+    }
+    match RETRANSCODE_CLAIM_SLOT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(l) if l.owner.serial() == ticket.serial => match &l.result {
+            RetranscodeClaimResult::Rebase(landing) if matches!(landing.outcome, RebaseOutcome::Prepared(_)) => {
+                RestartFlight::Prepared
+            }
+            _ => RestartFlight::Refused,
+        },
+        _ => RestartFlight::Pending,
+    }
+}
+
+/// Install a [`RestartFlight::Prepared`] landing: the route names the new session, its start
+/// transaction is `Prepared` and the lost session is stopped. `false`: nothing was installed.
+pub fn install_restart_flight(ps: &mut PlaybackSession, ticket: RouteStartTransaction) -> bool {
+    let Some(landing) = take_claim_landing_if(|l| l.owner.serial() == ticket.serial) else { return false };
+    if !flight_is_current(ticket.serial) {
+        landing.result.discard();
+        return false;
+    }
+    end_flight(ticket.serial);
+    matches!(install_seek_landing(ps, ticket, landing.result, false), SeekVerdict::Install(_))
+}
+
+/// Give a restart's flight up: the reducer is `Stable` again and whatever the worker opened is
+/// stopped, now or when it lands ([`discard_stale_flight_landing`]).
+pub fn drop_restart_flight(ticket: RouteStartTransaction) {
+    if flight_is_current(ticket.serial) {
+        let _ = reject_route_start_preparation(ticket);
+        end_flight(ticket.serial);
+    }
+    discard_stale_flight_landing();
 }
 
 /// The worker body: try the primary attempt, and on refusal run whichever fallback the claim owes
@@ -584,7 +643,7 @@ pub fn take_ready_flight(ps: &mut PlaybackSession, newer_seek_waiting: bool) -> 
             let verdict = install_seek_landing(ps, ticket, result, newer_seek_waiting);
             Some(ReadyFlight::Seek { serial, target_ns: user_target, verdict })
         }
-        FlightOwner::Recovery(_) => unreachable!("a recovery's landing is taken by take_ready_recovery_flight"),
+        FlightOwner::Recovery(_) | FlightOwner::Restart(_) => unreachable!("taken by their own drains"),
     }
 }
 

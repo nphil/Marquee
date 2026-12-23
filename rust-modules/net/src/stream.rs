@@ -1088,6 +1088,38 @@ unsafe fn connect_any(hs: &HttpStream, head: *const libc::addrinfo, budget_ms: c
     connect_any_result(hs, head, budget_ms, &mut Pacer::new(&mut NoCheckpoint)).unwrap_or(-1)
 }
 
+thread_local!(static KEEPALIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Media connections this thread opens from here on (plaintext here, libcurl's in `curlio`) use
+/// TCP keepalive, so a link that has gone dead is reported in about 5 s rather than at the next
+/// receive timeout. A server that is alive but silent answers the probes.
+pub fn set_thread_keepalive(on: bool) {
+    KEEPALIVE.set(on);
+}
+
+/// Whether this thread's connections were asked for keepalive ([`set_thread_keepalive`]).
+pub fn thread_keepalive() -> bool {
+    KEEPALIVE.get()
+}
+
+/// First probe after 2 s idle, then one a second, and three unanswered end the connection.
+pub fn keep_alive(fd: c_int) {
+    #[cfg(target_os = "linux")]
+    for (level, name, value) in [
+        (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 2),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 1),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3),
+    ] {
+        let value: c_int = value;
+        unsafe {
+            libc::setsockopt(fd, level, name, &value as *const c_int as *const c_void, std::mem::size_of::<c_int>() as libc::socklen_t);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = fd;
+}
+
 unsafe fn set_socket_timeouts(fd: c_int, recv_timeout_ms: c_int, send_timeout_ms: c_int) {
     let recv = libc::timeval {
         tv_sec: (recv_timeout_ms.max(1) / 1000) as libc::time_t,
@@ -1527,6 +1559,9 @@ fn http_open_with_timeouts(
             &one as *const _ as *const c_void,
             4,
         );
+        if thread_keepalive() {
+            keep_alive(fd);
+        }
         // Candidate probes carry their tier budget through this same seam. These socket options
         // remain the ordinary inactivity contract; `open_deadline` below is the separate absolute
         // conservation snapshot and is removed at the header/body boundary.

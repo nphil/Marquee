@@ -2037,7 +2037,7 @@ mod acquisition;
 #[path = "ff_subs.rs"]
 mod subs;
 #[path = "ff_reconnect.rs"]
-mod reconnect;
+pub(crate) mod reconnect;
 #[path = "ff_native_audio.rs"]
 pub(crate) mod native_audio;
 #[path = "ff_lossless.rs"]
@@ -2896,6 +2896,12 @@ const BODY_SILENCE: std::time::Duration = std::time::Duration::from_millis(400);
 /// budget.
 const LAN_SILENCE: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Whether the demux thread's connections use TCP keepalive: a conversion from a server on the
+/// home network, where a dead link must be noticed while the queue still covers the restart.
+pub(crate) fn wants_keepalive(conversion: bool, host: &str) -> bool {
+    conversion && on_home_network(host)
+}
+
 /// Whether `host` is a literal address on the home network, or the `plex.direct` name of one.
 fn on_home_network(host: &str) -> bool {
     let direct = plx_plex::plex::plex_direct_literal(host).map(|address| address.to_string());
@@ -3413,9 +3419,16 @@ fn frame_read_failed(state: &mut AvioState, result: c_int) -> bool {
                 .dg_transport_reopen_failed
                 .store(f.reopen_failed, Ordering::Release);
         }
-        SHARED.demux_io_failed.store(true, Ordering::Release);
+        lose_stream();
     }
     true
+}
+
+/// A read failed for good mid-stream: what is queued is not the end of the film, and the pump
+/// restarts the stream where it ends.
+fn lose_stream() {
+    SHARED.stream_read_lost.store(true, Ordering::Release);
+    SHARED.demux_io_failed.store(true, Ordering::Release);
 }
 
 #[inline]
@@ -9509,7 +9522,7 @@ pub fn demux(
             Ok(Err(HlsExit::Failed(why))) => {
                 crate::player::log(&format!("hls: demux failed: {why}"));
                 if PUSHED_ANY.load(Ordering::Relaxed) {
-                    SHARED.demux_io_failed.store(true, Ordering::Release);
+                    lose_stream();
                 } else {
                     SHARED.fail_demux(DemuxExitClass::HlsFailed);
                 }
@@ -9517,7 +9530,7 @@ pub fn demux(
             Ok(Err(HlsExit::NotReady)) => {
                 crate::player::log("hls: demux failed: playlist resource was not ready");
                 if PUSHED_ANY.load(Ordering::Relaxed) {
-                    SHARED.demux_io_failed.store(true, Ordering::Release);
+                    lose_stream();
                 } else {
                     SHARED.fail_demux(DemuxExitClass::HlsNotReady);
                 }
