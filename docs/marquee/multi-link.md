@@ -195,16 +195,29 @@ refused and no hand-back. The answers to the Wi-Fi-bound connections arrived, th
 traffic leaving over the wired port. The links brought 145 Mbit/s together at best over 10 s,
 and failed over nine times in four and a half minutes, each link proven again within seconds.
 
+With the cable in a USB Ethernet adapter, 0.22.0 was tried on 2026-12-23 with the adapter's traffic
+dropped for 38 s and its cable left in. No picture update came more than 203 ms after the last (200
+is the normal step).
+
+- An original file of 21 Mbit/s: the adapter carried alone at 243 Mbit/s and Wi-Fi stood by. Wi-Fi
+  carried within 2 s of the loss, without a hand-back. The adapter led again 38 s after its traffic
+  returned, because a link that keeps failing its proof is tried only every 30 s.
+- A 65 Mbit/s film with dialogue boost, which is one stream over the route to the server: lost with
+  13 s queued and joined over Wi-Fi 2.1 s later. It then stayed on Wi-Fi.
+
+The helper has to keep a route to the server over every link it offers. In a first run it had none
+over Wi-Fi while the adapter led: Wi-Fi was never proven, the default reader played the film until
+the loss, and the links handed back when the adapter returned. A hand-back reopens the default
+reader in 117 to 141 ms (three cases) and stopped no picture.
+
 Not tried there:
 
-- What changed after that run: a late answer, a pause and the demuxer's absence costing no link,
-  and each connection read until it is empty.
+- What changed after the run at `ca33f3bdf`: a late answer, a pause and the demuxer's absence
+  costing no link, and each connection read until it is empty.
 - A fill at 200 Mbit/s and more. One thread decrypts every connection beside the demuxer's own
   work.
 - The server keeping its connections over many range requests, and what a connection made anew
   costs after a seek.
 - The wired port's 70 Mbit/s share against the remote controls' response time while another link
   carries at its whole rate.
-- The cost of the default reader's reopen after a hand-back.
-- A direct-play film with the cable in a USB adapter: until 0.21.0 Marquee refused the helper's
-  state there and read such a film over the default route alone.
+- An adapter whose cable is pulled during a film, and a film above 65 Mbit/s over an adapter.
