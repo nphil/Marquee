@@ -197,7 +197,10 @@ and failed over nine times in four and a half minutes, each link proven again wi
 
 With the cable in a USB Ethernet adapter, 0.22.0 was tried on 2026-12-23 with the adapter's traffic
 dropped for 38 s and its cable left in. No picture update came more than 203 ms after the last (200
-is the normal step).
+is the normal step). The sound did not survive it: LumaTV's receiver plugin lost the receiver over
+the silent cable and moved the TV's sound to its own speakers and back, after which the receiver had
+no signal until the TV was turned off and on. That is LumaTV's to fix (its `aa329b53`), and the
+sound has not been checked since.
 
 - An original file of 21 Mbit/s: the adapter carried alone at 243 Mbit/s and Wi-Fi stood by. Wi-Fi
   carried within 2 s of the loss, without a hand-back. The adapter led again 38 s after its traffic
@@ -221,3 +224,4 @@ Not tried there:
 - The wired port's 70 Mbit/s share against the remote controls' response time while another link
   carries at its whole rate.
 - An adapter whose cable is pulled during a film, and a film above 65 Mbit/s over an adapter.
+- The sound through a receiver while a link is lost. The receiver was muted in these runs.
