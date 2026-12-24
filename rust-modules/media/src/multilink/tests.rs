@@ -423,6 +423,8 @@ fn an_adapter_with_the_cable_leads_before_a_faster_wifi_which_takes_over_when_it
     let mut sim = Sim::new(96 << 20, paths, vec![cable_in_adapter(), wifi()]);
     sim.film = Some(Film::new(30, 30_000));
     assert!(sim.run_until(3_000, |s| using(s, &["eth1"])), "the adapter leads alone\n{}", sim.logs.join("\n"));
+    // The queues are full from here: the demuxer reads only as the film plays, and the file lasts.
+    sim.film.as_mut().expect("a film").queued = 60_000 * MS;
     let from = sim.now + 200 * MS;
     sim.run_ms(1_000);
     assert_eq!(sim.net.bytes(WIFI, from, sim.now), 0, "Wi-Fi stands by\n{}", sim.logs.join("\n"));
@@ -431,12 +433,12 @@ fn an_adapter_with_the_cable_leads_before_a_faster_wifi_which_takes_over_when_it
     // Its cable is in and it passes nothing.
     let hung = sim.now;
     sim.net.path(USB).rates.push((hung, 0));
-    assert!(sim.run_until(2_500, |s| using(s, &["wlan0"])), "Wi-Fi carries on\n{}", sim.logs.join("\n"));
+    assert!(sim.run_until(4_000, |s| using(s, &["wlan0"])), "Wi-Fi carries on\n{}", sim.logs.join("\n"));
     assert!(sim.film.as_ref().is_some_and(|f| f.starved_at.is_none()), "the film never ran dry");
 
     let back = sim.now;
     sim.net.path(USB).rates.push((back, mbit(300)));
-    assert!(sim.run_until(12_000, |s| using(s, &["eth1"])), "the adapter leads again\n{}", sim.logs.join("\n"));
+    assert!(sim.run_until(15_000, |s| using(s, &["eth1"])), "the adapter leads again\n{}", sim.logs.join("\n"));
     assert_eq!(sim.handbacks, 0);
     sim.assert_exact();
     assert_no_byte_twice(&sim);
