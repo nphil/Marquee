@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.22.0
+
 - With the TV's cable in a USB Ethernet adapter, films now come over the adapter first and Wi-Fi stands by as the backup, because the adapter is about twice as fast. Before this, Multi Link was off for original files while the cable was in an adapter: they used one connection only. With the cable in the TV's own port nothing changes: Wi-Fi leads.
 
 ## 0.21.0
