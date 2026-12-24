@@ -197,16 +197,22 @@ and failed over nine times in four and a half minutes, each link proven again wi
 
 With the cable in a USB Ethernet adapter, 0.22.0 was tried on 2026-12-23 with the adapter's traffic
 dropped for 38 s and its cable left in. No picture update came more than 203 ms after the last (200
-is the normal step). The sound did not survive it: LumaTV's receiver plugin lost the receiver over
-the silent cable and moved the TV's sound to its own speakers and back, after which the receiver had
-no signal until the TV was turned off and on. That is LumaTV's to fix (its `aa329b53`), and the
-sound has not been checked since.
+is the normal step).
 
 - An original file of 21 Mbit/s: the adapter carried alone at 243 Mbit/s and Wi-Fi stood by. Wi-Fi
   carried within 2 s of the loss, without a hand-back. The adapter led again 38 s after its traffic
   returned, because a link that keeps failing its proof is tried only every 30 s.
 - A 65 Mbit/s film with dialogue boost, which is one stream over the route to the server: lost with
   13 s queued and joined over Wi-Fi 2.1 s later. It then stayed on Wi-Fi.
+
+The sound was lost in those runs: LumaTV's receiver plugin could not reach the receiver over the
+silent cable and moved the TV's sound to its own speakers and back, after which the receiver had no
+signal until the TV was turned off and on. LumaTV fixed that, and both films were repeated on
+2026-12-24 with its helper `befa69bc`: the receiver held its Dolby signal throughout, as Home
+Assistant's history of it shows. The original file behaved as before. The film with dialogue boost
+was lost with 2 s queued and joined 2.7 s later, and the picture stopped for 190 ms. Its reserve
+was smaller because the read-ahead allowance follows the TV's free memory: 42 to 77 MiB for video
+before that loss, 140 to 161 MiB before the first run's.
 
 The helper has to keep a route to the server over every link it offers. In a first run it had none
 over Wi-Fi while the adapter led: Wi-Fi was never proven, the default reader played the film until
@@ -224,4 +230,3 @@ Not tried there:
 - The wired port's 70 Mbit/s share against the remote controls' response time while another link
   carries at its whole rate.
 - An adapter whose cable is pulled during a film, and a film above 65 Mbit/s over an adapter.
-- The sound through a receiver while a link is lost. The receiver was muted in these runs.
