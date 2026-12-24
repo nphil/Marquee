@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- With the TV's cable in a USB Ethernet adapter, films now come over the adapter first and Wi-Fi stands by as the backup, because the adapter is about twice as fast. Before this, Multi Link was off for original files while the cable was in an adapter: they used one connection only. With the cable in the TV's own port nothing changes: Wi-Fi leads.
+
 ## 0.21.0
 
 - M-Ray's pause screen, reworked. Name tags sit on the faces at the right spot whatever the picture mode, are placed together so each one reads as its own, and use the same grey glass as the transport's buttons. Without tags (cartoons, no faces found, or M-Ray unreachable) only people named in the subtitles stand beside the Cast dock with their names; the dock counts just the people not already on screen, and the row of circles opens only from it. Only one button looks selected at a time, the key hint shows how many times to press Up, and films Plex converts while copying the picture are now matched to the exact paused frame. OK keeps resuming until Up moves into M-Ray. M-Ray now keeps asking for up to 45 seconds instead of giving up after 4, works with the pointer, stays clear of subtitles, shows trivia in full, and opens Plex's person page where Requests is not set up. Each film or episode is also announced to the service a few seconds in, so the first pause is quicker.

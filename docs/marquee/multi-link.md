@@ -1,8 +1,9 @@
 # Multi Link
 
 A direct-play film can be fetched over more than one of the TV's links to the Plex server's
-network: the built-in 100 Mbit/s wired port, Wi-Fi and a USB Ethernet adapter. LumaTV's Multi
-Link plugin prepares the links and says which exist. Marquee's playback engine proves each one
+network: the built-in 100 Mbit/s wired port, Wi-Fi and a USB Ethernet adapter. With the cable in
+an adapter, the adapter leads and Wi-Fi is the backup; with it in the built-in port, Wi-Fi leads.
+LumaTV's Multi Link plugin prepares the links and says which exist. Marquee's playback engine proves each one
 and decides which carry. Plex's other requests (metadata, timeline, subtitles, images) stay on
 the default route.
 
@@ -21,7 +22,9 @@ The helper publishes one state on loopback
 it every 10 s while there is none, every 2 s while it offers nothing and four times a second
 while it offers links. The state
 counts only while it is enabled, active, of schema 1 and no older than it vouches for (2 s at
-most), and only its IPv4 addresses on the wired port's subnet are links.
+most), and only its IPv4 addresses on the wired link's subnet are links. The wired link is the one
+the state names as `controlInterface`, the default route: the built-in port, or the adapter that
+has the cable.
 
 With no such state the reader does nothing: no request is made over any link, the default
 reader does all the work, and the film starts no later than without the plugin.
@@ -75,7 +78,9 @@ restarts where it stopped.
 splices onto Wi-Fi once the route to the server has been Wi-Fi for 30 s and at least 20 s of film is
 queued, and only if the film's mean bitrate is above 60 Mbit/s. A lighter film leaves the TV's
 100 Mbit/s wired port enough reserve and stays on it until the next seek or episode. A film that
-never lost its stream is not touched.
+never lost its stream is not touched. With the cable in a USB adapter the route to the server is
+the adapter's, so there is no way back to Wi-Fi: a film that went to Wi-Fi when the adapter failed
+stays there until the next seek or episode.
 
 It is tried once per loss. If the server refuses the new session, playback carries on over the old
 connection. Once the old read has stopped, a failed join gets one more splice; if that fails too,
@@ -94,31 +99,36 @@ or restart, a cancellation and giving up.
 A link carries nothing until 64 KiB fetched over a connection bound to its address equals, byte
 for byte, what the default reader delivered for the same range, under an answer that names the
 same file: a `206` for the range asked, the size the default reader opened, and an unchanged
-strong `ETag` (else `Last-Modified`). The wired port is always proven, as the place a failed
+strong `ETag` (else `Last-Modified`). The wired link is always proven, as the place a failed
 range goes. Of the other links the most promising is proven, and a further one only when the
 proven ones do not cover the film. Redirects are never followed. An answer that is not the file
 ends Multi Link for that film.
 
 ## Which link carries
 
-The stream moves from the default reader to the links once a link other than the wired port is
-proven. The file ahead of the demuxer is cut into ranges of about 150 ms at the fetching link's
+The stream moves from the default reader to the links once a link beside the wired one is proven. The file ahead of the demuxer is cut into ranges of about 150 ms at the fetching link's
 rate (128 KiB to 1 MiB), each fetched over one link and read out in file order.
 
 A link that has not carried yet shows its rate over its first eight ranges. A link covers the
-film when it brings 115% of the film's mean bitrate. While any proven link other than the wired
-port does, the wired port stands by, however much faster it is, and is left to game streaming and
-the remotes: the fastest of the others leads and carries alone. The wired port leads only when no
-other proven link covers the film. The others join a lead that does not cover it. They also join,
-the wired port included, while less than 8 s of film is queued, until 16 s are, unless the lead
-alone brings four times the film's bitrate.
+film when it brings 115% of the film's mean bitrate. The first of these that covers it leads and
+carries alone:
+
+1. a USB adapter, however fast Wi-Fi is: on the TV it brings 331 Mbit/s, Wi-Fi 148 to 185
+   (measured 2026-11-21 to 2026-12-23), and it has no radio to lose;
+2. Wi-Fi;
+3. the built-in port, which is otherwise left to game streaming and the remotes, even where it is
+   faster than Wi-Fi.
+
+The others join a lead that does not cover the film. They also join, the built-in port included,
+while less than 8 s of film is queued, until 16 s are, unless the lead alone brings four times the
+film's bitrate.
 
 While the queues are full the demuxer reads at the film's own pace, so a rate seen then can only
 raise a link's rate, never lower it.
 
-While another link carries too, the wired port is given ranges at no more than 70 Mbit/s, so the
-TV's own traffic and its remote controls keep the rest. Where the wired port alone at its full
-rate carries more than the others beside that share, it carries alone.
+While another link carries too, the built-in port is given ranges at no more than 70 Mbit/s, so
+the TV's own traffic and its remote controls keep the rest. Where it alone at its full rate
+carries more than the others beside that share, it carries alone. An adapter has no such limit.
 
 Every turn reads each connection until it is empty, so while the queues fill the wired port
 brings its share and every other link what it carries. libcurl 7.53 hands over one TLS record
@@ -149,7 +159,7 @@ moves too when the demuxer would wait for it, but its request stays out: the lin
 connections is held against no link, and neither is a link that nothing is asked of.
 
 With no proven link left, or a helper state that stops vouching for itself, the default reader
-reopens at the read position and the film goes on over the wired port. A helper that withdraws
+reopens at the read position and the film goes on over the route to the server. A helper that withdraws
 every link, or restarts, leaves the bytes already in hand: they are read out first, and the
 default reader is opened where they end.
 
@@ -170,7 +180,7 @@ Lines in `/tmp/plxnative-events.log`:
 | `multilink: fill N Mbit/s (<link> N, <link> N) reserve N→N ms in N ms` | The queues were filled, after a start, a seek or a stretch that ran them down: what the links brought together and each alone, the least and the last media queued, and how long it took. A fill under a second has no line. |
 | `multilink: <link> failed (<why>), failovers N` | A carrying link lost its ranges. |
 | `multilink: <link> is slow, its range goes to another link` | A range was moved before its link failed. The link is planned slower, or heard for 500 ms if it has gone quiet. |
-| `multilink: <link> set aside at N Mbit/s` | The wired port carries alone at its full rate. |
+| `multilink: <link> set aside at N Mbit/s` | The built-in port carries alone at its full rate. |
 | `multilink: <link> may carry again` | A link proven again after a failure is trusted again. |
 | `multilink: <link> is no longer offered` | The helper dropped the link. |
 | `multilink: handing back at byte N: <why>` | The default reader takes the stream back. |
@@ -196,4 +206,5 @@ Not tried there:
 - The wired port's 70 Mbit/s share against the remote controls' response time while another link
   carries at its whole rate.
 - The cost of the default reader's reopen after a hand-back.
-- A USB Ethernet adapter.
+- A direct-play film with the cable in a USB adapter: until 0.21.0 Marquee refused the helper's
+  state there and read such a film over the default route alone.

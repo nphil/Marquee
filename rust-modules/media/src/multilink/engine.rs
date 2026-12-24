@@ -14,9 +14,10 @@
 //! * **Ranges.** The file ahead of the demuxer is cut into ranges of about [`RANGE_SPAN_MS`] of
 //!   the fetching link's measured rate. Each has one slot in the window, in file order, so what
 //!   arrives out of order is read out in order.
-//! * **Which link.** The fastest proven link carries alone while it covers the film. The others
-//!   join when it does not or the reserve is low, and a range goes to the idle link that will
-//!   finish it first, or to a slower one only when the demuxer will not be waiting for it.
+//! * **Which link.** The fastest proven link carries alone while it covers the film, a USB adapter
+//!   before Wi-Fi and the built-in wire last. The others join when it does not or the reserve is
+//!   low, and a range goes to the idle link that will finish it first, or to a slower one only when
+//!   the demuxer will not be waiting for it.
 //! * **The wire's share.** While another link carries too, the built-in wire is given ranges at
 //!   no more than [`WIRE_SHARE`], so the TV's controls keep the rest of it.
 //! * **Doubt.** An answer that is not the object ends ranges for the file. A link that stalls
@@ -272,6 +273,12 @@ impl Link {
     /// The built-in wire, the one link whose share is ever limited.
     fn wire(&self) -> bool {
         self.who.control && self.who.kind == Kind::Ethernet
+    }
+
+    /// A USB adapter: on the TV about twice what Wi-Fi brings (331 against 148 to 185 Mbit/s), and
+    /// no radio to lose.
+    fn adapter(&self) -> bool {
+        self.who.kind == Kind::UsbEthernet
     }
 }
 
@@ -1059,13 +1066,17 @@ impl Engine {
                 link.filled = 0;
             }
         }
-        // The wired port is the TV's own traffic's and its remote controls': while another proven
-        // link covers the film it does not lead, whatever its rate.
+        // The built-in port is the TV's own traffic's and its remote controls': while another
+        // proven link covers the film it does not lead, whatever its rate. An adapter that covers
+        // the film leads before Wi-Fi, which stands by as the backup.
         let spare = |link: &Link| {
             link.proven() && !link.wire() && demand.film_bps > 0 && link.rate * 8 * 100 >= demand.film_bps * COVERS_PERCENT
         };
         let wire_stands_by = self.links.iter().any(spare);
-        let may_lead = |link: &Link| if wire_stands_by { spare(link) } else { link.proven() };
+        let adapter_leads = self.links.iter().any(|link| spare(link) && link.adapter());
+        let may_lead = |link: &Link| {
+            if wire_stands_by { spare(link) && (link.adapter() || !adapter_leads) } else { link.proven() }
+        };
         let mut fastest: Option<usize> = None;
         for (at, link) in self.links.iter().enumerate() {
             if may_lead(link) && fastest.is_none_or(|best| link.rate > self.links[best].rate) {
@@ -1099,9 +1110,10 @@ impl Engine {
         self.using.clear();
         self.using.push(self.links[lead].key);
         for (at, link) in self.links.iter().enumerate() {
-            // Beside a wire that covers the film, a link that has not carried yet shows its
-            // rate, and takes the lead if it is the faster.
-            let joins = if alone { link.wire() } else { !self.covered || (wire_leads && !tried(link)) };
+            // Beside a wire that covers the film, a link that has not carried yet shows its rate,
+            // and takes the lead if it is the better one. So does an adapter plugged in beside
+            // Wi-Fi.
+            let joins = if alone { link.wire() } else { !self.covered || (!tried(link) && (wire_leads || link.adapter())) };
             if at != lead && link.proven() && joins {
                 self.using.push(link.key);
             }

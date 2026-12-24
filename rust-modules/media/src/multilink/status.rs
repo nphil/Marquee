@@ -34,7 +34,8 @@ pub struct Candidate {
     pub address: Ipv4Addr,
     pub prefix: u8,
     pub carrier_changes: u64,
-    /// The built-in wire, which the TV's own traffic and its remote controls use.
+    /// The wired default route, which the TV's own traffic and its remote controls use: the
+    /// built-in port, or the USB adapter that has the cable.
     pub control: bool,
 }
 
@@ -106,9 +107,9 @@ pub fn usable(latest: &Result<Status, Unusable>, now_ms: Option<u64>) -> Result<
     }
 }
 
-/// Read the helper's answer. The control link is the built-in wire the state names; the others
-/// are kept only when they are IPv4 addresses on its subnet, which is what the helper's routes
-/// were made for.
+/// Read the helper's answer. The control link is the wired one the state names, built in or an
+/// adapter; the others are kept only when they are IPv4 addresses on its subnet, which is what the
+/// helper's routes were made for.
 pub fn parse(body: &[u8]) -> Result<Status, Unusable> {
     let root: Value = serde_json::from_slice(body).map_err(|_| Unusable::Malformed)?;
     if root.get("ok").and_then(Value::as_bool) != Some(true) || root.get("topic").and_then(Value::as_str) != Some(TOPIC) {
@@ -142,7 +143,7 @@ pub fn parse(body: &[u8]) -> Result<Status, Unusable> {
         }
     }
     let wire = candidates.iter().find(|c| c.control).ok_or(Unusable::Malformed)?;
-    if wire.kind != Kind::Ethernet {
+    if wire.kind == Kind::Wifi {
         return Err(Unusable::Malformed);
     }
     let (subnet, prefix) = (network(wire.address, wire.prefix), wire.prefix);

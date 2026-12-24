@@ -22,6 +22,11 @@ fn usb() -> Candidate {
     candidate("eth1", Kind::UsbEthernet, USB)
 }
 
+/// The television with its cable in the USB adapter: the adapter is the wired default route.
+fn cable_in_adapter() -> Candidate {
+    Candidate { control: true, ..usb() }
+}
+
 /// The owner's television: a 100 Mbit/s wire that carries 94, and Wi-Fi that carries 180.
 fn wire_and_wifi(len: usize) -> Sim {
     Sim::new(len, vec![Path::new(WIRE, mbit(94)), Path::new(WIFI, mbit(180))], vec![wire(), wifi()])
@@ -405,6 +410,65 @@ fn an_unplugged_adapter_is_retired_and_the_other_links_carry_on() {
     assert_eq!(sim.handbacks, 0);
 }
 
+/// The links named by the last `using` line.
+fn using(sim: &Sim, interfaces: &[&str]) -> bool {
+    sim.logs.iter().rfind(|l| l.contains("using ")).is_some_and(|l| {
+        ["eth0", "eth1", "wlan0"].iter().all(|i| l.contains(i) == interfaces.contains(i))
+    })
+}
+
+#[test]
+fn an_adapter_with_the_cable_leads_before_a_faster_wifi_which_takes_over_when_it_hangs() {
+    let paths = vec![Path::new(USB, mbit(300)), Path::new(WIFI, mbit(500))];
+    let mut sim = Sim::new(96 << 20, paths, vec![cable_in_adapter(), wifi()]);
+    sim.film = Some(Film::new(30, 30_000));
+    assert!(sim.run_until(3_000, |s| using(s, &["eth1"])), "the adapter leads alone\n{}", sim.logs.join("\n"));
+    let from = sim.now + 200 * MS;
+    sim.run_ms(1_000);
+    assert_eq!(sim.net.bytes(WIFI, from, sim.now), 0, "Wi-Fi stands by\n{}", sim.logs.join("\n"));
+    assert!(!sim.logged("held to 70"), "an adapter's share is not limited");
+
+    // Its cable is in and it passes nothing.
+    let hung = sim.now;
+    sim.net.path(USB).rates.push((hung, 0));
+    assert!(sim.run_until(2_500, |s| using(s, &["wlan0"])), "Wi-Fi carries on\n{}", sim.logs.join("\n"));
+    assert!(sim.film.as_ref().is_some_and(|f| f.starved_at.is_none()), "the film never ran dry");
+
+    let back = sim.now;
+    sim.net.path(USB).rates.push((back, mbit(300)));
+    assert!(sim.run_until(12_000, |s| using(s, &["eth1"])), "the adapter leads again\n{}", sim.logs.join("\n"));
+    assert_eq!(sim.handbacks, 0);
+    sim.assert_exact();
+    assert_no_byte_twice(&sim);
+}
+
+#[test]
+fn a_cable_moved_into_the_adapter_during_a_film_takes_the_lead_from_wifi() {
+    let paths = vec![Path::new(WIRE, mbit(94)), Path::new(WIFI, mbit(180)), Path::new(USB, mbit(300))];
+    let mut sim = Sim::new(64 << 20, paths, vec![wire(), wifi()]);
+    sim.film = Some(Film::new(30, 30_000));
+    assert!(sim.run_until(3_000, |s| using(s, &["wlan0"])), "Wi-Fi leads\n{}", sim.logs.join("\n"));
+    let moved = sim.now;
+    sim.net.path(WIRE).rates.push((moved, 0));
+    sim.offered = vec![cable_in_adapter(), wifi()];
+    assert!(sim.run_until(8_000, |s| using(s, &["eth1"])), "the adapter leads\n{}", sim.logs.join("\n"));
+    assert_eq!(sim.handbacks, 0);
+    sim.assert_exact();
+}
+
+#[test]
+fn an_adapter_too_slow_for_the_film_shares_it_with_wifi() {
+    let paths = vec![Path::new(USB, mbit(50)), Path::new(WIFI, mbit(60))];
+    let mut sim = Sim::new(48 << 20, paths, vec![cable_in_adapter(), wifi()]);
+    sim.film = Some(Film::new(80, 20_000));
+    assert!(sim.run_until(3_000, |s| using(s, &["eth1", "wlan0"])), "both carry\n{}", sim.logs.join("\n"));
+    let from = sim.now + 300 * MS;
+    sim.run_ms(1_500);
+    let both = bps(sim.net.bytes(USB, from, sim.now) + sim.net.bytes(WIFI, from, sim.now), sim.now - from);
+    assert!(both > 90_000_000, "together they carry {both} bit/s\n{}", sim.logs.join("\n"));
+    sim.assert_exact();
+}
+
 fn state(value: &str) -> Vec<u8> {
     format!(r#"{{"ok":true,"api":1,"version":"0.9.0","topic":"network.multi-link","value":{value}}}"#).into_bytes()
 }
@@ -425,6 +489,17 @@ fn only_ipv4_addresses_on_the_wire_s_subnet_are_candidates() {
     assert_eq!((status.boot, status.sampled_ms, status.valid_for_ms), (7, 50_000, 1_000));
     let wifi = Candidate { carrier_changes: 4, ..wifi() };
     assert_eq!(status.candidates, [wire(), wifi], "the IPv6 address and the other network are not offered");
+}
+
+/// What the helper published on the television on 2026-12-23 with the cable in a USB adapter.
+#[test]
+fn a_usb_adapter_with_the_cable_is_the_control_link() {
+    let status = status::parse(&state(r#"{"active":true,"boot":1798067514360,"candidates":[
+        {"address":"192.168.5.44","carrierChanges":2,"interface":"eth1","kind":"usb-ethernet","nominalMbps":1000,"prefix":24,"rxBytes":3753525683,"signalDbm":null,"txBytes":35320129},
+        {"address":"192.168.5.31","carrierChanges":1,"interface":"wlan0","kind":"wifi","nominalMbps":null,"prefix":24,"rxBytes":3520632263,"signalDbm":-52,"txBytes":26572721}],
+        "controlInterface":"eth1","enabled":true,"generation":13,"ipv4Only":true,"linkSocket":"/tmp/lumatv-link.sock","rates":[],"reason":"Ready","sampledUptimeMs":50000,"schema":1,"validForMs":1000}"#))
+        .expect("a usable state");
+    assert_eq!(status.candidates, [Candidate { carrier_changes: 2, ..cable_in_adapter() }, wifi()]);
 }
 
 #[test]
