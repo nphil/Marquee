@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.24.2
 
 - Marquee no longer crashes while the TV closes it in the background, for example when a game starts. Playback had already stopped by then and the place in the film had been reported.
 
