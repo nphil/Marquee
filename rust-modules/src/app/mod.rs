@@ -169,7 +169,7 @@ extern "C" {
     fn SDL_PushEvent(event: *const c_void) -> c_int;
     fn SDL_GL_SwapWindow(win: *mut c_void);
     // Tests only: the app never quits SDL, see `run::shutdown`.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "hostsim"))]
     #[cfg_attr(not(feature = "devtriggers"), allow(dead_code))]
     fn SDL_Quit();
     // The system on-screen keyboard. A PLAIN link, not `dynlib!`, and the rule in `dynlib.rs` is
