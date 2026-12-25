@@ -1816,7 +1816,7 @@ fn a_cdn_trailer_is_dialled_on_443_from_its_address_to_its_segments() {
     assert!(hls::InheritedAuth::public(&master).is_ok(), "fetched without a credential");
     let text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4707000,CODECS=\"mp4a.40.2,avc1.4D401F\",RESOLUTION=1920x1080\nhttps://vod.plexvideos.com/t/a/variant_7.m3u8\n";
     let variant = hls::parse_public_master(&master, text).unwrap().variant.resource;
-    let text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nhttps://vod.plexvideos.com/t/a/segment_0.ts\n#EXT-X-ENDLIST\n";
+    let text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10.0,\nhttps://vod.plexvideos.com/t/a/segment_0.ts\n#EXT-X-ENDLIST\n";
     let media = hls::parse_media(&variant, text).unwrap();
     assert_eq!((media.segments[0].resource.origin.port(), media.segments[0].resource.path.as_str()), (443, "/t/a/segment_0.ts"));
 

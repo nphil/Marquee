@@ -118,6 +118,7 @@ mod imp {
         "dt.about",
         "dt.alt",
         "dt.bio",
+        "dt.photos",
         "dt.tracks",
         "dt.versions",
         "find.panel",

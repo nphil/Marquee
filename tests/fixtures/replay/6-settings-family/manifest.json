@@ -1,7 +1,7 @@
 {
  "anchor": true,
  "blobs": false,
- "build": "0.16.0-dev",
+ "build": "0.24.0-dev",
  "clock": {
   "start": 0
  },
@@ -173,7 +173,7 @@
   "probe": "controlled=home version=1"
  },
  "schema": 3,
- "state_fp": 16239030934156424465,
+ "state_fp": 16477755398825319573,
  "triggers": [
   "plxnative-app-init",
   "plxnative-rec",

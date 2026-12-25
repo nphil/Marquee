@@ -460,6 +460,7 @@
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "virtual": {"preroll": 760, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "right", "right", "right", "ok", "ok", "right"], "overlay": true},
       "expect_http": [{"path": "/v1/photos"}],
+      "expect_focus": {"route": "person"},
       "outputs": [{"file": "ux-discover-person-photos.jpg", "size": "1920x1080"}]
     },
     {
@@ -469,6 +470,8 @@
       "mray_link": true,
       "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
       "virtual": {"preroll": 760, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "right", "right", "right", "ok", "right", "ok"], "overlay": true},
+      "expect_focus": {"route": "person"},
+      "expect_http": [{"path": "/api/v1/person/5003"}],
       "outputs": [{"file": "ux-discover-person-bio.jpg", "size": "1920x1080"}]
     },
     {
