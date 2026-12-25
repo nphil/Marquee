@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.24.1
 
 - A widescreen trailer behind a title's details covers the whole screen, like the picture it replaces. It used to leave a black bar with a hard edge running through the title. In full screen it still shows whole.
 
