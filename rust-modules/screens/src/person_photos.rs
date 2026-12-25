@@ -292,7 +292,7 @@ impl PersonPhotosScreen {
             self.draw_thumb(p, i, r, rad, f);
         }
         if base.tex != 0 {
-            p.alpha(base.shown).tex_carded(base.tex, r.cover_uv(base.w, base.h, plx_ui::Crop::Headshot), r, rad, theme::TINT_WHITE, f);
+            put(p.alpha(base.shown), base.tex, r.cover_uv(base.w, base.h, plx_ui::Crop::Headshot), r, rad, f);
         }
         if self.zoomed && i == self.at {
             let (w, h) = self.res(i, true);
@@ -315,7 +315,7 @@ impl PersonPhotosScreen {
             Some(face) => r.cover_uv_at(image.w, image.h, middle(face)),
             None => r.cover_uv(image.w, image.h, plx_ui::Crop::Headshot),
         };
-        p.alpha(image.shown).tex_carded(image.tex, uv, r, rad, theme::TINT_WHITE, f);
+        put(p.alpha(image.shown), image.tex, uv, r, rad, f);
     }
 
     fn paint<H: AppLike>(&self, f: &DrawFrame<'_, '_, H>) {
@@ -414,6 +414,16 @@ impl PersonPhotosScreen {
 
 /// Air between the date and the event.
 const EVENT_GAP: f32 = 18.0;
+
+/// A picture as a card, or bare once its corners are square (full screen): the card's shader draws
+/// its shadow outside the corners, and with none the picture's own edge would run on into it.
+fn put(p: Painter, tex: u32, uv: [f32; 4], r: Rect, rad: f32, f: f32) {
+    if rad < 1.0 {
+        p.tex_uv(tex, uv, r, 0.0, theme::TINT_WHITE);
+    } else {
+        p.tex_carded(tex, uv, r, rad, theme::TINT_WHITE, f);
+    }
+}
 
 fn middle(face: FaceBox) -> (f32, f32) {
     (face.x + face.w * 0.5, face.y + face.h * 0.5)
