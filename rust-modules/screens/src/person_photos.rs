@@ -400,14 +400,23 @@ impl PersonPhotosScreen {
         }
     }
 
-    /// The pictures one key away and beyond, so a step finds the next one ready.
-    fn fetch_ahead(&self, sid: u16) {
-        for i in [self.at + 1, self.at + 2, self.at.wrapping_sub(1), self.at + 3] {
-            let Some(photo) = self.photos.get(i) else { continue };
-            let (w, h) = self.res(i, false);
-            if widgets::warm_tex_on(sid, &photo.url, w, h, 0) != plx_ui::tex::Warm::Known {
-                return;
+    /// The next picture to come into view on the right, so a step finds it ready. One and no more:
+    /// two that are not on screen can only have the store's last free slot by turns, each fetched and
+    /// decoded again as the other lands.
+    fn next_hidden(&self) -> Option<usize> {
+        let mut next = None;
+        self.stage().each(|i, s| {
+            if next.is_none() && i > self.at && s.x >= self.wide.pos {
+                next = Some(i);
             }
+        });
+        next
+    }
+
+    fn fetch_ahead(&self, sid: u16) {
+        if let Some(i) = self.next_hidden() {
+            let (w, h) = self.res(i, false);
+            widgets::warm_tex_on(sid, &self.photos[i].url, w, h, 0);
         }
     }
 }
@@ -626,6 +635,10 @@ mod tests {
             s.small().each(&mut count);
             assert!(n <= plx_ui::tex::ON_SCREEN_ART_MAX, "{n} at {}", s.pos.pos);
         }
+        s.at = 3;
+        s.pos.jump(3.0);
+        let next = s.next_hidden().unwrap();
+        assert!(s.stage().slot(next - 1).unwrap().x < s.wide.pos && s.stage().slot(next).unwrap().x >= s.wide.pos);
     }
 
     #[test]
