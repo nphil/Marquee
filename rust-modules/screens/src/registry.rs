@@ -2658,7 +2658,7 @@ where
                 Box::new(page)
             }
             AppArg::Content(ContentArg::Person { sid, key, guid, name, thumb }) => {
-                let mut page = crate::person::PersonScreen::new(entry, *sid, key.clone(), guid.clone(), name.clone(), thumb.clone());
+                let mut page = crate::person::PersonScreen::new(entry, *sid, key.clone(), guid.clone(), name.clone(), thumb.clone()).at_instance(id);
                 if let PageMemory::Person(memory) = &ret.memory { page.restore(memory); }
                 Box::new(page)
             }
@@ -2682,7 +2682,7 @@ where
                 Box::new(crate::requests::RequestsScreen::themed(entry, id, keyword))
             }
             AppArg::Content(ContentArg::RequestPerson { tmdb }) => {
-                let mut page = crate::person::PersonScreen::tmdb(entry, *tmdb);
+                let mut page = crate::person::PersonScreen::tmdb(entry, *tmdb).at_instance(id);
                 if let PageMemory::Person(memory) = &ret.memory { page.restore(memory); }
                 Box::new(page)
             }

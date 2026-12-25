@@ -6,6 +6,7 @@
 - Trailers no longer stop for good after 14 of them. That limit counted every trailer since the app was started; now only a real shortage of memory holds them back.
 - A performer's biography opens in a window made for reading: their portrait tall on the left, the text large beside it, with their age. It grows out of the round portrait and is only as tall as the text needs.
 - OK on a performer's picture opens their photos: one large, the next ones beside it, newest first, over a strip of all of them, with the date, the event and the photographer where they are known. Left and Right walk, OK fills the screen, Back leaves. The photos are collected by M-Ray (Settings > Integrations); without it the window shows the portrait. A small mark on the picture says when there are more.
+- A performer's page has something selected as soon as it has loaded, so OK works without pressing an arrow first.
 
 ## 0.23.0
 

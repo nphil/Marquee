@@ -32,11 +32,9 @@ use plx_machine::machine::{
 };
 use plx_machine::present::Provenance;
 use plx_ui::screen::{
-    At, AxisMask, By, Dir, DrawFrame, EdgeRule, ElemKind, FocusSource, FocusedCard, Focusable, GroupKind,
+    At, AxisMask, By, Dir, DrawFrame, EdgeRule, ElemKind, Enter, FocusSource, FocusTarget, FocusedCard, Focusable, GroupKind,
     GroupSpec, HitSource, Link, RenderStrategy, Screen, ScreenEvent, Seat,
 };
-#[cfg(test)]
-use plx_ui::screen::Enter;
 use plx_ui::text_view::TextView;
 use plx_ui::hstack::Item;
 use plx_ui::theme;
@@ -136,7 +134,7 @@ const fn text_w_const(d: f32) -> f32 {
 const BIO_W: f32 = text_w_const(PORTRAIT_EXP);
 const BIO_LINES: usize = 3;
 const BIO_LEAD: f32 = 40.0;
-const HL_PAD_X: f32 = 26.0;
+const HL_PAD_X: f32 = 20.0;
 const HL_PAD_Y: f32 = 24.0;
 const BIO_MORE_GAP: f32 = theme::space::LG;
 // The owner's reference mock, 2026-09-19: the Filmography pill sits one rung under the shelf
@@ -484,6 +482,8 @@ pub struct PersonScreen {
     /// The page's layout, one scroll, groups, reconcile and the shelves (`ui::cards::Stack`).
     /// Presentation, not logical state — its motion is in the canon, its content is the store's.
     stack: Stack<Sec>,
+    /// This page's own address, for the seat it gives itself; `None` until [`Self::at_instance`].
+    instance: Option<plx_machine::machine::InstanceId>,
     /// This page has already asked the Person store to close the slot it owned. §3.4's
     /// `pop_sequence` delivers `WillLeave(ForGood)` AND `Unmount` to the same body, and both land
     /// in the teardown arm below; an un-latched `self.person(cx).is_some()` guard there reads a
@@ -549,6 +549,7 @@ impl PersonScreen {
             page: Page::new(entry, sid, key, guid, name, thumb),
             // A page that leaves focus (a menu over it, a pointer gone) rests at the top.
             stack: Stack::new(entry).hold_hint().home_when_unfocused(true),
+            instance: None,
             teardown_closed: false,
         }
     }
@@ -1399,6 +1400,26 @@ impl PersonScreen {
     }
 }
 
+impl PersonScreen {
+    pub fn at_instance(mut self, instance: plx_machine::machine::InstanceId) -> Self {
+        self.instance = Some(instance);
+        self
+    }
+
+    /// The page opens before its person has landed, so entering it found nothing to focus. Its first
+    /// landing gets the seat, or OK would do nothing until an arrow is pressed.
+    fn seat_first_landing<H: ContentLike + PersonLike>(&self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        use plx_machine::machine::{Delivery, Fx, MachineId};
+        let Some(instance) = self.instance else { return };
+        if cx.focus.current.is_none() && cx.focus.remembered.is_empty() && !H::person(cx).loading() {
+            fx.push(Fx::Deliver(
+                MachineId::Instance(instance),
+                Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { focus: FocusTarget::ContainerGroup(GroupId(0)) })),
+            ));
+        }
+    }
+}
+
 impl<H: ContentLike + PersonLike> Machine<H> for PersonScreen {
     type Ev = ScreenEvent<H>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) -> Handled {
@@ -1428,6 +1449,7 @@ impl<H: ContentLike + PersonLike> Machine<H> for PersonScreen {
             ScreenEvent::Tick(t) => {
                 if live {
                     self.page.post_tick(*t, cx, fx);
+                    self.seat_first_landing(cx, fx);
                 }
                 Handled::Yes
             }
@@ -2375,6 +2397,34 @@ mod tests {
             plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(ContentArg::Detail { sid, rk })))
                 if *sid == ServerId::UNSET && rk == "m0"
         )));
+        store.run(PersonCmd::Close);
+    }
+
+    /// The page a cast bubble opens is entered before its person has landed. Its landing takes the
+    /// focus once, and never from someone who has already moved.
+    #[test]
+    fn the_first_landing_takes_the_focus_so_ok_works_at_once() {
+        let _serial = plx_base::testlock::serial();
+        let mut store = plx_data::stores::person::PersonStore::default();
+        let mut s = PersonScreen::tmdb(EntryId(0), 7).at_instance(plx_machine::machine::InstanceId(3));
+        let mut present = plx_machine::present::Present::new();
+        let mut seats = |s: &mut PersonScreen, store: &plx_data::stores::person::PersonStore, focus: Option<u32>| {
+            let current = focus.map(|elem| plx_machine::machine::FocusKey { entry: EntryId(0), elem });
+            let cxv = Cx { focus: FocusRead { current, ..Default::default() }, ..cx(&FixtureMeasure, store.view()) };
+            let mut buf: Vec<plx_machine::machine::Stamped<PersonHost>> = Vec::new();
+            let mut fx = Effects::new(&mut buf, plx_machine::machine::MachineId::Input, &mut present);
+            Machine::<PersonHost>::step(s, &ScreenEvent::Tick(Tick { ms: 16, dt_us: 16_667 }), &cxv, &mut fx);
+            drop(fx);
+            buf.iter().filter(|st| matches!(&st.fx,
+                plx_machine::machine::Fx::Deliver(plx_machine::machine::MachineId::Instance(i), plx_machine::machine::Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { .. })))
+                    if i.0 == 3)).count()
+        };
+        let seat = |answered| plx_data::person::TmdbPerson { tmdb: 7, name: "Keanu".into(), answered, ..Default::default() };
+        store.run(PersonCmd::Tmdb(Box::new(seat(false))));
+        assert_eq!(seats(&mut s, &store, None), 0, "nothing to seat on yet");
+        store.run(PersonCmd::Tmdb(Box::new(seat(true))));
+        assert_eq!(seats(&mut s, &store, Some(PORTRAIT_ELEM)), 0, "already moved");
+        assert_eq!(seats(&mut s, &store, None), 1);
         store.run(PersonCmd::Close);
     }
 
