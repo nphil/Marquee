@@ -195,3 +195,11 @@ his profile.
   strip reads the first 100 queue records; on Sonarr it needs v4 to match TMDB IDs. Download clients
   such as NZBGet are reported through those queues, not contacted directly. A download shared by
   several seasons has one combined percentage, never a separate estimate per season.
+- **A finished request becomes the library's page** (`plex/src/plex/owned.rs`, `app/requests.rs`).
+  Three sources, in the order they usually speak: the server's notification feed, Seerr's
+  `ratingKey` (or `ratingKey4k` for a title held only in 4K), and, when Radarr or Seerr say the title
+  is there but not where, a read of the server's 40 newest additions (`seek_arrival`, at most every
+  20 s while the page is open). A film whose record has no external ids is placed by the
+  `{tmdb-…}` tag in its folder's name, and on a server the account owns Marquee has Plex finish the
+  record once (`Client::mend`; `docs/pms-api.md` §2e). Without the tag such a film waits for Plex's
+  nightly maintenance, so Radarr's folder format needs `{tmdb-{TmdbId}}`.

@@ -521,6 +521,26 @@ Discover guid to a server's own ratingKey; `docs/watchlist.md`.)
 
 ---
 
+## 2e. A film added without its details — `PUT …/refresh`, `GET …/matches`, `PUT …/match`
+
+(Measured 2026-12-24 on PMS 1.43.6.11212, as the owner. Used by `plex/owned.rs`.)
+
+- **A new film can stay unfinished.** Two of four films added that evening had `guid=plex://movie/…`,
+  title, year, summary and poster, and no `Guid[]`, `Role[]` or `Genre[]`, 5 and 60 minutes later; a
+  third got them between 1 and 6 minutes after it was added. All 96 episodes added that day were whole.
+- `PUT /library/metadata/{rk}/refresh` completed such a record within 5 s.
+- **Square brackets are dropped from a title.** `[REC]² (2009)` was scanned as `²` and matched to
+  nothing (`guid=local://…`). `GET /library/metadata/{rk}/matches?manual=1&title=tmdb-10664` answers
+  `SearchResult[]` with the one film of that TMDB number (`guid`, `name`, `year`); a title in words
+  answers several. `PUT /library/metadata/{rk}/match?guid=…&name=…&year=…` sets it, on the same
+  ratingKey.
+- **A `{tmdb-10664}` tag** in the folder's or file's name is Plex's own way to name the film; the path is
+  `Media[].Part[].file`, also in `/library/recentlyAdded`.
+- Loudness analysis "when media is added" writes an old copy over a film when it ends: `updatedAt` and
+  the chosen art are lost, the external ids are kept (forums.plex.tv 947230, confirmed by Plex).
+
+---
+
 ## 3. Hubs (home shelves)
 
 ```

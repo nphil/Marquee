@@ -182,7 +182,7 @@ pub fn refresh_deletion_if_due(id: ServerId) {
 }
 
 /// Does this account own the server (plex.tv's `owned`)?
-fn owned(id: ServerId) -> bool {
+pub fn owned(id: ServerId) -> bool {
     super::server_facts(id).is_some_and(|facts| facts.owned)
 }
 

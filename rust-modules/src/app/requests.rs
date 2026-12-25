@@ -13,7 +13,7 @@
 //! `AlreadyRequested` when Seerr (or Pulsarr, which asks for every Watchlist add) already has it.
 use super::*;
 use plx_plex::plex::discover_titles::{self, WatchedSet};
-use plx_plex::plex::seerr::{Browse, CurlTransport, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
+use plx_plex::plex::seerr::{Browse, CurlTransport, Have, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use plx_plex::plex::session::Seat;
@@ -132,6 +132,9 @@ impl SeerrJob {
                     let plex = detail.plex.as_ref().and_then(|found| {
                         plx_plex::plex::id_of_machine(&found.machine).map(|sid| (sid, found.rating_key.clone()))
                     });
+                    if plex.is_none() && matches!(detail.title.state.have, Have::All | Have::Partly) {
+                        seek_arrival(kind, tmdb);
+                    }
                     Ok(TitlePage { detail, plex, rules, art })
                 });
                 RequestsReply::Detail { kind, tmdb, result }
@@ -287,6 +290,31 @@ pub(super) fn scan_recent(sid: ServerId) {
     start_import_worker();
 }
 
+/// The least time between two looks for one title that is said to be there.
+const SEEK_EVERY_SECS: u64 = 20;
+type Sought = Option<((Kind, u32), u64)>;
+static SOUGHT: Mutex<Sought> = Mutex::new(None);
+
+fn may_seek(last: &mut Sought, title: (Kind, u32), now: u64) -> bool {
+    if last.is_some_and(|(sought, at)| sought == title && now.abs_diff(at) < SEEK_EVERY_SECS) {
+        return false;
+    }
+    *last = Some((title, now));
+    true
+}
+
+/// Radarr has the film's file, or Seerr calls the title available, and nobody said where it is: the
+/// feed was closed when it came, or the server never finished its record. Read what the server added
+/// last, so the open page can go to the library's.
+fn seek_arrival(kind: Kind, tmdb: u32) {
+    if plx_plex::plex::owned::lookup(kind, tmdb).is_some() || plx_plex::plex::client_opt().is_none() {
+        return;
+    }
+    if may_seek(&mut SOUGHT.lock().unwrap_or_else(|e| e.into_inner()), (kind, tmdb), seerr_cache::now()) {
+        scan_recent(plx_plex::plex::current_server());
+    }
+}
+
 /// The foreground after a closed feed: with Requests on, what was added meanwhile is read back.
 pub(super) fn foregrounded(sids: &[ServerId]) {
     if requests_on() {
@@ -313,8 +341,18 @@ fn import_drain() {
             if batch.iter().any(|(s, k)| *s == sid && k.is_none()) {
                 titles.extend(plx_plex::plex::owned::resolve_recent(client));
             }
+            let owner = plx_plex::plex::serverinfo::owned(sid);
+            let (mut placed, mut mended) = (0, 0);
             for t in titles {
-                news |= plx_plex::plex::owned::note(t.kind, t.tmdb, sid, &t.rk, t.whole);
+                // News comes once for an item, so a record the server cannot finish is not asked for again.
+                if plx_plex::plex::owned::note(t.kind, t.tmdb, sid, &t.rk, t.whole) {
+                    news = true;
+                    placed += usize::from(t.gap.is_some());
+                    mended += usize::from(owner && client.mend(&t));
+                }
+            }
+            if placed > 0 {
+                plx_base::eventlog::log(&format!("library: sid={} films placed by their folder={placed} mended={mended}", sid.raw()));
             }
         }
         if news {
@@ -743,7 +781,11 @@ fn progress_call(order: &progress::Order) -> progress::Outcome {
         return progress::run_nzb(&link, &NzbGetCurl, order);
     }
     let link = plx_plex::plex::session::peek().arr(progress::arr_of(order.key.kind));
-    progress::run_arr(&link, &ArrCurl, order)
+    let outcome = progress::run_arr(&link, &ArrCurl, order);
+    if order.key.kind == Kind::Movie && matches!(&outcome, Ok(progress::Answer::Lookup(Some(film))) if film.have > 0) {
+        seek_arrival(order.key.kind, order.key.tmdb);
+    }
+    outcome
 }
 
 /// The whole queue of the app that keeps `kind`'s downloads.
@@ -1154,6 +1196,17 @@ mod tests {
             ]
         ));
         assert!(mark_enqueue(&queue, job(3, true)), "an empty queue needs a worker again");
+    }
+
+    #[test]
+    fn a_title_that_is_said_to_be_there_is_looked_for_once_in_a_while() {
+        let (start, soon) = (1_000, 1_000 + SEEK_EVERY_SECS / 2);
+        let mut last = None;
+        assert!(may_seek(&mut last, (Kind::Movie, 7), start));
+        assert!(!may_seek(&mut last, (Kind::Movie, 7), soon), "the page asks every few seconds");
+        assert!(may_seek(&mut last, (Kind::Tv, 7), soon), "another title does not wait for it");
+        assert!(may_seek(&mut last, (Kind::Tv, 7), soon + SEEK_EVERY_SECS));
+        assert!(may_seek(&mut last, (Kind::Tv, 7), 5), "a clock set back does not hold the look up");
     }
 
     struct CountingYattee(std::cell::Cell<u32>);

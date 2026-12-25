@@ -530,12 +530,15 @@ pub struct InPlex {
 }
 
 impl InPlex {
-    /// Where a Seerr `mediaInfo` says its media sits: the server is named in `mediaUrl`.
+    /// Where a Seerr `mediaInfo` says its media sits: the server is named in `mediaUrl`. Seerr files a
+    /// 4K copy under keys of its own, which are all there is for a title held only in 4K.
     fn of(info: &Value) -> Option<Self> {
-        let url = text(info, "mediaUrl");
-        let machine = url.split("/server/").nth(1)?.split(['/', '?', '#']).next()?.to_string();
-        let rating_key = text(info, "ratingKey");
-        (!machine.is_empty() && !rating_key.is_empty()).then_some(Self { machine, rating_key })
+        [("mediaUrl", "ratingKey"), ("mediaUrl4k", "ratingKey4k")].into_iter().find_map(|(url, key)| {
+            let url = text(info, url);
+            let machine = url.split("/server/").nth(1)?.split(['/', '?', '#']).next()?.to_string();
+            let rating_key = text(info, key);
+            (!machine.is_empty() && !rating_key.is_empty()).then_some(Self { machine, rating_key })
+        })
     }
 }
 
@@ -1201,6 +1204,17 @@ mod tests {
         assert_eq!(held.ask(ALL_SEASONS), Ask::Have, "season 2 is announced without episodes; specials are off");
         assert_eq!(held.ask(Rules { partial: true, specials: true }), Ask::Seasons(vec![0]));
         assert_eq!(held.plex.as_ref().map(|p| p.rating_key.as_str()), Some("21977"));
+    }
+
+    /// A film held only in 4K, as Seerr 3.5.2 sent it on 2026-12-24.
+    #[test]
+    fn a_title_held_only_in_4k_opens_at_its_4k_copy() {
+        let url = |rk: &str| format!("https://app.plex.tv/desktop#!/server/abc/details?key=%2Flibrary%2Fmetadata%2F{rk}");
+        let mut info = json!({"status": 5, "status4k": 5, "ratingKey": null, "ratingKey4k": "12406", "mediaUrl4k": url("12406")});
+        assert_eq!(InPlex::of(&info), Some(InPlex { machine: "abc".into(), rating_key: "12406".into() }));
+        info["ratingKey"] = json!("77");
+        info["mediaUrl"] = json!(url("77"));
+        assert_eq!(InPlex::of(&info).map(|p| p.rating_key), Some("77".into()), "the ordinary copy comes first");
     }
 
     #[test]

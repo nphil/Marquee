@@ -168,4 +168,26 @@ mod loopback {
         assert!(seen.len() >= 2, "{seen:?}");
         assert!(seen[0].contains("type=2"), "{}", seen[0]);
     }
+
+    #[test]
+    fn a_films_record_is_finished_by_a_refresh_or_by_a_match_on_its_number() {
+        use crate::plex::owned::{Gap, Resolved};
+        let film = |gap| Resolved { kind: crate::plex::seerr::Kind::Movie, tmdb: 10664, rk: "23817".into(), whole: true, gap: Some(gap) };
+        let path = |line: &str| line.split("X-Plex-").next().unwrap().trim_end_matches(['?', '&']).to_string();
+
+        let (port, server) = serve(vec![("200 OK", String::new())]);
+        assert!(client(port).mend(&film(Gap::Details)));
+        assert!(path(&server.join().unwrap()[0]).starts_with("PUT /library/metadata/23817/refresh"));
+
+        let found = r#"{"MediaContainer":{"size":1,"SearchResult":[{"name":"[Rec]²","year":2009,"guid":"plex://movie/5d77"}]}}"#;
+        let (port, server) = serve(vec![("200 OK", found.into()), ("200 OK", String::new())]);
+        assert!(client(port).mend(&film(Gap::Match)));
+        let seen = server.join().unwrap();
+        assert!(path(&seen[0]).starts_with("GET /library/metadata/23817/matches?manual=1&title=tmdb-10664"), "{}", seen[0]);
+        assert!(path(&seen[1]).starts_with("PUT /library/metadata/23817/match?guid=plex%3A%2F%2Fmovie%2F5d77&name=%5BRec%5D%C2%B2&year=2009"), "{}", seen[1]);
+
+        let (port, server) = serve(vec![("200 OK", r#"{"MediaContainer":{"size":0}}"#.into())]);
+        assert!(!client(port).mend(&film(Gap::Match)), "a number the server does not know changes nothing");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
 }
