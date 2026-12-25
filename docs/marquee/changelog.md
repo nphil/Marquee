@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.23.0
+
+- A requested film can be played as soon as it is in Plex, even when Plex has not finished its entry. Plex sometimes adds a film without its cast, genres and catalogue numbers, and Marquee then kept showing it as requested. It now reads the film's number from its folder name (`{tmdb-…}`, which Radarr can write), opens it, and has Plex fill in what is missing.
+- A film you only have in 4K opens from Discover and Requests instead of just reading "Available".
+
 ## 0.22.0
 
 - With the TV's cable in a USB Ethernet adapter, films now come over the adapter first and Wi-Fi stands by as the backup, because the adapter is about twice as fast. Before this, Multi Link was off for original files while the cable was in an adapter: they used one connection only. With the cable in the TV's own port nothing changes: Wi-Fi leads.
