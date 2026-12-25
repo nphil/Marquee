@@ -4288,6 +4288,7 @@ impl DetailScreen {
             self.preview_dwell = 0.0;
         }
         let full_trailer = self.preview_promoted && view.picture;
+        plx_media::player::preview::show_whole(full_trailer);
         let chrome_target = if full_trailer { 0.0 } else { 1.0 };
         // Synopsis stays through background autoplay and only fades once full-trailer mode takes
         // the whole page off the screen.

@@ -138,6 +138,8 @@ struct Entry {
 #[derive(Debug)]
 pub struct Machine {
     phase: Phase,
+    /// The page gave the trailer the whole screen ([`show_whole`]).
+    whole: bool,
     /// The monotonic clock facts age on, set by the singleton and by tests.
     clock_ms: u32,
     nops: u32,
@@ -157,6 +159,7 @@ impl Default for Machine {
     fn default() -> Self {
         Self {
             phase: Phase::Idle,
+            whole: false,
             clock_ms: 0,
             nops: 0,
             cache: Vec::new(),
@@ -193,6 +196,7 @@ impl Machine {
             return Start::Busy;
         }
         self.phase = Phase::Fetching;
+        self.whole = false;
         self.admitted = false;
         self.picture_ms = None;
         self.last_num = 0;
@@ -547,6 +551,17 @@ pub fn unusable(sid: ServerId, rk: &str) -> bool {
 /// retired — say that a trailer which played and then failed did start.
 pub fn picture_shown() -> bool {
     with_mut(|m| m.picture_ms.is_some())
+}
+
+/// Whether the trailer has the screen to itself (its whole picture, bars and all) or plays behind the
+/// title's details, where it covers the screen as the still it replaces does.
+pub fn show_whole(on: bool) {
+    with_mut(|m| m.whole = on);
+}
+
+/// Whether the picture on the plane is a trailer behind the details, to be cropped to the screen.
+pub fn fills() -> bool {
+    with_mut(|m| !m.whole && matches!(m.phase, Phase::Loading | Phase::Binding | Phase::Playing))
 }
 
 pub fn occupies() -> bool {

@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- A widescreen trailer behind a title's details covers the whole screen, like the picture it replaces. It used to leave a black bar with a hard edge running through the title. In full screen it still shows whole.
+
 ## 0.24.0
 
 - Trailers on Discover titles now play behind the details, like they do on library titles. Plex keeps those trailers on a different kind of address than your own server, and Marquee asked on the wrong port, so they never started. The trailer is also looked up as soon as the page opens instead of after the details, a failed lookup is tried again, and it starts about 1.2 seconds after the page settles (2 before).

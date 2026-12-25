@@ -182,7 +182,8 @@ his profile.
   read as a web address there (`Origin::parse_web`), never with the media server's 32400. The lookup
   starts when the page opens, YouTube (through Yattee) only when Plex has none, and answers are held
   (`held_clip` in `src/app/requests.rs`: Plex 24 h, YouTube 5 h, a miss 10 min, a failure not at all).
-  The log says `trailer: <source> <kind>/<id> found|none`. Only the memory guard limits how many play.
+  Behind the details the picture is cropped to cover the screen (`preview::fills`), in full screen it
+  shows whole. The log says `trailer: <source> <kind>/<id> found|none`. Only the memory guard limits how many play.
 
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript

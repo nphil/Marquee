@@ -710,7 +710,7 @@ pub fn video_viewport(width: i32, height: i32) -> video_geometry::Viewport {
     video_geometry::Aspect::unpack(SHARED.video_aspect.load(std::sync::atomic::Ordering::Acquire))
         .or_else(|| video_geometry::Aspect::from_raster(raster.0, raster.1))
         .unwrap_or_else(|| video_geometry::Aspect::from_raster(width, height).unwrap())
-        .layout(video_scaling(), raster, width, height)
+        .layout(if preview::fills() && sink().window_cropping() { Scaling::Fill } else { video_scaling() }, raster, width, height)
 }
 
 pub fn video_scaling() -> Scaling { video_geometry::scaling() }

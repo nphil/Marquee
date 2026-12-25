@@ -7853,6 +7853,28 @@ mod native_seek_pump_tests {
         assert_eq!(ffi_host::acb_calls_for_test().1, starts, "resizing must not restart the plane");
     }
 
+    /// A wide trailer behind the details covers the screen; given the screen to itself it shows whole.
+    #[test]
+    fn a_trailer_behind_the_details_is_cropped_and_whole_in_full_screen() {
+        use super::super::preview;
+        let _serial = plx_base::testlock::serial();
+        let _acb = AcbGuard::arm();
+        let mut rig = Rig::new(None);
+        rig.unbound_acb_session();
+        SHARED.video_aspect.store(super::super::video_geometry::Aspect::from_raster(1920, 804).unwrap().pack(), Release);
+        SHARED.frames.store(2, Relaxed);
+        preview::set_phase_for_test(preview::Phase::Playing);
+        rig.frame();
+        let behind = *ffi_host::PLACED_WINDOW.lock().unwrap();
+        preview::show_whole(true);
+        rig.frame();
+        let whole = *ffi_host::PLACED_WINDOW.lock().unwrap();
+        preview::reset_for_test();
+        assert_eq!((behind.1, behind.3), (0, 1080));
+        assert!(behind.0 < 0 && behind.2 > 1920, "{behind:?}");
+        assert_eq!(whole, (0, 138, 1920, 804));
+    }
+
     /// THE reported bug: the paused reload preroll re-paused at the first position tick, below
     /// `Stage::Streaming`, so `setMediaVideoData` + `acb_start` never ran and the panel stayed
     /// black until Resume.
