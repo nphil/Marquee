@@ -9363,13 +9363,19 @@ pub fn is_clip_preview(ps: &PlaybackSession) -> bool {
 /// encoder is involved and nothing needs a decision beyond the address itself.
 fn clip_plan(master: &str, env: &ResolveEnv) -> Plan {
     let playlist = master.split(['?', '#']).next().is_some_and(|path| path.ends_with(".m3u8"));
+    // The engine takes a playback address apart with `StreamUrl::parse`, whose missing port is a Plex
+    // server's 32400. A clip is on the web, so the port its scheme means is written down here.
+    let url = plx_plex::plex::Origin::parse_web(master).map_or_else(
+        || master.to_owned(),
+        |origin| format!("{}{}", origin.base(), plx_plex::plex::StreamUrl::parse(master).path),
+    );
     let mut contract = plx_plex::plex::EncodeContract::default();
     if playlist {
         contract.delivery = plx_plex::plex::TranscodeDelivery::FixedHls { seconds_per_segment: 10 };
     }
     Plan {
         direct_play_mode: env.direct_play_mode,
-        url: master.to_owned(),
+        url,
         vcodec: "h264".into(),
         acodec: "aac".into(),
         src_vcodec: "h264".into(),

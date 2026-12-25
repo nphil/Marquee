@@ -58,7 +58,8 @@
 //! Two deliberate narrowings, both because every origin in this app is a Plex server's:
 //!
 //! * **The default port is 32400**, not 80/443. It is what `StreamUrl::parse` has always defaulted
-//!   to, and a PMS with no port in its URL is a PMS on the default port.
+//!   to, and a PMS with no port in its URL is a PMS on the default port. An address on the web is
+//!   read by [`Origin::parse_web`] instead: a trailer on Plex's CDN names no port and answers on 443.
 //! * **Only `http` and `https` are recognised.** [`Origin::parse`] refuses anything else rather
 //!   than inventing a meaning for it.
 
@@ -102,6 +103,13 @@ impl Scheme {
     /// match [`Origin::host`]?
     pub fn is_tls(self) -> bool {
         self == Scheme::Https
+    }
+    /// The port the web means when an address of this scheme names none.
+    fn web_port(self) -> i32 {
+        match self {
+            Scheme::Http => 80,
+            Scheme::Https => 443,
+        }
     }
 }
 
@@ -208,6 +216,17 @@ impl Origin {
             .or_else(|| dial_port(advertised))
             .unwrap_or(DEFAULT_PORT);
         Some(Origin::new(p.scheme, p.host, port))
+    }
+
+    /// Parse the address of something that is not a Plex server (a trailer on Plex's video CDN, an
+    /// absolute reference inside a playlist) the way a browser reads it: a missing port is the
+    /// scheme's own, never [`DEFAULT_PORT`]. Nothing listens for the web on 32400 and the CDN drops
+    /// the packets rather than refuse them, so the wrong default shows as a connection that hangs
+    /// and never as an error.
+    pub fn parse_web(url: &str) -> Option<Origin> {
+        let p = Parts::of(url);
+        (p.scheme_known && !p.host.is_empty() && !p.port_bad)
+            .then(|| Origin::new(p.scheme, p.host, p.port.unwrap_or(p.scheme.web_port())))
     }
 
     pub fn scheme(&self) -> Scheme {
@@ -558,6 +577,17 @@ mod tests {
         // a written-but-garbage port is still refused (the `port_bad` guard `parse` also honours)
         assert!(Origin::parse_connection("https://plex.example.com:", 443).is_none());
         assert!(Origin::parse_connection("ftp://plex.example.com", 443).is_none());
+    }
+
+    #[test]
+    fn a_web_address_with_no_port_is_on_its_schemes_own_and_a_plex_servers_is_on_32400() {
+        let port = |url: &str| Origin::parse_web(url).map(|o| o.port());
+        assert_eq!(port("https://vod-content.example.com/t/main.m3u8"), Some(443));
+        assert_eq!(port("http://cdn.example.com/t/main.m3u8"), Some(80));
+        assert_eq!(port("https://cdn.example.com:8443/t"), Some(8443), "a written port is kept");
+        assert_eq!(port("https://cdn.example.com:/t"), None);
+        assert_eq!(port("ftp://cdn.example.com/t"), None);
+        assert_eq!(Origin::parse("https://pms.example.com/t").map(|o| o.port()), Some(DEFAULT_PORT));
     }
 
     /// **The bracket invariant, as a round trip.** `host()` is the resolver's node and is bare;

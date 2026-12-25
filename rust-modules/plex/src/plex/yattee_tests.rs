@@ -65,7 +65,7 @@ fn tmdbs_official_trailer_is_played_as_the_sharp_pair_with_no_search() {
         video("trailerAAAA", "Trailer 2", VideoKind::Trailer),
         video("offTrailer1", "Official Trailer", VideoKind::Trailer),
     ];
-    let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).expect("a clip");
+    let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).unwrap().expect("a clip");
     assert_eq!(clip, Clip { title: "Weapons | Official Trailer".into(), master: V1080.into(), split: Some((V1080.into(), A128.into())) });
     assert_eq!(f.asked.borrow().len(), 1);
 }
@@ -101,7 +101,7 @@ fn a_dead_tmdb_pick_falls_to_the_next_then_to_a_search_whose_result_is_checked()
         }
     });
     let videos = [video("dead0000001", "Official Trailer", VideoKind::Trailer), video("dead0000002", "Trailer", VideoKind::Trailer), video("dead0000003", "Trailer 3", VideoKind::Trailer)];
-    let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).expect("a clip");
+    let clip = Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).unwrap().expect("a clip");
     assert_eq!(clip.master, V1080);
     // two tries of TMDB's list (the third is never asked), the search, the search's one pick
     assert_eq!(f.asked.borrow().len(), 4);
@@ -131,7 +131,7 @@ fn a_live_or_upcoming_video_is_not_played_even_when_it_is_the_tmdb_pick() {
         reply(200, live)
     });
     let videos = [video("liveAAAAAAA", "Official Trailer", VideoKind::Trailer)];
-    assert_eq!(Yattee::new(&link(), &f).trailer("X", 0, &videos), None);
+    assert_eq!(Yattee::new(&link(), &f).trailer("X", 0, &videos), Ok(None));
 }
 
 #[test]
@@ -143,12 +143,24 @@ fn a_video_with_only_the_360p_file_or_nothing_above_480p_is_no_trailer() {
     let videos = [video("offTrailer1", "Official Trailer", VideoKind::Trailer)];
     let ask = |d: Value| {
         let f = fake(move |path| if path.starts_with("/api/v1/videos/") { reply(200, d.clone()) } else { reply(200, json!([])) });
-        Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos)
+        Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos).expect("the server answered")
     };
     assert_eq!(ask(only_360(detail("t", 100))), None, "the 360p file with sound is never the fallback");
     let mut sd = detail("t", 100);
     sd["adaptiveFormats"].as_array_mut().unwrap().retain(|s| s["height"].as_u64().unwrap_or(0) < 700 && s["container"] != "webm");
     assert_eq!(ask(sd), None, "no sharp picture, no trailer");
+}
+
+#[test]
+fn a_removed_video_is_a_miss_and_a_server_that_is_down_is_not() {
+    let videos = [video("offTrailer1", "Official Trailer", VideoKind::Trailer)];
+    let ask = |status: u16| {
+        let f = fake(move |path| if path.starts_with("/api/v1/videos/") { reply(status, json!({"detail": "x"})) } else { reply(200, json!([])) });
+        Yattee::new(&link(), &f).trailer("Weapons", 2025, &videos)
+    };
+    assert_eq!(ask(404), Ok(None));
+    assert_eq!(ask(502), Err(YatteeError::Unreachable), "the reverse proxy answered for a stopped server");
+    assert_eq!(ask(401), Err(YatteeError::Refused));
 }
 
 #[test]

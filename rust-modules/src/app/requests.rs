@@ -12,7 +12,7 @@
 //! A request is never sent blind: [`Seerr::request`] reads the title's status first and answers
 //! `AlreadyRequested` when Seerr (or Pulsarr, which asks for every Watchlist add) already has it.
 use super::*;
-use plx_plex::plex::discover_titles::{self, WatchedSet};
+use plx_plex::plex::discover_titles::{self, DiscoverError, WatchedSet};
 use plx_plex::plex::seerr::{Browse, CurlTransport, Have, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -446,39 +446,114 @@ fn discover_scores(kind: Kind, tmdb: u32) -> Option<Scores> {
     account.lookup(kind, tmdb, &mut transport).ok().flatten().map(|matched| matched.scores)
 }
 
-/// The trailer Plex streams for a title: found by its TMDB id on the account's catalog, then the
-/// trailer chosen and its playlist read. `None` for any miss; the page keeps its art.
-fn discover_trailer(kind: Kind, tmdb: u32) -> Option<plx_plex::plex::discover_titles::Clip> {
-    let (_, account) = account_client()?;
-    let mut transport = account.discover_transport();
-    let matched = account.lookup(kind, tmdb, &mut transport).ok().flatten()?;
-    account.trailer_clip(&matched.hex, &mut transport).ok().flatten()
+/// The trailers one source gave, by title, with when each was read (`None` for a title that has none).
+/// Held so a page opened again, or the same title through another row, costs no lookup.
+type HeldClips = Mutex<Vec<(String, Option<discover_titles::Clip>, u64)>>;
+
+/// How long a title that has no trailer is left alone.
+const CLIP_MISS_SECS: u64 = 10 * 60;
+/// Titles kept at once per source; the oldest goes first.
+const CLIPS_HELD_MAX: usize = 64;
+
+/// The trailer held for `key`, else what `ask` finds, held in its turn. A source that could not be
+/// asked has said nothing about the title, so that is not held and the next page asks again.
+fn held_clip<E>(
+    held: &HeldClips,
+    keep_secs: u64,
+    key: String,
+    now: u64,
+    ask: impl FnOnce() -> Result<Option<discover_titles::Clip>, E>,
+) -> Option<discover_titles::Clip> {
+    {
+        let held = held.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, clip, at)) = held.iter().find(|(k, ..)| *k == key) {
+            if now.saturating_sub(*at) < if clip.is_some() { keep_secs } else { CLIP_MISS_SECS } {
+                return clip.clone();
+            }
+        }
+    }
+    let clip = ask().ok()?;
+    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(k, ..)| *k != key);
+    if held.len() >= CLIPS_HELD_MAX {
+        held.remove(0);
+    }
+    held.push((key, clip.clone(), now));
+    clip
 }
 
-/// One source's trailer. Plex's own is asked only for a title it can name by TMDB id; YouTube's through
+/// How long the trailer Plex gave for a title is kept: its address carries no signature and does not
+/// expire, and a day is soon enough for a newer one.
+const PLEX_CLIP_SECS: u64 = 24 * 3600;
+static PLEX_CLIPS: HeldClips = Mutex::new(Vec::new());
+
+/// How long plex.tv is given before the one repeat of a trailer lookup it throttled or dropped.
+const PLEX_REPEAT: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// The trailer Plex streams for a title the catalog can name: by `hex`, its id there, when the page
+/// knows it, else by its TMDB id.
+fn plex_trailer(kind: Kind, tmdb: u32, hex: &str) -> Option<discover_titles::Clip> {
+    let key = if hex.is_empty() { format!("{}:{tmdb}", kind as u32) } else { hex.to_owned() };
+    held_clip(&PLEX_CLIPS, PLEX_CLIP_SECS, key, seerr_cache::now(), || {
+        let read = discover_trailer(kind, tmdb, hex);
+        if !matches!(read, Err(DiscoverError::Transport | DiscoverError::Other(429 | 500..=599))) {
+            return read;
+        }
+        std::thread::sleep(PLEX_REPEAT);
+        discover_trailer(kind, tmdb, hex)
+    })
+}
+
+/// The title on the account's catalog, its trailer there and the playlist that trailer redirects to.
+/// `None` when Plex has none, or none sharp enough to play.
+fn discover_trailer(kind: Kind, tmdb: u32, hex: &str) -> Result<Option<discover_titles::Clip>, DiscoverError> {
+    let (_, account) = account_client().ok_or(DiscoverError::Unauthorized)?;
+    let mut transport = account.discover_transport();
+    let hex = if !hex.is_empty() {
+        hex.to_owned()
+    } else if let Some(matched) = account.lookup(kind, tmdb, &mut transport)? {
+        matched.hex
+    } else {
+        return Ok(None);
+    };
+    let clip = account.trailer_clip(&hex, &mut transport)?;
+    Ok(clip.filter(|clip| {
+        // Read here, while the page settles, so a title Plex holds only in standard definition goes on
+        // to YouTube's at once and not after a Load that fails. The player's own read decides about a
+        // playlist this one could not get.
+        plx_net::net::https_get_public_bounded(&clip.master, PLAYLIST_MAX)
+            .map_or(true, |reply| sharp(&clip.master, &String::from_utf8_lossy(&reply.body)))
+    }))
+}
+
+/// A trailer's list of renditions is under 3 KB.
+const PLAYLIST_MAX: usize = 64 * 1024;
+
+/// Whether the trailer's playlist `text` offers a rendition the player would take.
+fn sharp(master: &str, text: &str) -> bool {
+    let source = plx_plex::plex::Origin::parse_web(master)
+        .and_then(|origin| plx_media::hls::Resource::new(origin, plx_plex::plex::StreamUrl::parse(master).path).ok());
+    source.is_none_or(|source| !matches!(plx_media::hls::parse_public_master(&source, text), Err(plx_media::hls::Error::MissingVariant)))
+}
+
+/// One source's trailer. Plex's own is asked only for a title its catalog can `name`; YouTube's through
 /// the viewer's Yattee Server is asked only when the page wants it, once Plex's has none or failed to play.
 fn trailer_from(
     source: TrailerSource,
-    tmdb: u32,
+    named: bool,
     plex: impl FnOnce() -> Option<discover_titles::Clip>,
     youtube: impl FnOnce() -> Option<discover_titles::Clip>,
 ) -> Option<discover_titles::Clip> {
     match source {
-        TrailerSource::Plex => (tmdb != 0).then(plex).flatten(),
+        TrailerSource::Plex => named.then(plex).flatten(),
         TrailerSource::Yattee => youtube(),
     }
 }
 
 /// How long a trailer address the Yattee Server gave is kept: its relayed streams expire after six hours.
 const YATTEE_CLIP_SECS: u64 = 5 * 3600;
-/// How long a title that has no YouTube trailer (or a server that did not answer) is left alone.
-const YATTEE_MISS_SECS: u64 = 10 * 60;
-/// Titles kept at once; the oldest goes first.
-const YATTEE_HELD_MAX: usize = 32;
-
-/// What the Yattee Server answered for a title, by title, with when. Held so a page opened again, or
-/// the same title through another row, costs no search; dropped with the link when it changes.
-static YATTEE_CLIPS: Mutex<Vec<(String, Option<discover_titles::Clip>, u64)>> = Mutex::new(Vec::new());
+/// Dropped with the link when it changes.
+static YATTEE_CLIPS: HeldClips = Mutex::new(Vec::new());
 
 pub(crate) fn forget_yattee_clips() {
     YATTEE_CLIPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -517,22 +592,11 @@ fn yattee_clip(
         return None;
     }
     let key = format!("{}:{tmdb}:{}:{year}", kind as u32, discover_titles::fold_title(title));
-    {
-        let held = YATTEE_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, clip, at)) = held.iter().find(|(k, ..)| *k == key) {
-            if now.saturating_sub(*at) < if clip.is_some() { YATTEE_CLIP_SECS } else { YATTEE_MISS_SECS } {
-                return clip.clone();
-            }
-        }
-    }
-    let clip = plx_plex::plex::yattee::Yattee::new(link, transport).trailer(title, year, videos);
-    let mut held = YATTEE_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
-    held.retain(|(k, ..)| *k != key);
-    if held.len() >= YATTEE_HELD_MAX {
-        held.remove(0);
-    }
-    held.push((key, clip.clone(), now));
-    clip
+    held_clip(&YATTEE_CLIPS, YATTEE_CLIP_SECS, key, now, || {
+        plx_plex::plex::yattee::Yattee::new(link, transport).trailer(title, year, videos).inspect_err(|error| {
+            plx_base::eventlog::log(&format!("trailer: the YouTube trailer server could not be asked: {error:?}"));
+        })
+    })
 }
 
 /// The movies the account has watched: held for a while, read on its own worker on a miss.
@@ -1002,10 +1066,16 @@ impl Bridge {
                     say(&back, RequestsReply::Trailer { opened: false });
                 }
             }
-            RequestsCmd::TrailerClip { source, kind, tmdb, title, year, videos, reply } => {
+            RequestsCmd::TrailerClip { source, kind, tmdb, hex, title, year, videos, reply } => {
                 let back = reply.clone();
                 let spawned = plx_base::task::spawn_small("trailer-clip", move || {
-                    let clip = trailer_from(source, tmdb, || discover_trailer(kind, tmdb), || yattee_trailer(kind, tmdb, &title, year, &videos));
+                    let named = tmdb != 0 || !hex.is_empty();
+                    let clip = trailer_from(source, named, || plex_trailer(kind, tmdb, &hex), || yattee_trailer(kind, tmdb, &title, year, &videos));
+                    // The page keeps its art in silence when no trailer is found; the log says so.
+                    plx_base::eventlog::log(&format!(
+                        "trailer: {source:?} {kind:?}/{tmdb} {}",
+                        if clip.is_some() { "found" } else { "none" }
+                    ));
                     say(&reply, RequestsReply::TrailerClip { source, kind, tmdb, clip });
                 });
                 if !spawned {
@@ -1264,21 +1334,40 @@ mod tests {
         // a title the search cannot match is a miss, and is not searched for again at once
         assert_eq!(ask("Quiet Place", 5_000), None);
         let spent = server.0.get();
-        assert_eq!(ask("Quiet Place", 5_000 + YATTEE_MISS_SECS - 1), None);
+        assert_eq!(ask("Quiet Place", 5_000 + CLIP_MISS_SECS - 1), None);
         assert_eq!(server.0.get(), spent);
+    }
+
+    #[test]
+    fn a_source_that_could_not_be_asked_is_asked_again_by_the_next_page() {
+        static HELD: HeldClips = Mutex::new(Vec::new());
+        let clip = discover_titles::Clip { title: "T".into(), master: "https://cdn/t".into(), split: None };
+        let ask = |answer: Result<Option<discover_titles::Clip>, ()>| held_clip(&HELD, 100, "0:1".into(), 1_000, || answer);
+        assert_eq!(ask(Err(())), None);
+        assert_eq!(ask(Ok(Some(clip.clone()))), Some(clip.clone()), "nothing was held for the failure");
+        assert_eq!(ask(Ok(None)), Some(clip), "held");
+    }
+
+    #[test]
+    fn a_trailer_plex_has_only_in_standard_definition_is_no_trailer() {
+        let master = "https://vod.plexvideos.com/t/a/main.m3u8";
+        let list = |raster: &str| format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,CODECS=\"mp4a.40.2,avc1.4D401F\",RESOLUTION={raster}\nhttps://vod.plexvideos.com/t/a/v0.m3u8\n");
+        assert!(!sharp(master, &list("854x480")));
+        assert!(sharp(master, &list("1920x800")));
+        assert!(sharp(master, "not a playlist"), "the player's own read decides");
     }
 
     #[test]
     fn a_source_asks_only_itself_and_plex_only_for_a_title_it_can_name() {
         let clip = |name: &str| Some(discover_titles::Clip { title: name.into(), master: format!("https://{name}"), split: None });
         let asked = std::cell::Cell::new((0, 0));
-        let from = |source, tmdb| {
+        let from = |source, named| {
             asked.set((0, 0));
-            let got = trailer_from(source, tmdb, || { asked.set((asked.get().0 + 1, asked.get().1)); clip("plex") }, || { asked.set((asked.get().0, asked.get().1 + 1)); clip("youtube") });
+            let got = trailer_from(source, named, || { asked.set((asked.get().0 + 1, asked.get().1)); clip("plex") }, || { asked.set((asked.get().0, asked.get().1 + 1)); clip("youtube") });
             (got.map(|c| c.title), asked.get())
         };
-        assert_eq!(from(TrailerSource::Plex, 7), (Some("plex".into()), (1, 0)));
-        assert_eq!(from(TrailerSource::Yattee, 7), (Some("youtube".into()), (0, 1)));
-        assert_eq!(from(TrailerSource::Plex, 0), (None, (0, 0)));
+        assert_eq!(from(TrailerSource::Plex, true), (Some("plex".into()), (1, 0)));
+        assert_eq!(from(TrailerSource::Yattee, true), (Some("youtube".into()), (0, 1)));
+        assert_eq!(from(TrailerSource::Plex, false), (None, (0, 0)));
     }
 }

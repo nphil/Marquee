@@ -4267,19 +4267,20 @@ impl DetailScreen {
         let (target_sid, target_rk) = self.preview_target(meta);
         let blocked = plx_media::player::preview::blocked(target_sid, &target_rk);
         let already_played = preview_already_played(self.preview_played_for.as_deref(), &target_rk);
-        // A title the library does not hold plays only Plex's own trailer for it.
         let can_dwell = hero_active
-            && (self.foreign.is_none() || self.has_provider_clip())
             && !self.preview_promoted
             && !view.playing
             && !plx_media::player::preview::occupies()
             && !already_played
             && !blocked;
+        // The page settles while the title's trailer is still being looked for, and stays settled:
+        // a trailer that arrives later starts at once instead of waiting its own turn.
         if can_dwell {
-            plx_ui::dwell::accumulate(&mut self.preview_dwell, dt, &mut |event| {
-                fx.note(event);
-            });
-            if self.preview_dwell >= plx_media::player::preview::DWELL_S {
+            if self.preview_dwell < plx_media::player::preview::DWELL_S {
+                plx_ui::dwell::accumulate(&mut self.preview_dwell, dt, &mut |event| {
+                    fx.note(event);
+                });
+            } else if self.preview_source(meta).is_some() {
                 self.preview_dwell = 0.0;
                 self.request_preview(fx, meta);
             }
@@ -4368,40 +4369,27 @@ impl DetailScreen {
     }
 
     fn request_preview<H: ContentLike>(&mut self, fx: &mut Effects<'_, H>, meta: plx_data::metadata::MetadataView<'_>) {
-        self.preview_started_for = Some(self.preview_target(meta).1);
-        let clip = match self.preview_source(meta) {
-            Some(PreviewSource::Clip(key, clip)) => Some((key, clip.master.clone(), clip.title.clone())),
-            _ => None,
-        };
-        if let Some((key, master, title)) = clip {
-            self.content(fx, ContentReq::PreviewClip { key, master, title });
-            return;
-        }
-        let extra = self.preview_extra(meta);
-        let (rk, part, vcodec, acodec, title) = match extra {
-            Some(e) => (
-                e.rk.clone(),
-                e.part.clone(),
-                e.vcodec.clone(),
-                e.acodec.clone(),
-                e.title.clone(),
-            ),
-            None => (self.rk.clone(), String::new(), String::new(), String::new(), String::new()),
-        };
-        self.content(
-            fx,
-            ContentReq::PreviewStart {
+        let request = match self.preview_source(meta) {
+            Some(PreviewSource::Clip(key, clip)) => ContentReq::PreviewClip {
+                key,
+                master: clip.master.clone(),
+                title: clip.title.clone(),
+            },
+            Some(PreviewSource::Local(extra)) => ContentReq::PreviewStart {
                 // Normalized the same way every other play path in this file resolves the
                 // server (mod.rs's hero/related/extras presses): `item_sid` falls back to the
                 // browsed surface whenever `self.sid` is still `ServerId::UNSET`.
                 sid: plx_media::route::item_sid(self.sid),
-                rk,
-                part,
-                vcodec,
-                acodec,
-                title,
+                rk: extra.rk.clone(),
+                part: extra.part.clone(),
+                vcodec: extra.vcodec.clone(),
+                acodec: extra.acodec.clone(),
+                title: extra.title.clone(),
             },
-        );
+            None => return,
+        };
+        self.preview_started_for = Some(self.preview_target(meta).1);
+        self.content(fx, request);
     }
 
     /// Is full-trailer mode (UP-promoted, trailer picture up) running right now? The one

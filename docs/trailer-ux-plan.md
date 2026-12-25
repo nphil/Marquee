@@ -46,8 +46,12 @@ landing_hero.rs, detail_layout.rs}}`), `cargo test --lib` (default + `hostsim`) 
 - **§0 (issue #74 prerequisite): turned out to be a false alarm, corrected in place** — see §0's
   own account and `docs/known-issues.md`. No code change was needed here; the fix was already on
   this branch under a different commit hash than the one that was checked.
+- **Superseded since (0.24.0): `CYCLE_BUDGET` is gone and `DWELL_S` is `1.2`.** The count ended
+  trailers for the rest of a run after one evening's browsing. A load does leave 64 KiB behind, a
+  film's as a trailer's, and the app's memory guard measures what the TV has to spare: it alone
+  holds trailers back now. What this plan says about the budget below is history.
 - **§2.1 (dwell): shipped as the documented FALLBACK, not the investigated mechanism.**
-  `DWELL_S` is `2.0` (from `4.5`). The decoupled fetch-start/reveal investigation was not carried
+  `DWELL_S` was `2.0` (from `4.5`). The decoupled fetch-start/reveal investigation was not carried
   out — it needs real device data this pass didn't have time to gather, and the constant's own doc
   comment says so and states what would replace it if that investigation happens later.
 - **§2.2 (logo shrink), §2.3 (synopsis stays), §2.4 (full-trailer mode: focus collapse + scrim

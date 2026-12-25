@@ -113,6 +113,8 @@ impl<'a, T: Transport> Yattee<'a, T> {
         match reply.status {
             200..=299 => serde_json::from_slice(&reply.body).map_err(|_| YatteeError::NotYattee),
             401 | 403 => Err(YatteeError::Refused),
+            // A reverse proxy's own answer for a server that is not running behind it.
+            502..=504 => Err(YatteeError::Unreachable),
             _ => Err(YatteeError::Failed),
         }
     }
@@ -126,29 +128,38 @@ impl<'a, T: Transport> Yattee<'a, T> {
     }
 
     /// The trailer for a title, as a clip the player can open: TMDB's own pick first, else a checked search.
-    /// `None` for any miss; the page keeps its art.
-    pub fn trailer(&self, title: &str, year: u32, tmdb_videos: &[Video]) -> Option<Clip> {
+    /// `None` for a title that has none here; an error when the server could not be asked at all, which
+    /// says nothing about the title.
+    pub fn trailer(&self, title: &str, year: u32, tmdb_videos: &[Video]) -> Result<Option<Clip>, YatteeError> {
         for video in tmdb_order(tmdb_videos).into_iter().take(TMDB_TRIES) {
-            if let Some(clip) = self.clip(&video.key) {
-                return Some(clip);
+            if let Some(clip) = self.clip(&video.key)? {
+                return Ok(Some(clip));
             }
         }
         let query = format!("{} {} official trailer", title.trim(), if year == 0 { String::new() } else { year.to_string() });
-        let found = self.get(&format!("/api/v1/search?q={}&type=video", enc(query.trim()))).ok()?;
-        let id = search_pick(&found, title, year)?;
-        self.clip(&id)
+        let Some(found) = self.answer(&format!("/api/v1/search?q={}&type=video", enc(query.trim())))? else { return Ok(None) };
+        search_pick(&found, title, year).map_or(Ok(None), |id| self.clip(&id))
     }
 
     /// One video's relayed stream, if it is a trailer-sized recording that is not live.
-    fn clip(&self, id: &str) -> Option<Clip> {
+    fn clip(&self, id: &str) -> Result<Option<Clip>, YatteeError> {
         if !super::seerr::is_video_key(id) {
-            return None;
+            return Ok(None);
         }
-        let video = self.get(&format!("/api/v1/videos/{id}?proxy=true")).ok()?;
+        let Some(video) = self.answer(&format!("/api/v1/videos/{id}?proxy=true"))? else { return Ok(None) };
         let playable = !flag(&video, "liveNow") && !flag(&video, "isUpcoming") && LENGTH_S.contains(&video["lengthSeconds"].as_u64().unwrap_or(0));
-        let (picture, sound) = split_of(self.link, &video).filter(|_| playable)?;
+        let Some((picture, sound)) = split_of(self.link, &video).filter(|_| playable) else { return Ok(None) };
         // `master` is the picture file until the two are woven into one address (`app::requests::woven`)
-        Some(Clip { title: video["title"].as_str().unwrap_or_default().to_string(), master: picture.clone(), split: Some((picture, sound)) })
+        Ok(Some(Clip { title: video["title"].as_str().unwrap_or_default().to_string(), master: picture.clone(), split: Some((picture, sound)) }))
+    }
+
+    /// One call's answer; `None` when Yattee itself said no, as for a video that was removed.
+    fn answer(&self, path_and_query: &str) -> Result<Option<Value>, YatteeError> {
+        match self.get(path_and_query) {
+            Ok(value) => Ok(Some(value)),
+            Err(YatteeError::Failed) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 

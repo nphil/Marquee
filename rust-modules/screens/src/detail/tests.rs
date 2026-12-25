@@ -1743,6 +1743,48 @@ fn preview_chrome_drives_the_below_hero_sections_to_zero_in_full_trailer_mode_an
     clear();
 }
 
+/// **The page settles while its trailer is still being looked for.** A trailer that is found later
+/// starts on the next frame; it does not wait out a settle of its own. Nothing starts before there is
+/// something to play.
+#[test]
+fn a_trailer_found_after_the_page_settled_starts_at_once() {
+    use plx_media::player::preview;
+    let sid = ServerId::UNSET;
+    let _guard = install(detail(sid, "show"));
+    let mut screen = bare(&_guard, sid, "show");
+    preview::reset_for_test();
+
+    // How many trailers `frames` frames of a resting hero asked for.
+    let mut now = 0u32;
+    let mut started = |screen: &mut DetailScreen, frames: u32| {
+        let mut effects = Vec::new();
+        let mut present = plx_machine::present::Present::new();
+        let mut sink = Effects::new(
+            &mut effects,
+            plx_machine::machine::MachineId::Instance(plx_machine::machine::InstanceId(1)),
+            &mut present,
+        );
+        for _ in 0..frames {
+            now += 16;
+            screen.preview_tick::<TestHost>(now, 0.016, Some(Located::Hero(hero::HeroCtl::Play)), &mut sink, test_store().view());
+        }
+        drop(sink);
+        effects
+            .iter()
+            .filter(|e| matches!(&e.fx, plx_machine::machine::Fx::App(AppFx::Content(ContentReq::PreviewClip { .. } | ContentReq::PreviewStart { .. }))))
+            .count()
+    };
+    let settle = (preview::DWELL_S / 0.016) as u32 + 2;
+    assert_eq!(started(&mut screen, 2 * settle), 0, "nothing has been found");
+    screen.provider = foreign::Provider::found(7, plx_plex::plex::discover_titles::Clip {
+        title: "T".into(), master: "https://cdn/t.m3u8".into(), split: None,
+    });
+    assert_eq!(started(&mut screen, 1), 1);
+
+    preview::reset_for_test();
+    clear();
+}
+
 /// **Background autoplay must not fade the rows between the synopsis and Play.** `draw_hero`
 /// used to gate the identity/meta line, the ratings row, the facts row and the people column on
 /// `chrome * preview_prose` — and `preview_prose` tracks `player::preview::View::prose`, which

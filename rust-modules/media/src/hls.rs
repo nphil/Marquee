@@ -228,7 +228,8 @@ impl Resource {
     }
 
     /// Resolve one playlist URI. Relative and root-relative references inherit the base origin;
-    /// an absolute HTTP(S) reference is accepted only when its parsed origin is exactly equal.
+    /// an absolute HTTP(S) reference is accepted only when its parsed origin is exactly equal. A
+    /// port it does not name is the scheme's own: Plex's CDN writes every child in full and portless.
     pub fn resolve(&self, reference: &str) -> Result<Self, Error> {
         validate_uri_text(reference)?;
         if reference.is_empty() || reference.starts_with('?') {
@@ -243,7 +244,7 @@ impl Resource {
                 return Err(Error::InvalidUri("unsupported URI scheme"));
             }
             let child_origin =
-                Origin::parse(reference).ok_or(Error::InvalidUri("malformed absolute URI"))?;
+                Origin::parse_web(reference).ok_or(Error::InvalidUri("malformed absolute URI"))?;
             if child_origin != self.origin {
                 return Err(Error::CrossOrigin);
             }
@@ -1201,7 +1202,7 @@ https://vod-content.plexvideos.com/trailers/t1/u1/variant_7.m3u8\n\
 https://vod-content.plexvideos.com/trailers/t1/u1/variant_8.m3u8\n";
 
     fn cdn(path: &str) -> Resource {
-        Resource::new(Origin::parse(CDN_MASTER).unwrap(), path).unwrap()
+        Resource::new(Origin::parse_web(CDN_MASTER).unwrap(), path).unwrap()
     }
 
     #[test]
@@ -1274,9 +1275,9 @@ https://vod-content.plexvideos.com/trailers/t1/u1/variant_8.m3u8\n";
         for (origin, path) in [
             (Origin::http("vod-content.plexvideos.com", 80), "/m.m3u8"),
             (Origin::parse("https://pms.example:32400/").unwrap(), "/video/start.m3u8"),
-            (Origin::parse("https://plexvideos.com/").unwrap(), "/m.m3u8"),
-            (Origin::parse("https://x.plexvideos.com.evil.example/").unwrap(), "/m.m3u8"),
-            (Origin::parse(CDN_MASTER).unwrap(), "/m.m3u8?a=b"),
+            (Origin::parse_web("https://plexvideos.com/").unwrap(), "/m.m3u8"),
+            (Origin::parse_web("https://x.plexvideos.com.evil.example/").unwrap(), "/m.m3u8"),
+            (Origin::parse_web(CDN_MASTER).unwrap(), "/m.m3u8?a=b"),
         ] {
             assert_eq!(InheritedAuth::public(&Resource::new(origin, path).unwrap()), Err(Error::MissingCredential), "{path}");
         }

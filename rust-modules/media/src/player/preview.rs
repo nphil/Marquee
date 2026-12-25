@@ -16,21 +16,15 @@
 //!
 //! **LEFT/RIGHT scrub, through this machine's own admitted path — not `player::request_seek`.**
 //! Every non-in-place seek path in `player::engine` falls back to `reload_at` — a fresh Starfish
-//! `Load` — which is exactly why this used to be refused outright: an un-admitted reload spends a
-//! 64 KiB slot outside [`CYCLE_BUDGET`]'s accounting, and a reload that then fails would be
-//! observed as an admitted-Load failure, marking the source failed. [`seek`] closes both halves
-//! of that hazard rather
-//! than routing around it: [`Machine::admit_seek`] counts the reload against [`CYCLE_BUDGET`] the
-//! moment `reload_at` actually issues it (mirroring [`admit`](Machine::admit)'s own timing), and
+//! `Load` — whose failure would be observed as an admitted-Load failure, marking the source failed.
+//! [`seek`] closes that hazard rather than routing around it: [`Machine::admit_seek`] records the
+//! reload the moment `reload_at` actually issues it (mirroring [`admit`](Machine::admit)'s own
+//! timing), and
 //! [`Machine::fail_admitted`] does not mark the source failed for a failure that lands after this
 //! session's first picture — a seek that goes wrong inside a trailer that already proved it plays
 //! is a LOCAL failure (this preview stops, [`view`] goes back to [`View::STILL`], and
 //! `screens::detail`'s own `!view.picture` rule falls the page back out of full-trailer mode),
-//! never a reason to refuse that trailer again. **Budget exhaustion is the
-//! conservative case**: [`seek`] refuses before calling `reload_at` at all and the trailer keeps
-//! playing exactly where it was — a seek is a nice-to-have on a preview that still has no watch
-//! state to protect, and the budget is shared with every later item's autoplay, so it is not worth
-//! spending one of the last slots on it. `seek` never calls `player::request_seek`: no
+//! never a reason to refuse that trailer again. `seek` never calls `player::request_seek`: no
 //! `route::note_user_seek_intent`, no `report::note_seek_for(playback_trace_generation())` — a
 //! preview has no trace generation, and the watch-state promise this file opens with covers a
 //! seek exactly like every other write. Pausing has none of this to begin with: it is
@@ -41,32 +35,19 @@
 //! used for one thing only, the silent paused-seek preroll (`player::mute_for_preroll`), and is not
 //! a preview or UI feature. The Settings toggle is the only sound control.
 //!
-//! **Cycle budget is source arithmetic, not a measured leak.** Spike 0a never produced a delta.
-//! `sf_load` keeps a 64 KiB slot (`src/starfish.c`) and the conservative RSS headroom cited by
-//! the plan is about 958 KiB (`ui/frame/render_set.rs`). 958 / 64 is 14.96, so the ceiling is 14
-//! admitted Loads, under the ratio rather than on it. Do not quote 14 as a television result.
+//! **Nothing counts how many previews one run of the app may play.** A Load leaves its 64 KiB
+//! Starfish slot behind for good (`src/starfish.c`), a film's as much as a trailer's, and a ceiling
+//! of 14 Loads once followed from an estimate of the memory to spare. On the TV that ended trailers
+//! for the rest of the run after one evening's browsing (2026-12-24: 14 Loads, then 54 refusals),
+//! with nothing on screen to say so. What the TV really has to spare is measured instead: the app's
+//! memory guard holds autoplay while memory is short ([`rest_for_memory`]) and only then.
 
 use plx_plex::plex::ServerId;
 
-/// Admitted Loads per process, from the source arithmetic above. Not a device measurement.
-pub const CYCLE_BUDGET: u32 = 14;
-
-/// How long the hero must sit still before a preview is requested. Was 4.5 — cut to 2.0 to make
-/// autoplay feel responsive (Apple TV/Netflix hover-preview territory), matching a browsing pause
-/// rather than a long, deliberate stop.
-///
-/// **This is the documented fallback of a two-option design, not the option that was fully
-/// investigated.** `docs/trailer-ux-plan.md` §2.1 asks whether the felt latency (`dwell + Load
-/// time`) can be cut further by decoupling when the fetch STARTS from when the frame is REVEALED —
-/// i.e. start `request_preview` on a short fetch-commit threshold while holding the screen's Idle
-/// presentation for a separate, longer minimum reveal delay. That mechanism was not implemented:
-/// it needs real device data to know whether a short fetch-commit threshold actually reduces
-/// false-starts against `CYCLE_BUDGET` or merely spends the same 14 cycles faster on browsed-past
-/// items (the cost the plan's own review flagged and did not resolve on paper). A single dwell
-/// timer is the safe, already-understood mechanism; if the investigation above is carried out and
-/// finds the two-timer approach worth the complexity, it replaces this constant rather than adding
-/// a parallel path — nothing else in the trailer UI depends on which mechanism sets `view.picture`.
-pub const DWELL_S: f32 = 2.0;
+/// How long the hero must sit still before a preview starts: past the pause between two presses of
+/// someone passing through, short of a wait. The title's trailer is looked up meanwhile, so the two
+/// overlap instead of adding up.
+pub const DWELL_S: f32 = 1.2;
 
 /// Scroll, in px, at which the opaque cover is fully up and the plane is released.
 pub const COVER_SCROLL: f32 = 160.0;
@@ -108,7 +89,6 @@ pub enum Start {
     Accepted,
     Disabled,
     Cached(Fact),
-    BudgetSpent,
     /// The TV is short of memory (the app's memory guard); autoplay resumes when it recovers.
     MemoryShort,
     Busy,
@@ -158,7 +138,6 @@ struct Entry {
 #[derive(Debug)]
 pub struct Machine {
     phase: Phase,
-    cycles: u32,
     /// The monotonic clock facts age on, set by the singleton and by tests.
     clock_ms: u32,
     nops: u32,
@@ -178,7 +157,6 @@ impl Default for Machine {
     fn default() -> Self {
         Self {
             phase: Phase::Idle,
-            cycles: 0,
             clock_ms: 0,
             nops: 0,
             cache: Vec::new(),
@@ -202,11 +180,6 @@ impl Machine {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_clock(&mut self, ms: u32) {
         self.clock_ms = ms;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cycles(&self) -> u32 {
-        self.cycles
     }
 
     /// A second dwell is allowed. Cache hits refuse to start, they do not suppress replay of an
@@ -235,8 +208,6 @@ impl Machine {
             Some(Start::Disabled)
         } else if self.memory_short {
             Some(Start::MemoryShort)
-        } else if self.cycles >= CYCLE_BUDGET {
-            Some(Start::BudgetSpent)
         } else {
             self.fact(sid, rk).map(Start::Cached)
         }
@@ -273,14 +244,11 @@ impl Machine {
         });
     }
 
-    /// The Load was admitted. Counts against the budget.
+    /// The Load was admitted.
     pub fn admit(&mut self) {
         if self.phase == Phase::Fetching || self.phase == Phase::Loading {
             self.phase = Phase::Loading;
-            if !self.admitted {
-                self.admitted = true;
-                self.cycles = self.cycles.saturating_add(1);
-            }
+            self.admitted = true;
         }
     }
 
@@ -324,9 +292,9 @@ impl Machine {
     /// already shown a picture before now (`picture_ms.is_some()`), which only happens once a
     /// seek's own `reload_at` was admitted ([`admit_seek`]) partway through an already-playing
     /// trailer. That failure says "this seek went wrong", not "this trailer cannot play" — the
-    /// trailer already proved the opposite — so it does not mark the source. Either way
-    /// the cycle already spent stays spent and this session stops: an admission refusal (never
-    /// admitted in the first place) must not come through here.
+    /// trailer already proved the opposite — so it does not mark the source. Either way this
+    /// session stops: an admission refusal (never admitted in the first place) must not come
+    /// through here.
     pub fn fail_admitted(&mut self, num: u32) {
         if self.admitted && self.picture_ms.is_none() {
             if let Some((sid, rk)) = self.key.take() {
@@ -348,27 +316,16 @@ impl Machine {
             && now_ms.wrapping_sub(self.started_ms) >= STARTUP_STALL_MS
     }
 
-    /// Would a user-driven seek's reload have room in the shared budget? A pure query so [`seek`]
-    /// can refuse BEFORE calling `engine::reload_at` at all — the conservative
-    /// budget-exhaustion answer this file's module doc commits to: refuse the seek and leave the
-    /// trailer playing exactly where it was, rather than spend one of the last
-    /// [`CYCLE_BUDGET`] slots on a control nobody needs the session to survive.
-    pub fn seek_budget_ok(&self) -> bool {
-        self.cycles < CYCLE_BUDGET
-    }
-
-    /// **The seek's reload was actually issued** (`engine::reload_at` returned `Started`): count
-    /// it against [`CYCLE_BUDGET`] the same moment [`admit`](Self::admit) would, and put the phase
-    /// back in `Loading` for exactly the span the cold-start Load spends there — [`bound`] and
+    /// **The seek's reload was actually issued** (`engine::reload_at` returned `Started`): put the
+    /// phase back in `Loading` for exactly the span the cold-start Load spends there — [`bound`] and
     /// [`picture`] carry it back to `Playing` once the reload lands, same as any other admitted
-    /// Load. Callable only once [`seek_budget_ok`] has already said yes; the caller
-    /// ([`seek`]) also gates on [`bound_or_playing`], so this only ever runs from `Binding` or
-    /// `Playing` — a picture has already been shown, which is what lets [`fail_admitted`] tell
-    /// this reload's failure apart from the trailer never having started at all.
+    /// Load. The caller ([`seek`]) gates on [`bound_or_playing`], so this only ever runs from
+    /// `Binding` or `Playing` — a picture has already been shown, which is what lets
+    /// [`fail_admitted`] tell this reload's failure apart from the trailer never having started at
+    /// all.
     pub fn admit_seek(&mut self) {
         self.phase = Phase::Loading;
         self.admitted = true;
-        self.cycles = self.cycles.saturating_add(1);
     }
 
     /// In-flight Load is left to land unbound. The join waits until the media thread has returned.
@@ -914,15 +871,13 @@ pub fn transport(
 pub enum SeekOutcome {
     /// `engine::reload_at` issued the reload; the picture will catch up once it lands.
     Started,
-    /// Refused before anything was touched — not the live bound/playing session, or
-    /// [`Machine::seek_budget_ok`] said no. Nothing was torn down: the trailer keeps playing
-    /// exactly where it already was.
+    /// Refused before anything was touched: not the live bound/playing session, or a clip that
+    /// cannot be seeked. Nothing was torn down: the trailer keeps playing exactly where it was.
     Refused,
     /// `engine::reload_at`'s own synchronous start failed. Unlike `Refused`, `reload_at` tears the
     /// old engine down BEFORE this can be known (its own doc), so there is no "keep playing where
     /// it was" left to fall back to: the preview stops. The native call never got a slot
-    /// (`refuse_admission`'s own meaning), so nothing is charged against the budget and the
-    /// source is not marked failed.
+    /// (`refuse_admission`'s own meaning), so the source is not marked failed.
     Failed,
 }
 
@@ -931,13 +886,10 @@ pub enum SeekOutcome {
 /// doc for why every other seek path (`player::request_seek`) is wrong for it.
 ///
 /// Refused unless a preview really is the live, bound/playing session — the same race
-/// [`transport`] refuses, for the same reason. Past that gate the shared budget is the only other
-/// question: [`Machine::seek_budget_ok`] is checked BEFORE `engine::reload_at` is ever called, so
-/// an exhausted budget never spends anything — see [`SeekOutcome::Refused`]. Only once
-/// `reload_at` reports it actually issued the Load does this admit the cycle
-/// ([`Machine::admit_seek`]); a synchronous start failure is [`refuse_admission`], not
-/// [`fail_admitted`] — the native call never ran, so it is not itself evidence the trailer can't
-/// play.
+/// [`transport`] refuses, for the same reason. Only once `reload_at` reports it actually issued the
+/// Load does this admit it ([`Machine::admit_seek`]); a synchronous start failure is
+/// [`refuse_admission`], not [`fail_admitted`] — the native call never ran, so it is not itself
+/// evidence the trailer can't play.
 pub fn seek(
     ps: &mut crate::route::PlaybackSession,
     pa: &mut super::adapter::PlayerAdapter,
@@ -948,9 +900,6 @@ pub fn seek(
     }
     // A clip from Plex's CDN is a whole VOD with no server session to restart at an offset.
     if crate::route::is_clip_preview(ps) {
-        return SeekOutcome::Refused;
-    }
-    if !with_mut(|m| m.seek_budget_ok()) {
         return SeekOutcome::Refused;
     }
     match super::engine::reload_at(ps, pa, target_ns) {
@@ -1023,7 +972,6 @@ mod tests {
         assert_eq!(m.phase(), Phase::Fetching);
         m.admit();
         assert_eq!(m.phase(), Phase::Loading);
-        assert_eq!(m.cycles(), 1);
         m.abandon();
         assert_eq!(m.phase(), Phase::Abandoning);
         m.stopped();
@@ -1066,11 +1014,10 @@ mod tests {
     }
 
     #[test]
-    fn an_admission_refusal_does_not_mark_the_source_or_spend_the_budget() {
+    fn an_admission_refusal_does_not_mark_the_source() {
         let mut m = Machine::default();
         assert_eq!(m.start(sid(), "rk", 0, true), Start::Accepted);
         m.refuse_admission();
-        assert_eq!(m.cycles(), 0);
         assert_eq!(m.phase(), Phase::Idle);
         assert_eq!(m.start(sid(), "rk", 1, true), Start::Accepted);
     }
@@ -1137,36 +1084,15 @@ mod tests {
         assert!(!m.stalled(1_000 + 3 * STARTUP_STALL_MS), "a playing trailer is never a stall");
     }
 
+    /// An evening of browsing opens dozens of titles, and the last one's trailer plays like the first's.
     #[test]
-    fn the_budget_stops_new_starts_after_the_source_ceiling() {
+    fn trailers_keep_playing_however_many_the_run_has_played() {
         let mut m = Machine::default();
-        for i in 0..CYCLE_BUDGET {
-            assert_eq!(m.start(sid(), "rk", i, true), Start::Accepted);
+        for i in 0..200 {
+            assert_eq!(m.start(sid(), "rk", i, true), Start::Accepted, "trailer {i}");
             m.admit();
             m.stopped();
         }
-        assert_eq!(m.start(sid(), "rk", 99, true), Start::BudgetSpent);
-    }
-
-    /// **Requirement 1's own gate: [`seek`] must refuse a user-driven seek once the shared budget
-    /// is spent, BEFORE it ever calls `engine::reload_at`.** [`Machine::seek_budget_ok`] is the
-    /// pure predicate that answer comes from — this pins it directly, the same way
-    /// `the_budget_stops_new_starts_after_the_source_ceiling` pins `start`'s own ceiling check,
-    /// without needing a live engine to prove the query answers `false` at exactly `CYCLE_BUDGET`
-    /// admitted cycles and `true` below it.
-    #[test]
-    fn seek_budget_ok_runs_out_at_the_same_ceiling_a_cold_start_does() {
-        let mut m = Machine::default();
-        for i in 0..CYCLE_BUDGET {
-            assert!(m.seek_budget_ok(), "cycle {i}: budget must still allow a seek");
-            assert_eq!(m.start(sid(), "rk", i, true), Start::Accepted);
-            m.admit();
-            m.stopped();
-        }
-        assert!(
-            !m.seek_budget_ok(),
-            "every cycle spent — a seek must refuse rather than spend the process' last slots"
-        );
     }
 
     /// **An admitted SEEK's failure must not mark the source that was playing.** The only thing that
@@ -1188,7 +1114,6 @@ mod tests {
         // `refuse_admission`: `reload_at` DID issue the Load (this is the async-failure path
         // `pump.rs`'s existing failure-observation machinery drives for every admitted Load).
         m.admit_seek();
-        assert_eq!(m.cycles(), 2, "the seek's reload is admitted against the budget too");
         m.fail_admitted(601);
         assert_eq!(m.fact(sid(), "rk"), None, "the source that played is not marked failed");
 
@@ -1450,7 +1375,6 @@ mod tests {
         let mut m = Machine::default();
         assert_eq!(m.start(sid(), "rk", 0, false), Start::Disabled);
         assert_eq!(m.phase(), Phase::Idle);
-        assert_eq!(m.cycles(), 0);
     }
 
     #[test]

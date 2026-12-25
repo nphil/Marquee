@@ -160,6 +160,8 @@ pub enum RequestsCmd {
         source: TrailerSource,
         kind: plx_plex::plex::seerr::Kind,
         tmdb: u32,
+        /// The title's id in the plex.tv catalog when the page knows it (a library title), else empty.
+        hex: String,
         title: String,
         year: u32,
         videos: Vec<plx_plex::plex::seerr::Video>,
