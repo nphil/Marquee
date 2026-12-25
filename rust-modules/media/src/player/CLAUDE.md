@@ -69,8 +69,8 @@ and seeks by time via `av_seek_frame` (libavformat's own Cues index).
   Unload returns `BufferfeedStartOutcome::Deferred` (the player reads Connecting) and runs the frame
   the tail has run; `pa.mt()`/`pa.split()` hand out the token at once while `player::sink()` answers
   `RefusingSink` (`player::FENCE`: every verb refused, the memoized queries real) for the `Releasing` phase; `shutdown` waits via
-  `exit_native`, bounded by `RELEASE_DEADLINE` (10 s), and skips `SDL_Quit` when a worker is still in
-  firmware. Past the deadline a start is refused with `FailureKind::ReleaseTimeout` (Try Again), and the
+  `exit_native`, bounded by `RELEASE_DEADLINE` (10 s); the process then ends with `_exit` and never
+  quits SDL (`app::run::shutdown` says why). Past the deadline a start is refused with `FailureKind::ReleaseTimeout` (Try Again), and the
   object is leaked, never destroyed under the worker, until the Unload returns. The foreground restore
   follows a deferred start too (`ForegroundLoadStart::Deferred`: parked like a rollback flight, started the
   frame the tail has run via `poll_release`, failed typed at the deadline); nothing on the UI thread waits.

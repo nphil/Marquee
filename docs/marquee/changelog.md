@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- Marquee no longer crashes while the TV closes it in the background, for example when a game starts. Playback had already stopped by then and the place in the film had been reported.
+
 ## 0.24.1
 
 - A widescreen trailer behind a title's details covers the whole screen, like the picture it replaces. It used to leave a black bar with a hard edge running through the title. In full screen it still shows whole.

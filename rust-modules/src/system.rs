@@ -46,8 +46,7 @@ extern "C" {
 }
 
 /// The Wayland connection's fd, for [`wait_events`]. Not revoked with the surface borrow
-/// (`sys_release_wayland`): the connection belongs to SDL's video driver and lives until
-/// `SDL_Quit`, and the background edge that drops the surface is exactly when the loop waits.
+/// (`sys_release_wayland`): the connection belongs to SDL's video driver, and the background edge that drops the surface is exactly when the loop waits.
 #[cfg(not(feature = "hostsim"))]
 static PARK_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 

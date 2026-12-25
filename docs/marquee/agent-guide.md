@@ -185,6 +185,9 @@ his profile.
   Behind the details the picture is cropped to cover the screen (`preview::fills`), in full screen it
   shows whole. The log says `trailer: <source> <kind>/<id> found|none`. Only the memory guard limits how many play.
 
+- **The exit leaves the window to the OS** (`src/app/run.rs` `shutdown`). `SDL_Quit` is never called:
+  LG's SDL aborts or reads freed memory in it after a background visit. `SDL_Quit` is declared for
+  tests only, so production code cannot call it.
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript
   (hearing-impaired flag, `.cc`/`.sdh` sidecar, or a title naming SDH, CC, Dub or Dubtitle); other
