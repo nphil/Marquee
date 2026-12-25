@@ -3915,20 +3915,16 @@ pub(crate) unsafe fn heartbeat(app: &mut App, fr: &mut Frame) {
         }
 }
 
-/// Whether [`shutdown`] quits SDL before the process ends. EVERY exit ends the process with `_exit`
-/// (`plx_base::process::exit_now`), never by returning into libc's `exit` (#1115); this is the one decision
-/// left in the teardown.
-pub(crate) fn quits_sdl(native_exit: plx_media::player::engine::NativeExit) -> bool {
-    match native_exit {
-        plx_media::player::engine::NativeExit::Clean => true,
-        // A native worker is still inside firmware: the display must not be torn down under it.
-        plx_media::player::engine::NativeExit::WorkerInFirmware => false,
-    }
-}
-
 /// Teardown after the loop: abandon the pending report, stop the feed, wait for the stop
-/// scrobble, close the capture stream and the poster workers, quit SDL (unless a worker is still
-/// in firmware). The caller (`app::run_and_shutdown`) then ends the process with `_exit`.
+/// scrobble, close the capture stream and the poster workers. The caller (`app::run_and_shutdown`)
+/// then ends the process with `_exit`.
+///
+/// **The window, the EGL context and the Wayland connection are left to the OS**: `SDL_Quit` is never
+/// called. Inside it LG's SDL 2.0.14 unrefs a Wayland proxy that is already gone (`wl_proxy_unref:
+/// Assertion proxy->refcount > 0`, SIGABRT, webOS 10.2.1, an app frozen in the background for 18 min,
+/// thawed and closed in the same second), and it frees the `wl_egl_window` under libmali's present
+/// thread (SIGSEGV, about 1 close in 6). The compositor and the kernel release all of it when the
+/// process ends, and nothing is freed under a live thread before that.
 pub(crate) unsafe fn shutdown(
     ps: &mut plx_media::route::PlaybackSession,
     pa: &mut plx_media::player::adapter::PlayerAdapter,
@@ -3938,11 +3934,9 @@ pub(crate) unsafe fn shutdown(
         plx_media::player::stop_bufferfeed(ps, pa);
     }
     // The stop's `Unload` runs off-frame; the process must not exit inside it, nor with the
-    // object it is releasing left undestroyed. The wait is bounded, and a worker still inside
-    // firmware (an overdue `Unload`, or a timed-out Load's media thread) means the display must not
-    // be torn down under it, and nothing may run the firmware libraries' destructors either: the
-    // caller (`app::run_and_shutdown`) ends the process with `_exit`.
-    let native_exit = plx_media::player::engine::exit_native(pa);
+    // object it is releasing left undestroyed. The wait is bounded; a worker still inside firmware
+    // past it (an overdue `Unload`, or a timed-out Load's media thread) is ended by the `_exit`.
+    plx_media::player::engine::exit_native(pa);
     // The stop scrobble is posted off-thread now, and this process is about to die with any
     // worker still running — so THIS is the one place its result has to be waited for, or the
     // resume point the user just earned is silently dropped. Same cost the old inline call
@@ -3953,14 +3947,6 @@ pub(crate) unsafe fn shutdown(
     // A clean exit ends the release-health session as `exited`, after the native teardown: a death
     // anywhere above leaves its state for the next boot to classify as crashed or abnormal.
     plx_telemetry::telemetry::session::shutdown();
-    if quits_sdl(native_exit) {
-        // Fork: LG's SDL frees the window's wl_egl_window before EGL teardown and never destroys the
-        // surface; destroy it first so libmali's in-flight presents finish (ae83f809).
-        plx_gfx::egl::release_for_exit();
-        SDL_Quit();
-    } else {
-        log("shutdown: a native worker is still inside firmware; SDL_Quit skipped, exiting without unwinding");
-    }
 }
 
 /// Re-inject one recorded input (`app::recorder`'s encodings) for the frame being replayed: SDL
@@ -4076,12 +4062,6 @@ unsafe fn controlled_key_input(app: &mut App, event: plx_machine::machine::Input
 mod lifecycle_regression_tests {
     use super::*;
 
-    #[test]
-    fn shutdown_quits_sdl_only_when_no_worker_is_in_firmware() {
-        use plx_media::player::engine::NativeExit;
-        assert!(!quits_sdl(NativeExit::WorkerInFirmware));
-        assert!(quits_sdl(NativeExit::Clean));
-    }
     use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::{
         atomic::{AtomicBool, Ordering},

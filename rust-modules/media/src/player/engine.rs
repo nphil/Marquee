@@ -698,13 +698,12 @@ fn run_release_tail(mt: &MainThread, p: PendingRelease) {
     // `p._engine` drops here, after the object it belonged to is gone.
 }
 
-/// Whether the process may tear the display down.
+/// How the native half of the exit ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeExit {
     Clean,
     /// Native ownership is unresolved: a worker may still be inside firmware, or a URI
-    /// registration may remain quarantined after its worker ended. Skip `SDL_Quit` and the
-    /// Wayland window destroy until the OS reclaims that ownership.
+    /// registration may remain quarantined after its worker ended. The OS reclaims it.
     WorkerInFirmware,
 }
 
@@ -758,9 +757,8 @@ pub(super) fn exit_native_with(
     }
 }
 
-/// **A worker still in firmware reads memory its owner is about to drop.** The caller skips
-/// `SDL_Quit` and `app::run_and_shutdown` ends the process with `_exit` (no `App` drop, no libc
-/// finalizers), but the stack above it may still unwind, so the parked
+/// **A worker still in firmware reads memory its owner is about to drop.**
+/// `app::run_and_shutdown` ends the process with `_exit` (no `App` drop, no libc finalizers), but the stack above it may still unwind, so the parked
 /// [`PendingRelease`] (its Engine: the Load payload Starfish holds a raw pointer into, the
 /// handle set, the AU queues) and the parked [`AbandonedLoad`] (the payload its `media` thread
 /// reads) would be freed under the live call. They are leaked instead, for the life of the process
@@ -8698,7 +8696,7 @@ mod load_in_flight_tests {
         let exit = exit_native(&mut pa);
         assert!(
             exit == NativeExit::WorkerInFirmware || !crate::player::ffi_host::load_in_flight_for_test(),
-            "the exit's native half returned with a Load still inside firmware: SDL_Quit would run under it"
+            "the exit's native half returned with a Load still inside firmware and did not say so"
         );
         assert_eq!(exit, NativeExit::WorkerInFirmware);
         // The payload the `media` thread reads is leaked, not owned by the adapter that is dropped next.
