@@ -19,9 +19,11 @@ fn owned_search_probe(d: &Dispatcher<AppHost>) -> String {
 struct OwnedLeaveTrace(Vec<(InstanceId, &'static str)>);
 
 impl OwnedLeaveTrace {
+    /// Without a page's own fresh seat: a person page that lands on its last tick still takes one,
+    /// before it is told it leaves.
     fn for_instance(&self, instance: InstanceId) -> Vec<&'static str> {
         self.0.iter().filter_map(|(at, event)|
-            (*at == instance).then_some(*event)).collect()
+            (*at == instance && *event != "enter-fresh").then_some(*event)).collect()
     }
 }
 
@@ -127,10 +129,7 @@ fn every_back_reachable_owned_page_is_retained_and_restored_by_identity() {
         let mut pop = OwnedLeaveTrace::default();
         super::nav_pop(&mut d);
         let (_, popped) = super::frame_with_tap(&mut d, &mut rig, tick(ms), vec![], &mut pop);
-        // a person page that lands on its last tick still gives itself the seat, before it is told
-        let mut left = pop.for_instance(child_instance);
-        left.retain(|event| *event != "enter-fresh");
-        assert_eq!(left, ["will-leave-for-good", "unmount"],
+        assert_eq!(pop.for_instance(child_instance), ["will-leave-for-good", "unmount"],
             "the page leaving {host} for good owes teardown before retirement");
         assert_eq!(pop.for_instance(host_instance),
             ["uncover", "restore-memory", "enter-restored"],
