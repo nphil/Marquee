@@ -33,7 +33,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 /// The large pictures: the height of the one in focus, the air between them, and how the others
 /// stand back (size and light).
-const STAGE: Spec = Spec { h: 716.0, gap: 32.0, rest: 0.86, inset: theme::alert::PAD };
+const STAGE: Spec = Spec { h: 696.0, gap: 32.0, rest: 0.86, inset: theme::alert::PAD };
 const REST_LIGHT: f32 = 0.5;
 const STAGE_TOP: f32 = theme::space::LG;
 const STAGE_RAD: f32 = 20.0;
@@ -41,11 +41,12 @@ const STAGE_RAD: f32 = 20.0;
 const ASPECT: (f32, f32) = (0.5, 1.7);
 
 /// The strip of small pictures, and the size they are fetched at (they also stand in for a large
-/// picture on its way).
-const DECK: Spec = Spec { h: 88.0, gap: 10.0, rest: 0.82, inset: theme::alert::PAD };
-const DECK_W: f32 = 58.0;
-const DECK_RAD: f32 = 9.0;
-const THUMB_RES: (c_int, c_int) = (120, 180);
+/// picture on its way). No smaller: with more of them in view than `ON_SCREEN_ART_MAX` leaves room for
+/// beside the large ones, fetching ahead would push out what is on screen, over and over.
+const DECK: Spec = Spec { h: 112.0, gap: 12.0, rest: 0.84, inset: theme::alert::PAD };
+const DECK_W: f32 = 84.0;
+const DECK_RAD: f32 = 11.0;
+const THUMB_RES: (c_int, c_int) = (126, 189);
 
 /// The window: as wide as its pictures up to this, and one of two heights. From the top: the
 /// pictures, the caption, who took it, the strip.
@@ -53,8 +54,8 @@ const MAX_W: f32 = 1728.0;
 const MIN_W: f32 = 720.0;
 const CAPTION_CY: f32 = STAGE_TOP + STAGE.h + 34.0;
 const CREDIT_CY: f32 = CAPTION_CY + 34.0;
-const DECK_CY: f32 = CREDIT_CY + 72.0;
-const TALL: f32 = DECK_CY + DECK.h * 0.5 + 34.0;
+const DECK_CY: f32 = CREDIT_CY + 84.0;
+const TALL: f32 = DECK_CY + DECK.h * 0.5 + 30.0;
 const SHORT: f32 = CREDIT_CY + 36.0;
 
 pub const SHAPE: &str = "PersonPhotosScreen{count:u32,at:u32,zoomed:bool,pos:Spring{pos:f32,vel:f32}}";
@@ -597,6 +598,24 @@ mod tests {
         settle(&mut s);
         assert!((s.window().w - MAX_W).abs() < 0.1 && (s.window().h - TALL).abs() < 0.1, "{:?}", s.window());
         assert!(s.window().y >= plx_ui::consts::MARGIN_Y - 1.0, "inside the safe area: {:?}", s.window());
+    }
+
+    #[test]
+    fn a_full_window_paints_no_more_pictures_than_the_store_keeps_for_a_screen() {
+        let _g = plx_base::testlock::serial();
+        let (mut s, tx) = opened();
+        let list = (0..60).map(|i| photo(&i.to_string(), ASPECT.0)).collect();
+        tx.send(Photos { building: false, list }).unwrap();
+        s.receive();
+        settle(&mut s);
+        for step in 0..236 {
+            s.pos.jump(step as f32 * 0.25);
+            let mut n = 0;
+            let mut count = |_: usize, slot: Slot| n += usize::from(slot.x < s.wide.pos && slot.x + slot.w > 0.0);
+            s.stage().each(&mut count);
+            s.small().each(&mut count);
+            assert!(n <= plx_ui::tex::ON_SCREEN_ART_MAX, "{n} at {}", s.pos.pos);
+        }
     }
 
     #[test]

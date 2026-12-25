@@ -46,7 +46,7 @@ impl Grown {
     /// How far text laid out for the finished sheet has come in: only as the sheet's far edge
     /// arrives, or its line ends would stand on the page beside it.
     pub fn words(&self) -> f32 {
-        ((self.t - 0.88) / 0.12).clamp(0.0, 1.0)
+        ((self.t - 0.92) / 0.08).clamp(0.0, 1.0)
     }
 }
 
