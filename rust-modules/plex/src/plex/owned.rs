@@ -18,6 +18,7 @@ use super::client::{Client, QueryBuilder};
 use super::models::Metadata;
 use super::paging::{paged_path, PageReq};
 use super::seerr::{Badge, Kind};
+use super::subtitles::ItemRefreshOutcome;
 use super::ServerId;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -261,18 +262,18 @@ impl Client {
     /// one by its TMDB number. Only a server's owner may. `true` when the server took the order; the
     /// record is whole some seconds later.
     pub fn mend(&self, film: &Resolved) -> bool {
-        let item = format!("/library/metadata/{}", film.rk);
-        let order = match film.gap {
-            None => return false,
-            Some(Gap::Details) => format!("{item}/refresh"),
+        match film.gap {
+            None => false,
+            Some(Gap::Details) => matches!(self.refresh_item(&film.rk), ItemRefreshOutcome::Ok),
             Some(Gap::Match) => {
+                let item = format!("/library/metadata/{}", film.rk);
                 let ask = QueryBuilder::new(format!("{item}/matches")).int("manual", 1).str("title", &format!("tmdb-{}", film.tmdb)).build();
                 let Some((_, Some(answer))) = self.get_value_status(&ask) else { return false };
                 let Some((guid, name, year)) = only_match(&answer) else { return false };
-                QueryBuilder::new(format!("{item}/match")).str("guid", guid).str("name", name).opt_int("year", year).build()
+                let set = QueryBuilder::new(format!("{item}/match")).str("guid", guid).str("name", name).opt_int("year", year).build();
+                (200..300).contains(&self.put(&set))
             }
-        };
-        (200..300).contains(&self.put(&order))
+        }
     }
 }
 

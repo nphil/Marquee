@@ -226,8 +226,9 @@ impl Client {
     }
 
     /// `PUT /library/metadata/{rk}/refresh` — ask PMS to re-read one item, which is how a subtitle
-    /// file dropped beside the video (by Bazarr) becomes a stream. Accepted, not finished: the
-    /// caller re-reads the item until the stream shows, as it does after an agent download.
+    /// file dropped beside the video (by Bazarr) becomes a stream, and how a film added without its
+    /// details gets them (`owned`). Accepted, not finished: the caller re-reads the item until the
+    /// stream shows, as it does after an agent download.
     pub fn refresh_item(&self, rating_key: &str) -> ItemRefreshOutcome {
         let Some(path) = refresh_path(rating_key) else {
             return ItemRefreshOutcome::BadKey;
