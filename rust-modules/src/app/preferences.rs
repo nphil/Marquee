@@ -34,6 +34,29 @@ fn choose_setting(choice: Choice, reply: Sender<bool>) {
     }
 }
 
+/// How often a photo list still being collected is asked for: the service holds each request up to
+/// [`PHOTO_WAIT_MS`], so this is about a minute.
+const PHOTO_ASKS: usize = 24;
+const PHOTO_WAIT_MS: u32 = 2_500;
+
+/// Asks for a performer's photos until the list is finished, handing on every answer. The first
+/// request does not wait: what the service already has shows at once. Stops at a failure, or when
+/// `hear` says nobody listens any more.
+fn collect_photos(
+    ask: impl Fn(u32) -> Option<plx_plex::plex::mray::photos::Photos>,
+    mut hear: impl FnMut(plx_plex::plex::mray::photos::Photos) -> bool,
+) {
+    let mut wait_ms = 0;
+    for _ in 0..PHOTO_ASKS {
+        let Some(photos) = ask(wait_ms) else { return };
+        let building = photos.building;
+        if !hear(photos) || !building {
+            return;
+        }
+        wait_ms = PHOTO_WAIT_MS;
+    }
+}
+
 pub(super) fn execute(command: PreferenceCmd) {
     match command {
         PreferenceCmd::Load { reply } => {
@@ -199,6 +222,20 @@ pub(super) fn execute(command: PreferenceCmd) {
                 let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).prepare(&item, kf);
             });
         }
+        PreferenceCmd::MrayPhotos { who, reply } => {
+            let link = plx_plex::plex::session::peek().mray();
+            if !link.is_ready() {
+                return;
+            }
+            let _ = plx_base::task::spawn_small("mray-photos", move || {
+                let mray = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport);
+                collect_photos(|wait_ms| mray.photos(&who, wait_ms).ok(), |photos| {
+                    let heard = reply.send(photos).is_ok();
+                    plx_machine::idle::invalidate();
+                    heard
+                });
+            });
+        }
         PreferenceCmd::FinishCleanup => super::delete_media::finish_cleanup(),
         PreferenceCmd::SpeechDockOrigin { origin, reply } => {
             let Ok(origin) = plx_media::player::speechdock_settings::normalize_origin(&origin) else {
@@ -302,5 +339,35 @@ pub(super) fn execute(command: PreferenceCmd) {
                 plx_machine::idle::invalidate();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plx_plex::plex::mray::photos::Photos;
+
+    /// What was asked for (the waits) and how many answers were handed on.
+    fn run(answers: &[Option<bool>], hears: usize) -> (Vec<u32>, usize) {
+        let (waits, heard) = (std::cell::RefCell::new(Vec::new()), std::cell::Cell::new(0));
+        collect_photos(
+            |wait_ms| {
+                waits.borrow_mut().push(wait_ms);
+                answers.get(waits.borrow().len() - 1).copied().flatten().map(|building| Photos { building, list: Vec::new() })
+            },
+            |_| {
+                heard.set(heard.get() + 1);
+                heard.get() < hears
+            },
+        );
+        (waits.into_inner(), heard.get())
+    }
+
+    #[test]
+    fn a_photo_list_is_asked_for_until_it_is_finished_fails_or_nobody_listens() {
+        assert_eq!(run(&[Some(true), Some(true), Some(false), Some(false)], 99), (vec![0, PHOTO_WAIT_MS, PHOTO_WAIT_MS], 3));
+        assert_eq!(run(&[Some(true), None], 99), (vec![0, PHOTO_WAIT_MS], 1));
+        assert_eq!(run(&[Some(true); 4], 1), (vec![0], 1), "the window is gone");
+        assert_eq!(run(&[Some(true); 200], 999).0.len(), PHOTO_ASKS, "a service that never finishes");
     }
 }

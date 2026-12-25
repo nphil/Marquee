@@ -107,10 +107,10 @@
   "browse.login.failed": "Sikertelen bejelentkezés",
   "browse.login.finding": "A szerver keresése…",
   "browse.login.connecting": "Csatlakozás a Plexhez…",
-  "browse.person.eyebrow": "SZEMÉLY",
   "browse.person.born": "Született: {date}",
   "browse.person.born_place": "Született: {date}, {place}",
   "browse.person.died": "Elhunyt: {date}",
+  "browse.person.photo_added": "Hozzáadva: {date}",
   "browse.person.films": {
     "one": "{count} film",
     "other": "{count} film"
@@ -119,8 +119,6 @@
     "one": "{count} sorozat",
     "other": "{count} sorozat"
   },
-  "browse.person.library_one": "{titles} ebben a könyvtárban",
-  "browse.person.library_both": "{films} és {shows} ebben a könyvtárban",
   "browse.person.credits": {
     "one": "{count} közreműködés · Előbb a könyvtáradból, aztán a legújabbak.",
     "other": "{count} közreműködés · A legújabbak elöl."

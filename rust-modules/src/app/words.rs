@@ -59,7 +59,8 @@ pub(crate) fn route_word(route: &AppArg) -> &'static str {
         | AppArg::VersionsPanel(_)
         | AppArg::TracksPanel(_)
         | AppArg::AboutPanel
-        | AppArg::PersonBio
+        | AppArg::PersonBio { .. }
+        | AppArg::PersonPhotos { .. }
         | AppArg::CollectionAbout => "",
     }
 }

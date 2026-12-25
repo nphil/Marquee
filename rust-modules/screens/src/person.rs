@@ -7,12 +7,13 @@
 //! visible session generation and retires credential-bound metadata on identity changes; its
 //! normal store landing rebuilds this page and the filmography without reopening either.
 //!
-//! **The biography sheet left in phase 10** (`screens::person_bio`, `ContentPanel::Bio`): it is a
-//! `Style::Alert` surface on the container tree, so its input, its phase and its teardown are the
-//! container's and this page neither intercepts keys for it nor hides it. What stays here is the
-//! GATE — the panel is offered exactly when the `MORE` mark is drawn, and both read
-//! [`PersonScreen::bio_more`]: the answer `header_flow` measured over this header's own column
-//! width, never a fresh wrap per frame.
+//! **Two windows open from the header**, both `Style::Alert` surfaces on the container tree that grow
+//! out of the portrait. The portrait opens the photo window (`screens::person_photos`); the
+//! biography, a focus stop only while it holds more than the header shows, opens the reading window
+//! (`screens::person_bio`). That GATE is this page's: the stop, the `MORE` mark and the window all
+//! read the answer `header_flow` measured over this header's own column width, never a fresh wrap
+//! per frame. The page asks for the photos as soon as it knows who the person is, so the window
+//! opens on a list the service already has, and the portrait wears a mark once there are more of them.
 
 use std::ffi::CString;
 
@@ -54,8 +55,9 @@ mod tmdb;
 // element-key + group-id namespace (module doc: "Element-key namespace")
 // -------------------------------------------------------------------------------------------
 
-const HEADER_ELEM: u32 = 0;
+const PORTRAIT_ELEM: u32 = 0;
 const ENTRY_ELEM: u32 = 1;
+const BIO_ELEM: u32 = 2;
 const FIRST_CARD_ELEM: u32 = 0x1000;
 
 /// The page's sections, in document order, and the focus group each is known by. The ids are the
@@ -64,8 +66,9 @@ const FIRST_CARD_ELEM: u32 = 0x1000;
 /// shelves exist. `groups()` lists them in document order: header, pill, then the shelves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sec {
-    /// The header band: portrait, name, facts, biography (one focus element), and the Filmography
-    /// pill's room. Drawn by the page, in the flow from the top of the document.
+    /// The header band: the portrait and, beside it, the biography (its two focus elements), the name
+    /// and the facts, and the Filmography pill's room. Drawn by the page, in the flow from the top of
+    /// the document.
     Head,
     /// The Filmography pill: a zero-height focus element that sits inside the head's block
     /// ([`StackPage::reveal_with`]); its pill is drawn with the header.
@@ -95,7 +98,8 @@ pub(crate) mod cards_harness; // Tier 2 card conformance (cards_conformance_test
 /// become "which row" derived from the key the engine handed back instead.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Located {
-    Header,
+    Portrait,
+    Bio,
     Entry,
     Shelf(usize, usize),
 }
@@ -106,7 +110,10 @@ enum Located {
 
 const PORTRAIT_EXP: f32 = 320.0;
 const PORTRAIT_BARE: f32 = 220.0;
-const PORTRAIT_RES: (std::os::raw::c_int, std::os::raw::c_int) = (300, 300);
+use crate::registry::portrait::PORTRAIT_RES;
+/// The photos mark's disc, and how far along the portrait's radius it sits (down and right).
+const PHOTOS_MARK_D: f32 = 60.0;
+const PHOTOS_MARK_AT: f32 = 0.70;
 // The owner's reference mock, 2026-09-19: the portrait's top sits on the page's ordinary top
 // margin, not 42px below it — the header is the top of the page's content, not a band offset
 // from it.
@@ -218,6 +225,8 @@ struct HeaderFlow {
     meta_y: Option<f32>,
     life_y: Option<f32>,
     bio_y: Option<f32>,
+    /// Height of the biography's lines as the header shows them.
+    bio_h: f32,
     entry_y: Option<f32>,
 }
 
@@ -267,6 +276,7 @@ fn header_flow(
     f.meta_y = stack.span(1).map(|(y, _)| y);
     f.life_y = stack.span(2).map(|(y, _)| y);
     f.bio_y = stack.span(3).map(|(y, _)| y);
+    f.bio_h = bio_h;
     f.entry_y = stack.span(4).map(|(y, _)| y);
     let bare = !pending && f.meta_y.is_none() && f.life_y.is_none() && f.bio_y.is_none();
     f.exp_d = if bare { PORTRAIT_BARE } else { PORTRAIT_EXP };
@@ -341,7 +351,7 @@ impl<H: ContentLike> CardSource<H> for ShelfCards<'_> {
             .shelf(self.kind)
             .get(i)
             .and_then(|m| self.cards.elem_for(m.sid, &m.rk))
-            .unwrap_or(HEADER_ELEM)
+            .unwrap_or(PORTRAIT_ELEM)
     }
     fn index_of(&self, e: &u32) -> Option<usize> {
         let id = self.cards.get(*e)?;
@@ -418,9 +428,6 @@ struct Page {
     thumb: String,
 
     // ---- logical state the engine cannot derive ----
-    /// Set the moment an explicit D-pad press lands on (or stays on) the header — never by a data
-    /// landing that merely leaves the header as the only row. See [`bio_mark_visible`].
-    header_marked: bool,
     /// Stable item-key interning. This maps identities to engine elements; it never stores which
     /// element is focused.
     cards: CardKeys,
@@ -457,8 +464,15 @@ struct Page {
     /// replacement moves it.
     synced: Option<u64>,
     covered_ready_c: bool,
-    /// The biography's focus lift ([`Self::bio_marked`]). Presentation, not logical state.
+    /// The biography's and the portrait's focus lift. Presentation, not logical state.
     bio_lift: plx_ui::text_lift::TextLift,
+    portrait_lift: plx_ui::text_lift::TextLift,
+    /// The photo service's answers for this person, asked for once their facts are in.
+    photos: Option<std::sync::mpsc::Receiver<plx_plex::plex::mray::photos::Photos>>,
+    photos_asked: bool,
+    /// There are more pictures than the portrait, and the mark that says so, 0..1.
+    more_photos: bool,
+    photos_mark: plx_ui::Spring,
     /// Moves whenever the page derives something its sections read that the store's revision does
     /// not carry (a header remeasure). Derived, not logical state.
     layout_gen: u64,
@@ -490,7 +504,6 @@ impl LogicalState for PersonScreen {
             .str(&page.guid)
             .str(&page.name)
             .str(&page.thumb)
-            .bool(page.header_marked)
             .bool(page.return_pending)
             .u32(page.cards.next)
             .u32(page.cards.len() as u32);
@@ -503,10 +516,10 @@ impl LogicalState for PersonScreen {
     fn probe(&self, out: &mut String) {
         let page = &self.page;
         out.push_str(&format!(
-            "person sid={} key={} marked={} return_pending={} card_keys={} next_elem={}",
+            "person sid={} key={} photos={} return_pending={} card_keys={} next_elem={}",
             page.sid.raw(),
             page.key,
-            page.header_marked,
+            u8::from(page.more_photos),
             page.return_pending,
             page.cards.len(),
             page.cards.next
@@ -518,7 +531,7 @@ impl LogicalState for PersonScreen {
 }
 
 impl PersonScreen {
-    pub const SHAPE: &'static str = "PersonScreen{entry:EntryId,sid:ServerId,key:String,guid:String,name:String,thumb:String,header_marked:bool,return_pending:bool,next_card_elem:u32,card_keys:[{sid:ServerId,rk:String,elem:u32}],stack:Stack{scroll:{pos:f32,vel:f32},target:f32,sections:[Shelf{motion}]}}";
+    pub const SHAPE: &'static str = "PersonScreen{entry:EntryId,sid:ServerId,key:String,guid:String,name:String,thumb:String,return_pending:bool,next_card_elem:u32,card_keys:[{sid:ServerId,rk:String,elem:u32}],stack:Stack{scroll:{pos:f32,vel:f32},target:f32,sections:[Shelf{motion}]}}";
 
     /// Mount a person from the header a cast row (or, later, the Filmography route) handed in —
     /// mirrors `PersonCmd::Open`'s fields exactly. Issues the store command directly; see the
@@ -569,7 +582,6 @@ impl Page {
             tmdb: None,
             name,
             thumb,
-            header_marked: false,
             cards: CardKeys::new(FIRST_CARD_ELEM),
             return_pending: false,
             amb: PageGround::new(),
@@ -586,6 +598,11 @@ impl Page {
             synced: None,
             covered_ready_c: false,
             bio_lift: plx_ui::text_lift::TextLift::new(),
+            portrait_lift: plx_ui::text_lift::TextLift::new(),
+            photos: None,
+            photos_asked: false,
+            more_photos: false,
+            photos_mark: plx_ui::Spring::at(0.0),
             layout_gen: 0,
         }
     }
@@ -669,11 +686,10 @@ impl Page {
     pub fn restore(&mut self, memory: &CardPageMemory) {
         self.synced = None;
         self.cards.merge(&memory.cards, FIRST_CARD_ELEM, "person");
-        self.header_marked |= memory.header_marked;
     }
 
     fn memory(&self) -> CardPageMemory {
-        CardPageMemory { cards: self.cards.clone(), header_marked: self.header_marked, ..Default::default() }
+        CardPageMemory { cards: self.cards.clone(), ..Default::default() }
     }
 
     #[cfg(test)]
@@ -713,11 +729,14 @@ impl Page {
     }
 
     fn locate(&self, p: &Person, elem: u32) -> Option<Located> {
-        if elem == HEADER_ELEM {
-            return Some(Located::Header);
+        if elem == PORTRAIT_ELEM {
+            return Some(Located::Portrait);
         }
         if elem == ENTRY_ELEM {
             return Some(Located::Entry);
+        }
+        if elem == BIO_ELEM {
+            return Some(Located::Bio);
         }
         let id = self.cards.get(elem)?;
         for kind in 0..NSHELF {
@@ -736,7 +755,7 @@ impl Page {
             .shelf(kind)
             .get(col)
             .and_then(|m| self.elem_for(m))
-            .unwrap_or(HEADER_ELEM);
+            .unwrap_or(PORTRAIT_ELEM);
         plx_machine::machine::FocusKey {
             entry: self.entry,
             elem,
@@ -813,21 +832,36 @@ impl Page {
         }
     }
 
-    /// The zero-area geometric anchor. Keeping this separate from [`Self::header_rect`] lets DOWN
-    /// project to the first shelf tile without making the drawn biography impossible to click.
+    /// The zero-area geometric anchor: DOWN projects from it to the first shelf tile whichever part
+    /// of the header holds focus.
     fn header_anchor(&self) -> Rect {
         Rect::new(MARGIN_X, HEADER_TOP, 0.0, self.header.exp_h.max(1.0))
     }
 
-    /// The actual drawn/clickable header band. `place` and the hit-map stop both return this exact
-    /// rectangle; the Filmography pill overlaps it but is registered later and therefore wins z.
-    fn header_rect(&self) -> Rect {
+    /// The portrait at rest, `top` being the header band's.
+    fn portrait_rect(&self, top: f32) -> Rect {
+        Rect::new(MARGIN_X, top + self.header.portrait_y, self.header.exp_d, self.header.exp_d)
+    }
+
+    /// The portrait as it is drawn now, lifted by its focus.
+    fn portrait_drawn(&self, top: f32) -> Rect {
+        self.portrait_rect(top).scaled(1.0 + (plx_ui::widgets::CARD_FOCUS_SCALE - 1.0) * self.portrait_lift.factor())
+    }
+
+    /// The biography's plate, `top` being the header band's.
+    fn bio_rect(&self, top: f32) -> Rect {
         Rect::new(
-            MARGIN_X,
-            HEADER_TOP,
-            SCR_W - 2.0 * MARGIN_X,
-            self.header.exp_h.max(1.0),
+            col_x(self.header.exp_d) - HL_PAD_X,
+            top + self.header.bio_y.unwrap_or(0.0) - HL_PAD_Y,
+            BIO_W + 2.0 * HL_PAD_X,
+            self.header.bio_h + 2.0 * HL_PAD_Y,
         )
+    }
+
+    /// The biography is a focus stop while it holds more than the header shows. The last measure's
+    /// answer, also while the next one is due: a landing must not take the stop from under the focus.
+    fn bio_stop(&self) -> bool {
+        self.header.bio_truncated
     }
 
     /// **Regression (phase-7 port): the pill belongs in the TEXT column.** Before the port
@@ -886,29 +920,51 @@ impl Page {
         if plx_data::person::facts_pending(p) || H::person(cx).loading() {
             self.spin_ms = self.spin_phase.advance(t, &mut fx.present());
         }
-        let cur = cx.focus.current.map(|k| k.elem);
+        let ask = (!self.photos_asked && !plx_data::person::facts_pending(p) && !p.name.is_empty()).then(|| crate::registry::portrait::who(p));
+        let cur = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
         self.bio_lift.step(self.bio_marked(cur), t.dt());
-    }
-
-    /// OK on the header: opens the biography panel when the bio is truncated. Mirrors
-    /// `header_ok`'s tail (the overlay guard lives in `step`'s `Input` arm now — see the module
-    /// doc for why the raw key is intercepted before the engine ever turns it into `Activate`).
-    fn activate_header<H: ContentLike + PersonLike>(&mut self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
-        self.header_marked = true;
-        if self.person(cx).is_some() && self.bio_more() {
-            // The GATE is the page's, and stays the page's: the panel exists exactly when the
-            // `MORE` mark is drawn, and both read `bio_more` — which depends on this
-            // header's own column width. A surface asked to re-derive it would be how the mark and
-            // the sheet came to disagree about whether there is more to read.
-            fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Panel(
-                crate::registry::ContentPanel::Bio,
-            ))));
-            fx.invalidate(Provenance::Input);
+        self.portrait_lift.step(cur == Some(PORTRAIT_ELEM), t.dt());
+        if let Some(who) = ask {
+            self.photos_asked = true;
+            let (reply, inbox) = std::sync::mpsc::channel();
+            self.photos = Some(inbox);
+            fx.push(plx_machine::machine::Fx::App(AppFx::Preferences(crate::registry::PreferenceCmd::MrayPhotos { who, reply })));
         }
+        self.hear_photos();
+        self.photos_mark.step(f32::from(self.more_photos), K_SCALE, t.dt());
     }
 
-    /// **Can the biography sheet be offered at all?** The page's answer about the page's own
-    /// person, and the same predicate the `MORE` mark is drawn from — so the mark and the sheet
+    /// Whether there is more than one picture is all the page wants to know; the window asks for the
+    /// list itself. Hanging up then lets the app stop asking too, the service finishes on its own.
+    fn hear_photos(&mut self) {
+        let Some(inbox) = &self.photos else { return };
+        loop {
+            match inbox.try_recv() {
+                Ok(photos) => self.more_photos |= photos.list.len() > 1,
+                Err(std::sync::mpsc::TryRecvError::Empty) if !self.more_photos => return,
+                Err(_) => break,
+            }
+        }
+        self.photos = None;
+    }
+
+    /// OK on the portrait or the biography: the window that grows out of the portrait. `top` is where
+    /// the header band is drawn.
+    fn open_window<H: ContentLike + PersonLike>(&self, at: Located, top: f32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        let Some(p) = self.person(cx) else { return };
+        let from = self.portrait_drawn(top);
+        let from = [from.x, from.y, from.w, from.h].map(f32::to_bits);
+        let panel = match at {
+            Located::Portrait if !p.thumb.is_empty() => crate::registry::ContentPanel::Photos { from },
+            Located::Bio if self.bio_more() => crate::registry::ContentPanel::Bio { from },
+            _ => return,
+        };
+        fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Panel(panel))));
+        fx.invalidate(Provenance::Input);
+    }
+
+    /// **Can the biography window be offered at all?** The page's answer about the page's own
+    /// person, and the same predicate the `MORE` mark is drawn from — so the mark and the window
     /// cannot disagree about whether there is more to read.
     ///
     /// `pub` for one caller, `dev::scenarios`' `/tmp/plxnative-bio`: a headless boot presents
@@ -930,10 +986,9 @@ impl Page {
         !self.header_dirty && self.header.bio_truncated
     }
 
-    /// The bio earns its marked/lifted treatment when the header holds focus, is marked open, and
-    /// the bio truncates.
+    /// The biography is lifted while it holds focus.
     fn bio_marked(&self, focus: Option<u32>) -> bool {
-        focus == Some(HEADER_ELEM) && self.header_marked && self.bio_more()
+        focus == Some(BIO_ELEM) && self.bio_more()
     }
 
     fn activate_entry<H: ContentLike + PersonLike>(&mut self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
@@ -970,7 +1025,7 @@ impl Page {
     fn draw_header(&self, p: Painter, person: &Person, focus_elem: Option<u32>, measure: &dyn plx_machine::machine::Measure) {
         let flow = self.header;
         let d = flow.exp_d;
-        let portrait = Rect::new(MARGIN_X, flow.portrait_y, d, d);
+        let portrait = self.portrait_drawn(0.0);
         plx_ui::widgets::card(
             p,
             portrait,
@@ -979,11 +1034,20 @@ impl Page {
                 key: &person.thumb,
                 res: PORTRAIT_RES,
             },
-            d * 0.5,
+            portrait.w * 0.5,
             false,
             1.0,
-            0.0,
+            self.portrait_lift.factor(),
         );
+        let mark = self.photos_mark.pos.clamp(0.0, 1.0);
+        if mark > 0.0 && !person.thumb.is_empty() {
+            let (reach, size) = (portrait.w * 0.5 * PHOTOS_MARK_AT, PHOTOS_MARK_D);
+            plx_ui::widgets::CircleButton::new(std::ptr::null())
+                .icon(plx_ui::icons::Icon::Photos)
+                .frame(Rect::new(portrait.cx() + reach - size * 0.5, portrait.cy() + reach - size * 0.5, size, size))
+                .focus_mix(self.portrait_lift.factor())
+                .draw(&Env::inert(), p.alpha(mark));
+        }
 
         let col_x_ = col_x(d);
         let truncated = self.bio_more();
@@ -994,7 +1058,7 @@ impl Page {
         // measures for a plate: the lift block is skipped until the lift has a factor.
         if let Some(by) = flow.bio_y.filter(|_| !pending) {
             let bio = bio_view(&person.bio, 1.0, measure);
-            let bh = bio.measure_h(BIO_W);
+            let bh = flow.bio_h;
             let draw_bio = |p: Painter| {
                 bio.draw(p, Rect::new(col_x_, by, BIO_W, 0.0));
                 if truncated {
@@ -1214,9 +1278,46 @@ impl<H: ContentLike + PersonLike> StackPage<H> for Page {
 
     fn elem_of(&self, k: Sec) -> Option<u32> {
         match k {
-            Sec::Head => Some(HEADER_ELEM),
+            Sec::Head => Some(PORTRAIT_ELEM),
             Sec::Entry => Some(ENTRY_ELEM),
             _ => None,
+        }
+    }
+
+    /// The header is the portrait, then the biography while there is more of it to read.
+    fn plain_len(&self, k: Sec) -> usize {
+        match k {
+            Sec::Head => 1 + usize::from(self.bio_stop()),
+            Sec::Entry => 1,
+            _ => 0,
+        }
+    }
+
+    fn plain_elem(&self, k: Sec, n: usize) -> Option<u32> {
+        match (k, n) {
+            (Sec::Head, 1) if self.bio_stop() => Some(BIO_ELEM),
+            (_, 0) => StackPage::<H>::elem_of(self, k),
+            _ => None,
+        }
+    }
+
+    fn plain_step(&self, k: Sec, at: usize, dir: Dir) -> Option<usize> {
+        match (k, at, dir) {
+            (Sec::Head, 0, Dir::Right) if self.bio_stop() => Some(1),
+            (Sec::Head, 1, Dir::Left) => Some(0),
+            _ => None,
+        }
+    }
+
+    /// Coming up from below lands on the text column, which is what stands over the pill.
+    fn seat_override(&self, _cx: &Cx<'_, H>, k: Sec, _from: plx_ui::screen::Placed) -> Option<u32> {
+        (k == Sec::Head && self.bio_stop()).then_some(BIO_ELEM)
+    }
+
+    fn element_rect(&self, cx: &Cx<'_, H>, k: Sec, n: usize, section: Rect) -> Rect {
+        match (k, n) {
+            (Sec::Head, 1) => self.bio_rect(section.y + HEADER_TOP),
+            _ => self.focus_rect(cx, k, section),
         }
     }
 
@@ -1232,7 +1333,7 @@ impl<H: ContentLike + PersonLike> StackPage<H> for Page {
 
     fn focus_rect(&self, cx: &Cx<'_, H>, k: Sec, section: Rect) -> Rect {
         match k {
-            Sec::Head => self.header_rect(),
+            Sec::Head => self.portrait_rect(section.y + HEADER_TOP),
             Sec::Entry => self.entry_rect(cx.measure, section.y),
             _ => section,
         }
@@ -1240,8 +1341,7 @@ impl<H: ContentLike + PersonLike> StackPage<H> for Page {
 
     fn plain_group(&self, cx: &Cx<'_, H>, k: Sec, id: GroupId, extent: Rect) -> GroupSpec {
         let (extent, edge) = match k {
-            // the zero-width anchor: DOWN projects to the first shelf tile without making the
-            // drawn biography impossible to click
+            // the zero-width anchor: DOWN projects to the first shelf tile
             Sec::Head => (self.header_anchor(), [EdgeRule::Stop, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop]),
             _ => {
                 let down = if self.person(cx).is_some_and(|p| nshelves(p) > 0) { EdgeRule::Geometric } else { EdgeRule::Stop };
@@ -1266,7 +1366,7 @@ impl<H: ContentLike + PersonLike> StackPage<H> for Page {
             Sec::Head => {
                 // the focused band is never culled, as the column's own cull has it
                 let top = r.y + HEADER_TOP;
-                let held = matches!(cur.and_then(|e| self.locate(person, e)), Some(Located::Header | Located::Entry));
+                let held = matches!(cur.and_then(|e| self.locate(person, e)), Some(Located::Portrait | Located::Bio | Located::Entry));
                 if held || plx_ui::on_axis(top, self.header.exp_h, SCR_H, 0.0) {
                     self.draw_header(p.translate(0.0, top), person, cur, f.measure);
                 }
@@ -1290,6 +1390,12 @@ impl PersonScreen {
 
     pub fn bio_available(&self, view: plx_data::person::PersonView<'_>) -> bool {
         self.page.bio_available(view)
+    }
+
+    /// The portrait's drawn rect as a window's `from`, for `dev::scenarios`' boot triggers.
+    pub fn portrait_bits(&self) -> [u32; 4] {
+        let r = self.page.portrait_drawn(HEADER_TOP - self.stack.scroll());
+        [r.x, r.y, r.w, r.h].map(f32::to_bits)
     }
 }
 
@@ -1350,17 +1456,12 @@ impl<H: ContentLike + PersonLike> Machine<H> for PersonScreen {
                 {
                     page.return_pending = false;
                 }
-                if matches!(page.person(cx).and_then(|p| page.locate(p, to.elem)), Some(Located::Header))
-                    && matches!(by, By::Dir | By::Pointer)
-                {
-                    page.header_marked = true;
-                }
                 fx.invalidate(Provenance::Input);
                 Handled::Yes
             }
             ScreenEvent::Activate(e) => {
                 match self.page.person(cx).and_then(|p| self.page.locate(p, *e)) {
-                    Some(Located::Header) => self.page.activate_header(cx, fx),
+                    Some(at @ (Located::Portrait | Located::Bio)) => self.page.open_window(at, HEADER_TOP - self.stack.scroll(), cx, fx),
                     Some(Located::Entry) => self.page.activate_entry(cx, fx),
                     _ => {}
                 }
@@ -1718,7 +1819,7 @@ mod tests {
             for g in groups {
                 bits.extend([g.extent.x, g.extent.y, g.extent.w, g.extent.h].map(f32::to_bits));
             }
-            for key in [HEADER_ELEM, ENTRY_ELEM, focus_of(&s, &store, 0, 0).elem, focus_of(&s, &store, 1, 0).elem] {
+            for key in [PORTRAIT_ELEM, ENTRY_ELEM, focus_of(&s, &store, 0, 0).elem, focus_of(&s, &store, 1, 0).elem] {
                 for at in [At::Drawn, At::SpringTarget] {
                     let p = Focusable::<PersonHost>::place(&s, &key, &context, at).unwrap();
                     bits.extend([p.rect.x, p.rect.y, p.rect.w, p.rect.h].map(f32::to_bits));
@@ -1928,7 +2029,7 @@ mod tests {
         assert!(s
             .focused_item(Some(plx_machine::machine::FocusKey {
                 entry: s.page.entry,
-                elem: HEADER_ELEM
+                elem: PORTRAIT_ELEM
             }), &cx(&FixtureMeasure, store.view()))
             .is_none());
         assert!(s
@@ -2213,7 +2314,7 @@ mod tests {
         assert!(s
             .focused_item(Some(plx_machine::machine::FocusKey {
                 entry: s.page.entry,
-                elem: HEADER_ELEM
+                elem: PORTRAIT_ELEM
             }), &cx(&FixtureMeasure, store.view()))
             .is_none());
         assert!(s
@@ -2313,57 +2414,6 @@ mod tests {
         store.run(PersonCmd::Close);
     }
 
-    /// An explicit D-pad/pointer arrival on the header marks it (the bio truncation mark may show
-    /// from then on); a landing that merely leaves the header as the resolved position (`Restore`)
-    /// must not.
-    #[test]
-    fn focus_moved_marks_the_header_only_on_an_explicit_arrival() {
-        let _serial = plx_base::testlock::serial();
-        let (mut store, mut s) = seed(1, 0);
-        let header_key = plx_machine::machine::FocusKey {
-            entry: EntryId(0),
-            elem: HEADER_ELEM,
-        };
-        let m = FixtureMeasure;
-        let cxv = cx(&m, store.view());
-        let mut present = plx_machine::present::Present::new();
-        let mut buf: Vec<plx_machine::machine::Stamped<PersonHost>> = Vec::new();
-        let mut fx = Effects::new(
-            &mut buf,
-            plx_machine::machine::MachineId::Instance(plx_machine::machine::InstanceId(0)),
-            &mut present,
-        );
-        assert!(!s.page.header_marked);
-        Machine::<PersonHost>::step(
-            &mut s,
-            &ScreenEvent::FocusMoved {
-                from: None,
-                to: header_key,
-                by: By::Restore,
-            },
-            &cxv,
-            &mut fx,
-        );
-        assert!(
-            !s.page.header_marked,
-            "a restore/landing is not an explicit arrival"
-        );
-        Machine::<PersonHost>::step(
-            &mut s,
-            &ScreenEvent::FocusMoved {
-                from: None,
-                to: header_key,
-                by: By::Dir,
-            },
-            &cxv,
-            &mut fx,
-        );
-        assert!(
-            s.page.header_marked,
-            "an explicit D-pad press onto the header marks it"
-        );
-        store.run(PersonCmd::Close);
-    }
 
     fn hash(s: &PersonScreen) -> u64 {
         let mut canon = Canon::new();
@@ -3051,27 +3101,56 @@ mod tests {
     }
 
     #[test]
-    fn header_geometric_anchor_is_not_its_pointer_hit_rectangle() {
+    fn the_portrait_and_the_biography_are_two_stops_side_by_side() {
         let _serial = plx_base::testlock::serial();
-        let (mut store, s) = seed(1, 0);
-        let anchor = s.page.header_anchor();
-        let hit = s.page.header_rect();
-        assert_eq!(anchor.x, MARGIN_X);
-        assert_eq!(anchor.w, 0.0, "the navigation projection stays left-pinned");
-        assert!(
-            hit.w > 0.0 && hit.h > 0.0,
-            "the drawn biography band is clickable"
-        );
+        let (mut store, mut s) = seed(1, 0);
+        assert_eq!(s.page.header_anchor().w, 0.0, "the navigation projection stays left-pinned");
+        let key = |elem| plx_machine::machine::FocusKey { entry: EntryId(0), elem };
+        let step = |s: &PersonScreen, elem, dir| Focusable::<PersonHost>::neighbour(s, key(elem), dir, &cx(&FixtureMeasure, store.view()));
+        assert!(matches!(step(&s, PORTRAIT_ELEM, Dir::Right), Step::Edge), "a short biography is no stop");
 
-        let measure = FixtureMeasure;
-        let placed = Focusable::<PersonHost>::place(
-            &s, &HEADER_ELEM, &cx(&measure, store.view()), At::Drawn)
-            .expect("the header is a real engine element");
-        assert_eq!(
-            (placed.rect.x, placed.rect.y, placed.rect.w, placed.rect.h),
-            (hit.x, hit.y, hit.w, hit.h),
-            "place and the recorded stop share the hit geometry"
-        );
+        let long = "A biography far longer than the header's three lines can hold. ".repeat(40);
+        s.page.header = header_flow(false, &long, true, true, false, &FixtureMeasure);
+        // a store landing makes the next measure due; the stop must stand until it has answered
+        s.page.header_dirty = true;
+        lay(&mut s, &store, &FixtureMeasure);
+        assert!(matches!(step(&s, PORTRAIT_ELEM, Dir::Right), Step::Move(to) if to == key(BIO_ELEM)));
+        assert!(matches!(step(&s, BIO_ELEM, Dir::Left), Step::Move(to) if to == key(PORTRAIT_ELEM)));
+        let place = |elem| Focusable::<PersonHost>::place(&s, &elem, &cx(&FixtureMeasure, store.view()), At::Drawn).unwrap();
+        let (portrait, bio) = (place(PORTRAIT_ELEM), place(BIO_ELEM));
+        assert!(portrait.rect.x + portrait.rect.w < bio.rect.x, "{:?} {:?}", portrait.rect, bio.rect);
+        assert_eq!(portrait.rect.w, portrait.rect.h);
+        let up = Focusable::<PersonHost>::seat(&s, HEADER_GROUP, bio, &cx(&FixtureMeasure, store.view()));
+        assert_eq!(up, key(BIO_ELEM), "coming up from the pill lands on the text over it");
+        store.run(PersonCmd::Close);
+    }
+
+    #[test]
+    fn the_page_asks_for_the_photos_once_and_hangs_up_when_it_knows_there_are_more() {
+        let _serial = plx_base::testlock::serial();
+        let mut store = plx_data::stores::person::PersonStore::default();
+        let seat = plx_data::person::TmdbPerson { tmdb: 7, name: "Keanu".into(), answered: true, ..Default::default() };
+        store.run(PersonCmd::Tmdb(Box::new(seat)));
+        let mut s = PersonScreen::tmdb(EntryId(0), 7);
+        s.page.refresh_store_cache(&cx(&FixtureMeasure, store.view()));
+        lay(&mut s, &store, &FixtureMeasure);
+        let mut present = plx_machine::present::Present::new();
+        let mut out: Vec<plx_machine::machine::Stamped<PersonHost>> = Vec::new();
+        for ms in [16, 32, 48] {
+            let mut fx = Effects::new(&mut out, plx_machine::machine::MachineId::Instance(plx_machine::machine::InstanceId(0)), &mut present);
+            Machine::<PersonHost>::step(&mut s, &ScreenEvent::Tick(Tick { ms, dt_us: 16_667 }), &cx(&FixtureMeasure, store.view()), &mut fx);
+        }
+        let asked: Vec<_> = out.iter().filter_map(|st| match &st.fx {
+            plx_machine::machine::Fx::App(AppFx::Preferences(crate::registry::PreferenceCmd::MrayPhotos { who, reply })) => Some((who.clone(), reply.clone())),
+            _ => None,
+        }).collect();
+        assert_eq!(asked.iter().map(|(who, _)| (who.tmdb, who.name.as_str())).collect::<Vec<_>>(), [(7, "Keanu")]);
+        let photo = plx_plex::plex::mray::photos::Photo {
+            id: "a".into(), date: None, caption: String::new(), credit: String::new(), aspect: 1.0, face: None, thumb: "t".into(), url: "u".into(),
+        };
+        asked[0].1.send(plx_plex::plex::mray::photos::Photos { building: true, list: vec![photo.clone(), photo] }).unwrap();
+        s.page.hear_photos();
+        assert!(s.page.more_photos && s.page.photos.is_none(), "it hangs up once it knows");
         store.run(PersonCmd::Close);
     }
 
@@ -3128,7 +3207,7 @@ mod tests {
         lay(&mut s, &store, &FixtureMeasure);
         let want = plx_machine::machine::FocusKey { entry: EntryId(0), elem: 0x7777 };
         let got = Focusable::<PersonHost>::reconcile(&s, want, &cx(&FixtureMeasure, store.view()));
-        assert_eq!(got, plx_machine::machine::FocusKey { entry: EntryId(0), elem: HEADER_ELEM });
+        assert_eq!(got, plx_machine::machine::FocusKey { entry: EntryId(0), elem: PORTRAIT_ELEM });
     }
 
     /// Owner decision 3 (one recovery rule on every card screen): a focused card that disappears

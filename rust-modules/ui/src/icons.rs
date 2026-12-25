@@ -274,6 +274,9 @@ pub enum Icon {
     Refine,
     /// Two sparks — the Moods pill: a feeling picked in place of a filter. Search weight, one path.
     Moods,
+    /// A picture in front of another — the mark on a performer's portrait that has more photos
+    /// behind it. Inline stroke, one path.
+    Photos,
 }
 
 /// **Where a mark's INK sits inside its 24-unit viewBox**, as `(left, right)` fractions — and
@@ -412,6 +415,7 @@ fn src(id: Icon) -> &'static str {
         Icon::Sort => include_str!("../../../assets/icons/sort.svg"),
         Icon::Refine => include_str!("../../../assets/icons/refine.svg"),
         Icon::Moods => include_str!("../../../assets/icons/moods.svg"),
+        Icon::Photos => include_str!("../../../assets/icons/photos.svg"),
     }
 }
 

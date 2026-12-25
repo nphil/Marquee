@@ -1,7 +1,7 @@
 {
   "mray.title": "M-Ray",
   "mray.root_detail": "Qui est à l'écran, en pause.",
-  "mray.copy": "Affiche qui est à l'écran, le reste de la distribution et des anecdotes quand un film est en pause.",
+  "mray.copy": "Affiche qui est à l'écran, le reste de la distribution et des anecdotes quand un film est en pause. Trouve aussi d'autres photos des artistes.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Distribution et anecdotes en pause",
   "mray.section_connection": "Connexion",

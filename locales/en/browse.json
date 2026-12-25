@@ -431,10 +431,6 @@
     "value": "Connecting to Plex…",
     "description": "browse login connecting"
   },
-  "browse.person.eyebrow": {
-    "value": "PERSON",
-    "description": "browse person eyebrow"
-  },
   "browse.person.born": {
     "value": "Born {date}",
     "args": {
@@ -457,6 +453,13 @@
     },
     "description": "browse person died"
   },
+  "browse.person.photo_added": {
+    "value": "Added {date}",
+    "args": {
+      "date": "str"
+    },
+    "description": "Under a portrait in a performer's photo window: the day the photo joined the portrait collection, because nobody recorded when it was taken."
+  },
   "browse.person.films": {
     "value": {
       "one": "{count} film",
@@ -476,21 +479,6 @@
       "count": "i64"
     },
     "description": "browse person shows"
-  },
-  "browse.person.library_one": {
-    "value": "{titles} in this library",
-    "args": {
-      "titles": "str"
-    },
-    "description": "browse person library_one"
-  },
-  "browse.person.library_both": {
-    "value": "{films} and {shows} in this library",
-    "args": {
-      "films": "str",
-      "shows": "str"
-    },
-    "description": "browse person library_both"
   },
   "browse.person.credits": {
     "value": {

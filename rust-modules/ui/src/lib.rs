@@ -42,6 +42,8 @@ pub mod geom; // RESTRUCTURE (spec §7.1): `Focusable` for the widgets — geome
 pub mod tile; // RESTRUCTURE (spec §10): the library's item abstraction for a shelf tile
 pub mod document_reader;
 pub mod prose_scroll; // the paged prose viewport `person_bio` and `about_panel` share
+pub mod photo_strip; // a strip of pictures at their own widths, walked by one spring (the photo window)
+pub mod grown; // a sheet that grows out of the element it was opened from
 pub mod fit; // one declared-priority primitive for a line with two competing runs (`two_runs`)
 pub mod fixture; // RESTRUCTURE spike: `FixtureHost` — the bundle the generic library is tested against
 pub mod focus; // RESTRUCTURE (spec §7.3): the focus ENGINE — one owner of focus, the golden tables

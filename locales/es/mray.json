@@ -1,7 +1,7 @@
 {
   "mray.title": "M-Ray",
   "mray.root_detail": "Quién sale en pantalla, al pausar.",
-  "mray.copy": "Al pausar una película muestra quién sale en pantalla, el resto del reparto y curiosidades.",
+  "mray.copy": "Al pausar una película muestra quién sale en pantalla, el resto del reparto y curiosidades. También encuentra más fotos de cada intérprete.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Reparto y curiosidades al pausar",
   "mray.section_connection": "Conexión",

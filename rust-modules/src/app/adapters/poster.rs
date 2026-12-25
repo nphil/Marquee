@@ -94,8 +94,10 @@ fn note_backlog(slots: &[Pslot; PT_CAP]) -> usize {
 }
 
 /// Bytes a slot's key array holds, NUL included — see [`Pslot::key`] for the cliff at the end of
-/// it, and [`KEY_MAX`] for the gate that keeps requests off it.
-const PT_KEYLEN: usize = 256;
+/// it, and [`KEY_MAX`] for the gate that keeps requests off it. 512 for Wikimedia's pictures (the
+/// photo window), whose addresses hold the file's name twice: the photo service sends none longer
+/// than 380 bytes encoded, and the request around it takes about 95.
+const PT_KEYLEN: usize = 512;
 /// The longest built path that survives the round trip into a slot intact. Derived from
 /// [`PT_KEYLEN`] rather than written as a literal, so the gate cannot drift from the array it
 /// gates.
@@ -628,9 +630,9 @@ pub(crate) fn resident_art_survives_for_test(sid: ServerId, change: impl FnOnce(
 /// The calling thread's own memo ([`KEY_MEMO`]); the key comes back as a reference count, so the
 /// memo is not borrowed once this returns.
 ///
-/// Headroom today, worth stating so a future shape can be judged against it: a headshot key
-/// measures ~177 bytes of the 255 (54 fixed + 89 encoded URL + 34 of token), an ordinary relative
-/// thumb ~140.
+/// Headroom, worth stating so a future shape can be judged against it: a Wikimedia photo takes up
+/// to ~475 bytes of the 511, a headshot ~177 (54 fixed + 89 encoded URL + 34 of token), an ordinary
+/// relative thumb ~140.
 fn built_key(srv: ServerId, path: &str, w: c_int, h: c_int, png: bool) -> Option<Rc<str>> {
     if path.is_empty() {
         return None;

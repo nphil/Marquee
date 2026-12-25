@@ -27,6 +27,7 @@ mod cards_conformance_tests; // shared-card-sections Tier 2: every card screen t
 pub mod detail;
 pub mod person;
 pub mod person_bio;
+pub mod person_photos;
 pub mod filmography;
 pub mod home;
 pub mod item_menu;

@@ -107,10 +107,10 @@
   "browse.login.failed": "No se pudo iniciar sesión",
   "browse.login.finding": "Buscando tu servidor…",
   "browse.login.connecting": "Conectando con Plex…",
-  "browse.person.eyebrow": "PERSONA",
   "browse.person.born": "Nacimiento: {date}",
   "browse.person.born_place": "Nacimiento: {date}, {place}",
   "browse.person.died": "Fallecimiento: {date}",
+  "browse.person.photo_added": "Añadida: {date}",
   "browse.person.films": {
     "one": "{count} película",
     "many": "{count} películas",
@@ -121,8 +121,6 @@
     "many": "{count} series",
     "other": "{count} series"
   },
-  "browse.person.library_one": "{titles} en esta biblioteca",
-  "browse.person.library_both": "{films} y {shows} en esta biblioteca",
   "browse.person.credits": {
     "one": "{count} crédito · Primero tu biblioteca, luego lo más reciente.",
     "many": "{count} créditos · Primero tu biblioteca, luego lo más reciente.",

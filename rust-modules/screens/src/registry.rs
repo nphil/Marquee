@@ -45,6 +45,9 @@ pub mod tile_facts;
 /// The Under posters setting read once, and the one builder of a focused poster's caption.
 pub mod captions;
 
+/// A performer's portrait, shared by the person page and the windows that grow out of it.
+pub mod portrait;
+
 /// What stands in for a covered episode under Spoiler protection, shared by every screen that shows one.
 pub mod spoilers;
 
@@ -395,6 +398,10 @@ pub enum PreferenceCmd {
     /// Title `item` started playing: the service is asked to get it ready, and nothing waits for the
     /// answer. Dropped unless the link is switched on and complete.
     MrayPrepare { item: String, kf: Option<plx_plex::plex::mray::Keyframe> },
+    /// A performer's photos. The answers come down the channel as the service collects them, the
+    /// last one with `building` off. The sender is dropped after it, at a failure, and at once
+    /// unless the link is switched on and complete.
+    MrayPhotos { who: plx_plex::plex::mray::photos::Who, reply: std::sync::mpsc::Sender<plx_plex::plex::mray::photos::Photos> },
     /// Settings > Integrations > Finish clean-up: run again only what failed after the last deletion
     /// (never the Plex delete itself) and toast how it went.
     FinishCleanup,
@@ -1519,10 +1526,14 @@ pub enum ContentPanel {
     /// *About* (`screens::about_panel`), the footer card's synopsis read in full. It carries
     /// nothing: the sheet has no cursor to open at and describes the item that landed.
     About,
-    /// The **Person** page's biography, in full (`screens::person_bio`) — the alert behind that
-    /// page's `MORE` mark. It carries nothing and takes no subject: the sheet is about the person
-    /// the person store holds, and this page has no `(sid, rk)` to give.
-    Bio,
+    /// The **Person** page's biography, in full (`screens::person_bio`) — the window behind that
+    /// page's `MORE` mark. It takes no subject: the window is about the person the person store
+    /// holds, and this page has no `(sid, rk)` to give. `from` is the drawn rect of the portrait it
+    /// grows out of, bit-preserving as [`Self::AltSources`]'s anchor.
+    Bio { from: [u32; 4] },
+    /// The **Person** page's photo window (`screens::person_photos`), behind the portrait. As
+    /// [`Self::Bio`] otherwise.
+    Photos { from: [u32; 4] },
     /// The **Collection** page's summary, in full — the alert behind that page's `MORE` mark. The
     /// About sheet (`screens::about_panel`) reading the collection store's current collection; it
     /// carries nothing, for `Bio`'s reason.
@@ -1580,7 +1591,8 @@ impl ContentPanel {
                 AppArg::TracksPanel(crate::tracks_panel::TracksPanelArg { page }),
             ),
             Self::About => (Style::Alert, AppArg::AboutPanel),
-            Self::Bio => (Style::Alert, AppArg::PersonBio),
+            Self::Bio { from } => (Style::Alert, AppArg::PersonBio { from }),
+            Self::Photos { from } => (Style::Alert, AppArg::PersonPhotos { from }),
             Self::CollectionAbout => (Style::Alert, AppArg::CollectionAbout),
         })
     }
@@ -2249,12 +2261,14 @@ pub enum AppArg {
     /// `metadata::current()`, it has no cursor to be opened at, and the host it is presented over
     /// is the container's own knowledge.
     AboutPanel,
-    /// The Person page's biography sheet (§6.2's page-owned panels). **It carries nothing**, for
-    /// `AboutPanel`'s reasons: the sheet describes `person::current()`, it opens at the top of the
-    /// prose every time, and the host it is presented over is the container's own knowledge.
-    PersonBio,
+    /// The Person page's biography window (§6.2's page-owned panels). It describes
+    /// `person::current()` and opens at the top of the prose every time; all it carries is the rect
+    /// it grows out of (`plx_ui::grown`), bit-preserving.
+    PersonBio { from: [u32; 4] },
+    /// The Person page's photo window, opened as [`Self::PersonBio`] is.
+    PersonPhotos { from: [u32; 4] },
     /// The Collection page's summary sheet — the About panel over `collection::current()`. **It
-    /// carries nothing**, for `PersonBio`'s reasons.
+    /// carries nothing**, for `AboutPanel`'s reasons.
     CollectionAbout,
     /// plex.tv sign-in (QR) — shown when there is no usable session.
     Login,
@@ -2320,7 +2334,7 @@ pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryC
      PlayerOverlay{Tracks(tab:i32),Info,Chapters,More(page:u8)},\
      AltSources{host:u32,sid:u32,rk:str,anchor:[u32;4]},\
      VersionsPanel{host:u32,sid:u32,rk:str,anchor:[u32;4]},\
-     TracksPanel{page:i32},AboutPanel,PersonBio,CollectionAbout,AccountMenu,\
+     TracksPanel{page:i32},AboutPanel,PersonBio{from:[u32;4]},PersonPhotos{from:[u32;4]},CollectionAbout,AccountMenu,\
      ItemMenu{sid:u32,rk:str,kind:{Card{from_deck:bool,type:u32},Episode{mark:u32},Season{mark:u32},Catalog{state:u32}},\
      host:u32,focus:Option<{entry:u32,elem:u32}>,anchor:[u32;4],loaded_episode:bool,from_home:bool,catalog:Option<{guid:str}>},\
      WatchlistMenu{host:u32,options:{type:u32,sort:u32,descending:bool,show:u32},anchor:[u32;4]},\
@@ -2337,7 +2351,9 @@ impl LogicalState for AppArg {
             // state, so a retired or reallocated one would make two surfaces indistinguishable in
             // a replay. They are allocated forward, exactly as `ScreenId` is.
             Self::AboutPanel => { c.u32(10); }
-            Self::PersonBio => { c.u32(11); }
+            Self::PersonBio { from } => { c.u32(11); from.iter().for_each(|b| { c.u32(*b); }); }
+            // 16, forward of the Refine panel's 15.
+            Self::PersonPhotos { from } => { c.u32(16); from.iter().for_each(|b| { c.u32(*b); }); }
             Self::CollectionAbout => { c.u32(12); }
             // 8 and 9 rather than the 6/7 the profile and card menus carried on their own
             // branch: this canon tag is the surface's identity in a recorded state, so two
@@ -2405,7 +2421,8 @@ impl plx_ui::screen::ScreenArg for AppArg {
             | AppArg::VersionsPanel(_)
             | AppArg::TracksPanel(_)
             | AppArg::AboutPanel
-            | AppArg::PersonBio
+            | AppArg::PersonBio { .. }
+            | AppArg::PersonPhotos { .. }
             | AppArg::CollectionAbout => Chrome::None,
         }
     }
@@ -2421,7 +2438,9 @@ impl plx_ui::screen::ScreenArg for AppArg {
             // 21, not a vacated id: allocated forward, so a retired identity is never handed to
             // the screen that replaced it.
             AppArg::AboutPanel => 21,
-            AppArg::PersonBio => 22,
+            AppArg::PersonBio { .. } => 22,
+            // 36, forward of the Refine panel's 35.
+            AppArg::PersonPhotos { .. } => 36,
             AppArg::CollectionAbout => 24,
             // 19 and 20, not the 5 and 6 `Route::Account`/`Route::ItemMenu` vacated when this
             // phase deleted them, and not the 17/18 these two carried on their own branch: ids
@@ -2612,8 +2631,11 @@ where
             AppArg::AboutPanel => Box::new(
                 crate::about_panel::AboutPanelScreen::new(entry),
             ),
-            AppArg::PersonBio => Box::new(
-                crate::person_bio::PersonBioScreen::new(entry),
+            AppArg::PersonBio { from } => Box::new(
+                crate::person_bio::PersonBioScreen::new(entry, *from),
+            ),
+            AppArg::PersonPhotos { from } => Box::new(
+                crate::person_photos::PersonPhotosScreen::new(entry, *from),
             ),
             AppArg::CollectionAbout => Box::new(
                 crate::about_panel::AboutPanelScreen::collection(entry),
@@ -2827,7 +2849,8 @@ pub fn every_surface_arg() -> Vec<AppArg> {
         }),
         AppArg::TracksPanel(crate::tracks_panel::TracksPanelArg { page: 1 }),
         AppArg::AboutPanel,
-        AppArg::PersonBio,
+        AppArg::PersonBio { from: [0; 4] },
+        AppArg::PersonPhotos { from: [0; 4] },
         AppArg::CollectionAbout,
     ];
     // The player's panels are ONE screen with several kinds, and each answers a different
@@ -2845,7 +2868,8 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             | AppArg::VersionsPanel(_)
             | AppArg::TracksPanel(_)
             | AppArg::AboutPanel
-            | AppArg::PersonBio
+            | AppArg::PersonBio { .. }
+            | AppArg::PersonPhotos { .. }
             | AppArg::CollectionAbout
             | AppArg::PlayerOverlay(_)
             | AppArg::Settings(_)
@@ -2931,6 +2955,7 @@ pub const SCREEN_SHAPES: &[&str] = &[
     crate::versions_panel::SHAPE,
     crate::find_menu::SHAPE[0],
     crate::find_menu::SHAPE[1],
+    crate::person_photos::SHAPE,
 ];
 
 /// The pin over [`SCREEN_SHAPES`] — bump it in the same edit that adds an entry, and say why.
@@ -3125,7 +3150,10 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // Marquee's media deletion: `item_menu::SHAPE` gains `pending_delete:Option<str>` and the
 // confirmation alert's `alert_open`, `alert_choice` and `alert_scroll` before `table`. One bump; the
 // three replay fixtures were re-recorded against it; the previous pin was 0x666e_0534_47ea_a2de.
-const SCREEN_SHAPES_PIN: u64 = 0xe4b9_841c_d215_efdc;
+// Person page windows: `ARG_SHAPE`'s `PersonBio` gains `from`, `PersonPhotos{from}` joins, and
+// `screens::person_photos::SHAPE` is appended. One bump; the three replay fixtures were re-recorded
+// against it; the previous pin was 0xe4b9_841c_d215_efdc.
+const SCREEN_SHAPES_PIN: u64 = 0x2371_3cff_05be_0c32;
 
 #[cfg(test)]
 mod arg_tests {

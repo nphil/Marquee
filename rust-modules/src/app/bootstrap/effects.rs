@@ -198,7 +198,8 @@ fn content_request(request: &plx_screens::registry::ContentReq) -> Result<Value,
             ContentPanel::Versions { anchor } => json!({"versions":anchor}),
             ContentPanel::Tracks { page } => json!({"tracks":page}),
             ContentPanel::About => json!("about"),
-            ContentPanel::Bio => json!("bio"),
+            ContentPanel::Bio { from } => json!({"bio":from}),
+            ContentPanel::Photos { from } => json!({"photos":from}),
             ContentPanel::CollectionAbout => json!("collection_about"),
         }}),
         // Full playback still needs its own controlled bootstrap and resource/result contract.
@@ -211,6 +212,9 @@ pub(crate) fn app(effect: &AppFx) -> Result<Value, &'static str> {
         AppFx::Session(command) => json!({"session":wire(command)?}),
         AppFx::SessionEffect(effect) => json!({"session_effect":wire(effect)?}),
         AppFx::PlaybackTrace(plx_platform::playback_trace::Command::Status) => json!({"playback_trace":"status"}),
+        // the person page asks on every visit; with no M-Ray linked, as in a recording, nothing answers
+        AppFx::Preferences(plx_screens::registry::PreferenceCmd::MrayPhotos { who, .. }) =>
+            json!({"photos":{"tmdb":who.tmdb,"name":who.name,"born":who.born}}),
         AppFx::Preferences(_) => return Err("unsupported controlled preferences effect"),
         AppFx::Store(id, command) => json!({"store":id.ord().0,"command":store(command)?}),
         AppFx::StoreWork(work) => json!({"work":work_value(work)?}),
@@ -418,7 +422,8 @@ mod tests {
                 json!({"panel":{"alt_sources":[0,1,u32::MAX,0x80000000_u32]}})),
             (ContentReq::Panel(ContentPanel::Tracks { page: -1 }), json!({"panel":{"tracks":-1}})),
             (ContentReq::Panel(ContentPanel::About), json!({"panel":"about"})),
-            (ContentReq::Panel(ContentPanel::Bio), json!({"panel":"bio"})),
+            (ContentReq::Panel(ContentPanel::Bio { from: [1, 2, 3, 4] }), json!({"panel":{"bio":[1,2,3,4]}})),
+            (ContentReq::Panel(ContentPanel::Photos { from: [1, 2, 3, 4] }), json!({"panel":{"photos":[1,2,3,4]}})),
             (ContentReq::Panel(ContentPanel::CollectionAbout), json!({"panel":"collection_about"})),
         ];
         let mut encoded = Vec::new();

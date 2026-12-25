@@ -107,10 +107,10 @@
   "browse.login.failed": "Não foi possível iniciar sessão",
   "browse.login.finding": "A procurar o seu servidor…",
   "browse.login.connecting": "A ligar à Plex…",
-  "browse.person.eyebrow": "PESSOA",
   "browse.person.born": "Nascimento: {date}",
   "browse.person.born_place": "Nascimento: {date}, {place}",
   "browse.person.died": "Morte: {date}",
+  "browse.person.photo_added": "Adicionada: {date}",
   "browse.person.films": {
     "one": "{count} filme",
     "many": "{count} de filmes",
@@ -121,8 +121,6 @@
     "many": "{count} de séries",
     "other": "{count} séries"
   },
-  "browse.person.library_one": "{titles} nesta biblioteca",
-  "browse.person.library_both": "{films} e {shows} nesta biblioteca",
   "browse.person.credits": {
     "one": "{count} crédito · Primeiro a sua biblioteca, depois os mais recentes.",
     "many": "{count} de créditos · Primeiro a sua biblioteca, depois os mais recentes.",

@@ -107,10 +107,10 @@
   "browse.login.failed": "Nie udało się zalogować",
   "browse.login.finding": "Wyszukiwanie Twojego serwera…",
   "browse.login.connecting": "Łączenie z Plex…",
-  "browse.person.eyebrow": "OSOBA",
   "browse.person.born": "Data urodzenia: {date}",
   "browse.person.born_place": "Data i miejsce urodzenia: {date}, {place}",
   "browse.person.died": "Data śmierci: {date}",
+  "browse.person.photo_added": "Dodano: {date}",
   "browse.person.films": {
     "one": "{count} film",
     "few": "{count} filmy",
@@ -123,8 +123,6 @@
     "many": "{count} seriali",
     "other": "{count} serialu"
   },
-  "browse.person.library_one": "{titles} w tej bibliotece",
-  "browse.person.library_both": "{films} i {shows} w tej bibliotece",
   "browse.person.credits": {
     "one": "{count} tytuł · Najpierw z Twojej biblioteki, potem od najnowszych.",
     "few": "{count} tytuły · Najpierw z Twojej biblioteki, potem od najnowszych.",

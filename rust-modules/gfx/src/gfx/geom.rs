@@ -132,6 +132,14 @@ impl Rect {
             [0.0, (1.0 - sv) * crop.top_share(), 1.0, sv]
         }
     }
+    /// [`cover_uv`](Self::cover_uv) with the crop placed around a point of the picture (`at`, as
+    /// fractions of it): a face the crop must not lose. The point is in the middle of the window, or
+    /// as near it as the picture's edge allows.
+    pub fn cover_uv_at(&self, tw: f32, th: f32, at: (f32, f32)) -> [f32; 4] {
+        let [_, _, su, sv] = self.cover_uv(tw, th, Crop::Centre);
+        let from = |mid: f32, size: f32| (mid - size * 0.5).clamp(0.0, 1.0 - size);
+        [from(at.0, su), from(at.1, sv), su, sv]
+    }
     /// The overlap of two rects — the part of `self` that `o` lets through. A miss returns a
     /// ZERO-SIZE rect (never a negative one), so `w > 0` is a clean "any of this is visible?"
     /// test. This is how a scissor-clipped strip records what it actually drew: hit-testing the

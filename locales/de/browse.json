@@ -107,10 +107,10 @@
   "browse.login.failed": "Anmeldung fehlgeschlagen",
   "browse.login.finding": "Dein Server wird gesucht …",
   "browse.login.connecting": "Verbindung zu Plex wird hergestellt …",
-  "browse.person.eyebrow": "PERSON",
   "browse.person.born": "Geboren am {date}",
   "browse.person.born_place": "Geboren am {date} in {place}",
   "browse.person.died": "Gestorben am {date}",
+  "browse.person.photo_added": "Hinzugefügt am {date}",
   "browse.person.films": {
     "one": "{count} Film",
     "other": "{count} Filme"
@@ -119,8 +119,6 @@
     "one": "{count} Serie",
     "other": "{count} Serien"
   },
-  "browse.person.library_one": "{titles} in dieser Mediathek",
-  "browse.person.library_both": "{films} und {shows} in dieser Mediathek",
   "browse.person.credits": {
     "one": "{count} Mitwirkung · Aus deiner Mediathek zuerst, dann die neuesten.",
     "other": "{count} Mitwirkungen · Neueste zuerst."

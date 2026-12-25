@@ -107,10 +107,10 @@
   "browse.login.failed": "Kan niet inloggen",
   "browse.login.finding": "Je server zoeken…",
   "browse.login.connecting": "Verbinden met Plex…",
-  "browse.person.eyebrow": "PERSOON",
   "browse.person.born": "Geboren op {date}",
   "browse.person.born_place": "Geboren op {date} in {place}",
   "browse.person.died": "Overleden op {date}",
+  "browse.person.photo_added": "Toegevoegd op {date}",
   "browse.person.films": {
     "one": "{count} film",
     "other": "{count} films"
@@ -119,8 +119,6 @@
     "one": "{count} serie",
     "other": "{count} series"
   },
-  "browse.person.library_one": "{titles} in deze bibliotheek",
-  "browse.person.library_both": "{films} en {shows} in deze bibliotheek",
   "browse.person.credits": {
     "one": "{count} vermelding · Eerst je bibliotheek, dan de nieuwste.",
     "other": "{count} vermeldingen · Nieuwste eerst."

@@ -131,6 +131,9 @@ pub mod size {
     pub const TITLE: c_int = 40;
     /// Section headers ("Related", "Cast & Crew") + list-row titles.
     pub const HEADLINE: c_int = 32;
+    /// Prose opened to be read in full from the couch: the person page's biography window. One rung
+    /// over [`BODY`], which the same text has where it is only a preview.
+    pub const READING: c_int = 32;
     /// Default reading text (synopsis, hero meta, About paragraphs, empty states) + control labels (Play / action buttons, tabs, pills — one rung under a header).
     pub const BODY: c_int = 28;
     /// Secondary labels — card / episode / chapter titles, cast names, list detail, meta chips.

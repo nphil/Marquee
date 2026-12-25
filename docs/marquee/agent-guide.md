@@ -163,6 +163,27 @@ his profile.
     poll never lets it rest longer). `tools/mray_real.py` renders the same page over a given still and
     reply json (`+chip` captures while the key chip is up); film stills are never committed.
 
+- **Person page windows.** The header has two focus stops, the portrait and (only while there is more
+  of it than three lines) the biography. Both open a `Style::Alert` surface that grows out of the
+  portrait (`ui/src/grown.rs`; the portrait's drawn rect travels in the argument as bits).
+  - **Photos** (`screens/src/person_photos.rs`): one spring walks the large strip and the small one
+    (`ui/src/photo_strip.rs`); the window hugs what it holds, so the small strip shows only when the
+    large pictures do not all fit. The list comes from M-Ray (`GET /v1/photos`, client
+    `plex/src/plex/mray/photos.rs`, asked through `PreferenceCmd::MrayPhotos`), by TMDB id for a
+    Discover person and by name and birth date for a Plex person. The page asks too, once the facts
+    are in, so the service has collected by the time the window opens and the portrait can wear its
+    mark. Of a list still being collected only the first answer and the finished one are shown. No
+    M-Ray, no answer or nobody known: the portrait alone.
+  - **Biography** (`screens/src/person_bio.rs`): as tall as its text between two limits, then it scrolls.
+  - Wikimedia addresses are long: `PT_KEYLEN` in `src/app/adapters/poster.rs` holds 511 bytes, and the
+    service sends no address over 380 bytes encoded.
+- **Trailers behind the details** (`screens/src/detail/foreign.rs`, `media/src/player/preview.rs`).
+  Plex's own trailers stream from `vod-content.plexvideos.com` on port 443; an address with no port is
+  read as a web address there (`Origin::parse_web`), never with the media server's 32400. The lookup
+  starts when the page opens, YouTube (through Yattee) only when Plex has none, and answers are held
+  (`held_clip` in `src/app/requests.rs`: Plex 24 h, YouTube 5 h, a miss 10 min, a failure not at all).
+  The log says `trailer: <source> <kind>/<id> found|none`. Only the memory guard limits how many play.
+
 - **Subtitles follow the audio** (`media/src/route/plan.rs` `follow_audio`,
   `decision_memory.rs` `follow_audio_with_auto_subtitle`). English audio picks the dub transcript
   (hearing-impaired flag, `.cc`/`.sdh` sidecar, or a title naming SDH, CC, Dub or Dubtitle); other

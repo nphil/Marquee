@@ -1,7 +1,7 @@
 {
   "mray.title": "M-Ray",
   "mray.root_detail": "Wer im Bild ist, bei Pause.",
-  "mray.copy": "Zeigt bei einem pausierten Film, wer im Bild ist, die übrige Besetzung und Wissenswertes.",
+  "mray.copy": "Zeigt bei einem pausierten Film, wer im Bild ist, die übrige Besetzung und Wissenswertes. Findet auch weitere Fotos einer Person.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Besetzung und Wissenswertes bei Pause",
   "mray.section_connection": "Verbindung",

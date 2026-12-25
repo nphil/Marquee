@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Trailers on Discover titles now play behind the details, like they do on library titles. Plex keeps those trailers on a different kind of address than your own server, and Marquee knocked on the wrong door, so they never started. The trailer is also looked up as soon as the page opens instead of after the details, a failed lookup is tried again, and it starts about 1.2 seconds after the page settles (2 before).
+- Trailers no longer stop for good after 14 of them. That limit counted every trailer since the app was started; now only a real shortage of memory holds them back.
+- A performer's biography opens in a window made for reading: their portrait tall on the left, the text large beside it, with their age. It grows out of the round portrait and is only as tall as the text needs.
+- OK on a performer's picture opens their photos: one large, the next ones beside it, newest first, over a strip of all of them, with the date, the event and the photographer where they are known. Left and Right walk, OK fills the screen, Back leaves. The photos are collected by M-Ray (Settings > Integrations); without it the window shows the portrait. A small mark on the picture says when there are more.
+
 ## 0.23.0
 
 - A requested film can be played as soon as it is in Plex, even when Plex has not finished its entry. Plex sometimes adds a film without its cast, genres and catalogue numbers, and Marquee then kept showing it as requested. It now reads the film's number from its folder name (`{tmdb-…}`, which Radarr can write), opens it, and has Plex fill in what is missing.

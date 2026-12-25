@@ -42,7 +42,8 @@ arguments, and its time is the `dt` it is handed.
 2. **Never write a raw text size — every text size in the UI is a `theme::size` token.** The named
    rungs are `size::HERO` 72 / `size::DISPLAY` 48 / `size::TITLE` 40 / `size::HEADLINE` 32 /
    `size::BODY` 28 / `size::LABEL` 26 / `size::CAPTION` 24 / `size::MICRO` 22 /
-   `size::DIAGNOSTIC` 20 — the *size* axis of the design system.
+   `size::DIAGNOSTIC` 20 — the *size* axis of the design system. (`size::READING` is 32 too: prose
+   opened to be read in full, the biography window.)
    `CAPTION` (24) is the **couch legibility floor for ordinary product content**; `MICRO` exists
    solely for one-line de-emphasized labels — an episode's air date, a rating row's provider
    caption, a track's file path in the tracks panel — never for content. `DIAGNOSTIC` belongs only to the

@@ -8,8 +8,8 @@
     "description": "Settings > Integrations > M-Ray page. Detail line under the M-Ray row on the Settings root. One short phrase."
   },
   "mray.copy": {
-    "value": "Shows who is on screen, the rest of the cast and trivia when a film is paused.",
-    "description": "Settings > Integrations > M-Ray page. Narrative copy beside the page. One sentence."
+    "value": "Shows who is on screen, the rest of the cast and trivia when a film is paused. Finds more photos of a performer, too.",
+    "description": "Settings > Integrations > M-Ray page. Narrative copy beside the page. Two short sentences."
   },
   "mray.enabled": {
     "value": "M-Ray",

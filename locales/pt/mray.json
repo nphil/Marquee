@@ -1,7 +1,7 @@
 {
   "mray.title": "M-Ray",
   "mray.root_detail": "Quem está em cena, na pausa.",
-  "mray.copy": "Mostra quem está em cena, o resto do elenco e curiosidades quando um filme está em pausa.",
+  "mray.copy": "Mostra quem está em cena, o resto do elenco e curiosidades quando um filme está em pausa. Também encontra mais fotos dos atores.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Elenco e curiosidades na pausa",
   "mray.section_connection": "Ligação",

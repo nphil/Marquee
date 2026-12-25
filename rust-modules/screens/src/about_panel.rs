@@ -259,6 +259,7 @@ struct Flow {
 
 /// How far one press of UP/DOWN moves the synopsis: five lines.
 const SYN_STEP: f32 = prose_scroll::step_for(SYN_LEAD);
+const SYN_FACE: prose_scroll::Face = prose_scroll::Face { sz: theme::size::BODY, lead: SYN_LEAD };
 
 /// The synopsis view, built in ONE place so the fit test, the static draw and the budget cannot
 /// disagree about the rung, the ink or the leading.
@@ -285,7 +286,7 @@ fn flow(summary: &str, tagline: &str) -> Option<Flow> {
     if syn_view(summary).measure_h(CONTENT_W) <= view_h {
         return None;
     }
-    let content = prose_scroll::content_h(&[summary], prose_scroll::text_w(CONTENT_W), SYN_LEAD);
+    let content = prose_scroll::content_h(&[summary], prose_scroll::text_w(CONTENT_W), SYN_FACE);
     let (max_scroll, pages) = paging(content, view_h, SYN_STEP);
     Some(Flow { view_h, max_scroll, pages })
 }
@@ -403,7 +404,7 @@ impl AboutPanelScreen {
             // The Person bio panel's viewport: UP/DOWN page it, the glyphs dissolve at an edge with
             // more prose past it, and the rail beside it says where in the text you are.
             let view = Rect::new(cx, r.y + s.synopsis, prose_scroll::text_w(CONTENT_W), f.view_h);
-            prose_scroll::draw(p, &[summary], SYN_LEAD, view, self.scroll.offset(f.max_scroll), f.max_scroll);
+            prose_scroll::draw(p, &[summary], SYN_FACE, view, self.scroll.offset(f.max_scroll), f.max_scroll);
             prose_scroll::draw_rail(p, view, cx + CONTENT_W, self.scroll.page, f.pages);
         } else if s.synopsis > 0.0 {
             syn.draw(p, Rect::new(cx, r.y + s.synopsis, CONTENT_W, 0.0));
@@ -449,7 +450,7 @@ impl AboutPanelScreen {
         match flow(summary, tagline) {
             None => true,
             Some(f) => {
-                let content = prose_scroll::content_h(&[summary], prose_scroll::text_w(CONTENT_W), SYN_LEAD);
+                let content = prose_scroll::content_h(&[summary], prose_scroll::text_w(CONTENT_W), SYN_FACE);
                 self.scroll.offset(f.max_scroll) + f.view_h >= content - prose_scroll::BODY_TAIL - 0.5
             }
         }

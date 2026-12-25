@@ -68,15 +68,22 @@ pub fn scroll_at(page: usize, max_scroll: f32, step: f32) -> f32 {
     ((page.max(1) - 1) as f32 * step).min(max_scroll).max(0.0)
 }
 
-/// One paragraph's view. Built in ONE place so its measure and its draw cannot disagree about the
-/// rung, the ink or the leading.
-fn para_view(text: &str, lead: f32) -> TextView<'_> {
-    TextView::new(text, theme::size::BODY, theme::TEXT_READING).h(theme::alert::TEXT_ALIGN).leading(lead)
+/// What a panel sets its prose in: a `theme::size` rung and its line pitch.
+#[derive(Clone, Copy, Debug)]
+pub struct Face {
+    pub sz: std::os::raw::c_int,
+    pub lead: f32,
 }
 
-/// Total flowed height of `paras` wrapped to `w` at pitch `lead`, with [`PARA_GAP`] between them and
+/// One paragraph's view. Built in ONE place so its measure and its draw cannot disagree about the
+/// rung, the ink or the leading.
+fn para_view(text: &str, face: Face) -> TextView<'_> {
+    TextView::new(text, face.sz, theme::TEXT_READING).h(theme::alert::TEXT_ALIGN).leading(face.lead)
+}
+
+/// Total flowed height of `paras` wrapped to `w` in `face`, with [`PARA_GAP`] between them and
 /// the [`BODY_TAIL`] under the last. Zero for no paragraphs.
-pub fn content_h(paras: &[&str], w: f32, lead: f32) -> f32 {
+pub fn content_h(paras: &[&str], w: f32, face: Face) -> f32 {
     if paras.is_empty() {
         return 0.0;
     }
@@ -85,7 +92,7 @@ pub fn content_h(paras: &[&str], w: f32, lead: f32) -> f32 {
         if i > 0 {
             h += PARA_GAP;
         }
-        h += para_view(para, lead).measure_h(w);
+        h += para_view(para, face).measure_h(w);
     }
     h + BODY_TAIL
 }
@@ -96,7 +103,7 @@ pub fn content_h(paras: &[&str], w: f32, lead: f32) -> f32 {
 /// [`TextView::edge_fade`], against the surface behind them — nothing is painted over the glass.
 /// Each edge appears only when there is prose on the far side of it. Set and clear of the clip are
 /// paired in this one function, because the scissor is global GL state.
-pub fn draw(p: Painter, paras: &[&str], lead: f32, view: Rect, scroll: f32, max_scroll: f32) {
+pub fn draw(p: Painter, paras: &[&str], face: Face, view: Rect, scroll: f32, max_scroll: f32) {
     if paras.is_empty() {
         return;
     }
@@ -106,7 +113,7 @@ pub fn draw(p: Painter, paras: &[&str], lead: f32, view: Rect, scroll: f32, max_
     p.clip(view);
     let mut y = view.y - scroll;
     for para in paras {
-        let v = para_view(para, lead).edge_fade(top, bot);
+        let v = para_view(para, face).edge_fade(top, bot);
         let h = v.measure_h(w);
         if crate::on_axis(y - view.y, h, view.h, 0.0) {
             v.draw(p, Rect::new(view.x, y, w, 0.0));

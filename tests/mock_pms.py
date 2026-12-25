@@ -3123,6 +3123,9 @@ class MockPms:
             return j(obj, status)
         # Headshots are the demo catalog's own portraits, served through the photo transcoder like any picture.
         self.mray.headshots = [x["thumb"] for x in getattr(self.lib, "people", {}).values() if "thumb" in x]
+        self.mray.pictures = [(f"/library/metadata/{rk}/{kind}/1", kind == "art")
+                              for rk, kinds in sorted(getattr(self.lib, "images", {}).items()) if rk < PERSON_IMAGE_BASE
+                              for kind in ("thumb", "art") if kind in kinds]
         answered = self.mray.handle(method, p, q, headers, body)
         if answered is not None:
             return answered

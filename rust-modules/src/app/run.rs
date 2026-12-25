@@ -3667,7 +3667,8 @@ pub(crate) unsafe fn report(app: &mut App, fr: &mut Frame) {
                 | AppArg::VersionsPanel(_)
                 | AppArg::TracksPanel(_)
                 | AppArg::AboutPanel
-                | AppArg::PersonBio
+                | AppArg::PersonBio { .. }
+                | AppArg::PersonPhotos { .. }
                 | AppArg::CollectionAbout => crate::focusprobe::Screen::Home,
         };
         // The probe reads the OWNER, and answers the resting cursor when no player is mounted —

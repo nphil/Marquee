@@ -107,10 +107,10 @@
   "browse.login.failed": "Не ўдалося ўвайсці",
   "browse.login.finding": "Пошук вашага сервера…",
   "browse.login.connecting": "Злучэнне з Plex…",
-  "browse.person.eyebrow": "АСОБА",
   "browse.person.born": "Нараджэнне: {date}",
   "browse.person.born_place": "Нараджэнне: {date}, {place}",
   "browse.person.died": "Смерць: {date}",
+  "browse.person.photo_added": "Дададзена: {date}",
   "browse.person.films": {
     "one": "{count} фільм",
     "few": "{count} фільмы",
@@ -123,8 +123,6 @@
     "many": "{count} серыялаў",
     "other": "{count} серыяла"
   },
-  "browse.person.library_one": "{titles} у гэтай бібліятэцы",
-  "browse.person.library_both": "{films} і {shows} у гэтай бібліятэцы",
   "browse.person.credits": {
     "one": "{count} праца · Спачатку з вашай бібліятэкі, потым новыя.",
     "few": "{count} працы · Спачатку з вашай бібліятэкі, потым новыя.",

@@ -1,7 +1,7 @@
 {
   "mray.title": "M-Ray",
   "mray.root_detail": "Kto jest na ekranie, przy pauzie.",
-  "mray.copy": "Pokazuje, kto jest na ekranie, resztę obsady i ciekawostki, gdy film jest zatrzymany.",
+  "mray.copy": "Pokazuje, kto jest na ekranie, resztę obsady i ciekawostki, gdy film jest zatrzymany. Znajduje też więcej zdjęć aktorów.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Obsada i ciekawostki przy pauzie",
   "mray.section_connection": "Połączenie",

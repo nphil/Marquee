@@ -453,6 +453,25 @@
       "outputs": [{"file": "ux-discover-person.jpg", "size": "1920x1080"}]
     },
     {
+      "name": "discover-person-photos",
+      "state": "OK on the performer's portrait: the photo window, two pictures along, with the date, the event, the photographer and the strip of all pictures.",
+      "requests_link": true,
+      "mray_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "virtual": {"preroll": 760, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "right", "right", "right", "ok", "ok", "right"], "overlay": true},
+      "expect_http": [{"path": "/v1/photos"}],
+      "outputs": [{"file": "ux-discover-person-photos.jpg", "size": "1920x1080"}]
+    },
+    {
+      "name": "discover-person-bio",
+      "state": "OK on the performer's biography: the reading window, a tall portrait beside the whole text.",
+      "requests_link": true,
+      "mray_link": true,
+      "triggers": {"focus": "", "heropin": "0", "hintoff": ""},
+      "virtual": {"preroll": 760, "press": ["up", "right", "right", "right", "ok", "down", "ok", "down", "right", "right", "right", "ok", "right", "ok"], "overlay": true},
+      "outputs": [{"file": "ux-discover-person-bio.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "discover-person-films",
       "state": "The same cast member's page moved down past the biography to the films and shows to request.",
       "requests_link": true,

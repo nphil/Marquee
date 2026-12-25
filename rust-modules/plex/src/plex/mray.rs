@@ -3,11 +3,14 @@
 //!
 //! * `GET /v1/scene?item=<ratingKey>&t=<ms>&wait=<ms>` answers `{status, faces[], cast[], trivia[]}`;
 //!   `status` is `loading` (ask again in a second), `ready`, `no_faces` or `unavailable`.
+//! * `GET /v1/photos` answers a performer's photos ([`photos`]).
 //! * `GET /v1/status` answers the service's state, also while it is off.
 //! * `POST /v1/enable` and `POST /v1/disable` switch the service and answer the status.
 //!
 //! Pure but for [`CurlTransport`]: the parsers and the client take a [`Transport`], so the tests drive
 //! them against a fake. The token only ever goes in a header; nothing here logs a URL.
+
+pub mod photos;
 
 pub use super::bazarr::TransportError;
 use super::session::MrayLink;

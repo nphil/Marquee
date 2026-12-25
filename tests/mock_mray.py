@@ -2,7 +2,8 @@
 
 Answers on the same loopback listener as the mock PMS (`mock_pms.MockPms.handle` asks `MrayFixture.handle`).
 Wire shapes follow the service's contract: `GET /v1/scene?item=&t=&wait=` answers `loading` on the first ask
-for a (item, time bucket) and `ready` after, `GET /v1/status` works while the service is off, and
+for a (item, time bucket) and `ready` after, `GET /v1/photos?person=|name=&born=` answers a performer's photos
+(pictures of the demo catalog), `GET /v1/status` works while the service is off, and
 `POST /v1/enable|disable` answer the status. Everything is pure and pinned: no clock, no randomness. The app
 is pointed here by the scene's own setup (the `mray` trigger); nothing in the product knows this module exists.
 """
@@ -26,6 +27,23 @@ TRIVIA = [
 ]
 
 
+EVENTS = ["Summer premiere in Lisbon", "Film festival, opening night", "", "Studio visit"]
+
+
+def photos(pictures, host):
+    """Newest first: posters stand for portraits, landscape art for dated event photos."""
+    out = []
+    for i, (path, wide) in enumerate(pictures):
+        url = f"http://{host}{path}"
+        out.append({"id": f"p{i}", "source": "commons" if wide else "tmdb",
+                    "date": f"{2026 - i // 6}-{12 - i % 6:02d}-{20 - i % 9:02d}", "dated": "taken" if wide else "added",
+                    "caption": EVENTS[i % len(EVENTS)] if wide else "",
+                    "credit": "Demo Photographer" if wide else "", "license": "CC BY 4.0" if wide else "",
+                    "w": 1600 if wide else 1000, "h": 900 if wide else 1500,
+                    "face": [0.42, 0.2, 0.16, 0.3] if wide else None, "thumb": url, "url": url})
+    return out
+
+
 def _json(obj, status=200):
     return (status, "application/json", json.dumps(obj).encode(), {})
 
@@ -40,6 +58,7 @@ class MrayFixture:
         self.calls = []  # (path, query) of every call, for the harness
 
     headshots = []  # people thumb paths on the demo PMS, set by mock_pms before each call
+    pictures = []  # (path, landscape?) of the demo PMS's pictures, set by mock_pms too
 
     def _person(self, c, host):
         shots = self.headshots
@@ -72,9 +91,14 @@ class MrayFixture:
             return _json({"error": "bad_request"}, 400)
         if p == "/v1/prepare" and method == "POST":
             return _json({"status": "ok"})
+        host = headers.get("Host", "127.0.0.1")
+        if p == "/v1/photos":
+            shown = self.pictures[:2] if self.mode == "faces" else self.pictures
+            return _json({"status": "building" if self.mode == "loading" else "ready",
+                          "person": {"tmdb_id": int(q.get("person", "0")), "name": q.get("name", "")},
+                          "photos": photos(shown, host)})
         if p != "/v1/scene":
             return None
-        host = headers.get("Host", "127.0.0.1")
         if self.scene is not None and self.mode == "ok":
             answer = json.loads(json.dumps(self.scene))
             for person in answer.get("faces", []) + answer.get("cast", []):

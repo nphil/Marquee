@@ -802,20 +802,21 @@ pub(crate) fn advance_content_boot(app: &mut App, fr: &Frame) {
         // TRUNCATED, and the bio comes from the Discover provider, which a dev-token boot either
         // refuses locally (no stand-in armed) or gets only the mock's synthetic prose from —
         // so pair it with `/tmp/plxnative-personbio=<text>` for a boot that has any prose at all.
-        let available = app
+        let from = app
             .pages
             .nav
             .top_page()
             .and_then(|e| e.inst.as_ref())
             .and_then(|i| i.screen.as_any())
             .and_then(|a| a.downcast_ref::<plx_screens::person::PersonScreen>())
-            .is_some_and(|page| page.bio_available(app.bridge.person_view()));
-        if let (Some(host), true) = (app.pages.top_page(), available) {
+            .filter(|page| page.bio_available(app.bridge.person_view()))
+            .map(|page| page.portrait_bits());
+        if let (Some(host), Some(from)) = (app.pages.top_page(), from) {
             bridge::open_content_panel(
                 &mut app.pages,
                 host,
                 None,
-                plx_screens::registry::ContentPanel::Bio,
+                plx_screens::registry::ContentPanel::Bio { from },
             );
             return;
         }
