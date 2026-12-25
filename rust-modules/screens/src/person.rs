@@ -1412,10 +1412,13 @@ impl PersonScreen {
         use plx_machine::machine::{Delivery, Fx, MachineId};
         let Some(instance) = self.instance else { return };
         if cx.focus.current.is_none() && cx.focus.remembered.is_empty() && !H::person(cx).loading() {
-            fx.push(Fx::Deliver(
-                MachineId::Instance(instance),
-                Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { focus: FocusTarget::ContainerGroup(GroupId(0)) })),
-            ));
+            // the pill where the page has one, else the portrait
+            let focus = if self.page.header.entry_y.is_some() {
+                FocusTarget::ContainerGroup(GroupId(0))
+            } else {
+                FocusTarget::Elem(plx_machine::machine::FocusKey { entry: self.page.entry, elem: PORTRAIT_ELEM })
+            };
+            fx.push(Fx::Deliver(MachineId::Instance(instance), Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { focus }))));
         }
     }
 }
@@ -2416,8 +2419,8 @@ mod tests {
             Machine::<PersonHost>::step(s, &ScreenEvent::Tick(Tick { ms: 16, dt_us: 16_667 }), &cxv, &mut fx);
             drop(fx);
             buf.iter().filter(|st| matches!(&st.fx,
-                plx_machine::machine::Fx::Deliver(plx_machine::machine::MachineId::Instance(i), plx_machine::machine::Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { .. })))
-                    if i.0 == 3)).count()
+                plx_machine::machine::Fx::Deliver(plx_machine::machine::MachineId::Instance(i), plx_machine::machine::Delivery::Screen(ScreenEvent::Enter(Enter::Fresh { focus: FocusTarget::Elem(k) })))
+                    if i.0 == 3 && k.elem == PORTRAIT_ELEM)).count()
         };
         let seat = |answered| plx_data::person::TmdbPerson { tmdb: 7, name: "Keanu".into(), answered, ..Default::default() };
         store.run(PersonCmd::Tmdb(Box::new(seat(false))));

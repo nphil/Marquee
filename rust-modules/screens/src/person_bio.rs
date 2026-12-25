@@ -154,7 +154,7 @@ impl PersonBioScreen {
             draw_portrait(p, person.sid.raw(), &person.thumb, &large(&person.thumb), Rect::new(r.x, r.y, r.w + run_on, r.h), rad, res, 0.0);
             p.clip_clear();
         }
-        let seen = grown.content();
+        let seen = grown.words();
         if seen <= 0.0 {
             return;
         }
