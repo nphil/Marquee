@@ -114,8 +114,9 @@ his profile.
 
 ## Home services
 
-- **Plex Media Server** runs in the `plex` container on Unraid (`ssh unraid`), port 32400. Its token
-  is in `Preferences.xml`; read it into a variable and never print it. `allowMediaDeletion` is on and
+- **Plex Media Server** runs in the `plex` container on Unraid (`ssh unraid`), port 32400. The
+  container has its own network address, so the host's port 32400 refuses; call
+  `http://127.0.0.1:32400` through `docker exec plex`. Its token is in `Preferences.xml`; read it into a variable and never print it. `allowMediaDeletion` is on and
   the TV signs in as the owner account.
 - **Plex-Auto-Languages** runs beside it and rewrites stream selections. A subtitle the server has
   selected is therefore not the viewer's choice.
