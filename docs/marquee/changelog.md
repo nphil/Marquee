@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.25.0
 
 - The trivia card on M-Ray's pause screen names where a line comes from: the site's logo and name, Wikipedia or Fandom, on a small line under the text. Before, that was only a W or an F in a ring.
 - A season opened from another app opens its show on that season. It used to open as if it were a film.
