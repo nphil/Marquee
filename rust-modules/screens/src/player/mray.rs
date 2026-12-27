@@ -18,7 +18,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use plx_appkit::mray::{self as model, Dir, Focus, Input, Keyed, Model, View};
 use plx_data::metadata::{Cast, Detail};
-use plx_plex::plex::mray::{Keyframe, MrayError, Person, Scene, Source, MAX_CAST};
+use plx_plex::plex::mray::{Keyframe, MrayError, Person, Scene, Source, MAX_CAST, MAX_TRIVIA};
 use plx_machine::machine::Measure;
 use plx_ui::consts::{MARGIN_X, MARGIN_Y, SCR_H, SCR_W};
 use plx_ui::widgets::{self, Art, Spinner};
@@ -140,9 +140,17 @@ const CIRCLE_GROW: f32 = 0.22;
 const CIRCLE_LIFT: f32 = 8.0;
 const CIRCLE_REST_DIM: f32 = 0.3;
 const TRIVIA_W: f32 = 760.0;
-/// The pill less the bulb on its left and the badge column on its right.
-const TRIVIA_TEXT_W: f32 = TRIVIA_W - 70.0 - 100.0;
+/// Left of the text: the bulb and its air.
+const TRIVIA_LEAD: f32 = 70.0;
+/// Right of the text: the pager's dots and their air.
+const TRIVIA_TAIL: f32 = 24.0 + MAX_TRIVIA as f32 * PAGER_STEP - (PAGER_STEP - PAGER_DOT) + 24.0;
+const TRIVIA_TEXT_W: f32 = TRIVIA_W - TRIVIA_LEAD - TRIVIA_TAIL;
+const PAGER_DOT: f32 = 8.0;
+const PAGER_STEP: f32 = 14.0;
 const TRIVIA_LINE: f32 = 30.0;
+/// The source line under the text, and the site's mark on it.
+const TRIVIA_SOURCE: f32 = 34.0;
+const SOURCE_MARK: f32 = 20.0;
 
 fn cstr(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
@@ -443,13 +451,13 @@ impl PlayerScreen {
         let dock_w = if cast.is_empty() { 0.0 } else { dock_width(measure, &dock_label, off_screen.clone()) };
         let cast_w = cast.len().min(model::CAST_VISIBLE) as f32 * model::CAST_STEP;
         let trivia = m.trivia();
-        let lines = |i: usize| trivia.get(i).map(|t| wrap(measure, &t.text, TRIVIA_TEXT_W));
+        let lines = |i: usize| trivia.get(i).map(|t| (wrap(measure, &t.text, TRIVIA_TEXT_W), t.source));
         let line = lines(m.trivia_index());
         let fade = m.trivia_fade(now);
         let old_line = fade.and_then(|(from, _)| lines(from));
-        let rows = [&line, &old_line].iter().filter_map(|l| l.as_ref().map(Vec::len)).max().unwrap_or(0);
+        let rows = [&line, &old_line].iter().filter_map(|l| l.as_ref().map(|(lines, _)| lines.len())).max().unwrap_or(0);
         let trivia_w = if line.is_some() { TRIVIA_W } else { 0.0 };
-        let trivia_h = (rows as f32 * TRIVIA_LINE + 42.0).max(model::DOCK_H);
+        let trivia_h = (rows as f32 * TRIVIA_LINE + TRIVIA_SOURCE + 42.0).max(model::DOCK_H);
         let note = (alpha(model::P_NOTE) > 0.0).then(|| {
             let text = plx_platform::i18n::msg::mray_finding_c().to_string_lossy();
             let line = measure.fit_line(&text, 520.0, theme::size::BODY, false);
@@ -556,7 +564,7 @@ impl PlayerScreen {
             let at = m.trivia_index();
             let old = old_line.as_ref().zip(fade).map(|(l, (_, t))| (l, 1.0 - t));
             draw_trivia(
-                piece(model::P_TRIVIA), z.trivia, trivia[at].source, (line, fade.map_or(1.0, |f| f.1)), old,
+                piece(model::P_TRIVIA), z.trivia, (line, fade.map_or(1.0, |f| f.1)), old,
                 trivia.len(), at, focus_amount(m, Focus::Trivia, now),
             );
             if pressable(model::P_TRIVIA) {
@@ -778,43 +786,40 @@ fn wrap(m: &dyn Measure, text: &str, budget: f32) -> Lines {
     lines
 }
 
-/// The trivia pill; `old` is the line fading out under the one fading in.
-#[allow(clippy::too_many_arguments)]
+/// The trivia pill, its source named under the text; `old` is the line fading out under the one
+/// fading in.
 fn draw_trivia(
-    p: Painter, r: Rect, source: Source, line: (&Lines, f32), old: Option<(&Lines, f32)>, n: usize, at: usize, focus: f32,
+    p: Painter, r: Rect, line: (&(Lines, Source), f32), old: Option<(&(Lines, Source), f32)>, n: usize, at: usize, focus: f32,
 ) {
     let r = Rect { y: r.y - model::FOCUS_LIFT * focus, ..r }.scaled(1.0 + 0.04 * focus);
     glass(p, r, 36.0_f32.min(r.h * 0.5), focus);
     let bulb = Rect::new(r.x + 24.0, r.cy() - 14.0, 28.0, 28.0);
     plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, theme::TEXT_PRIMARY);
-    let x = bulb.x + 28.0 + 18.0;
+    let x = r.x + TRIVIA_LEAD;
     let sz = theme::size::CAPTION;
-    for (lines, alpha) in [Some(line), old].into_iter().flatten() {
+    for ((lines, source), alpha) in [Some(line), old].into_iter().flatten() {
         let q = p.alpha(alpha);
-        if let [one] = lines.as_slice() {
-            q.text(one.as_ptr(), x, plx_gfx::text::text_vcenter_y(sz, 0, r.cy()), sz, theme::TEXT_PRIMARY, 0, 0);
-            continue;
-        }
-        let top = r.cy() - TRIVIA_LINE * 0.5 * lines.len() as f32 + 2.0;
+        let top = r.cy() - (TRIVIA_LINE * lines.len() as f32 + TRIVIA_SOURCE) * 0.5;
+        let row = |i: usize| plx_gfx::text::text_vcenter_y(sz, 0, top + TRIVIA_LINE * (i as f32 + 0.5));
         for (i, l) in lines.iter().enumerate() {
-            q.text(l.as_ptr(), x, top + TRIVIA_LINE * i as f32, sz, theme::TEXT_PRIMARY, 0, 0);
+            q.text(l.as_ptr(), x, row(i), sz, theme::TEXT_PRIMARY, 0, 0);
         }
+        let cy = top + TRIVIA_LINE * lines.len() as f32 + TRIVIA_SOURCE * 0.5 + 4.0;
+        let mark = match source {
+            Source::Wikipedia => plx_ui::icons::Icon::Wikipedia,
+            Source::Fandom => plx_ui::icons::Icon::Fandom,
+        };
+        plx_ui::icons::draw(q, mark, Rect::new(x, cy - SOURCE_MARK * 0.5, SOURCE_MARK, SOURCE_MARK), theme::TEXT_SECONDARY);
+        let (name, sz) = (cstr(source.name()), theme::size::MICRO);
+        q.text(name.as_ptr(), x + SOURCE_MARK + 10.0, plx_gfx::text::text_vcenter_y(sz, 0, cy), sz, theme::TEXT_SECONDARY, 0, 0);
     }
-    // the source badge, with the pager dots under it when there is more than one line to page
-    let dots = if n > 1 { n.min(4) } else { 0 };
-    let mid = r.x + r.w - 24.0 - 28.0;
-    let lift = if dots > 0 { 10.0 } else { 0.0 };
-    let b = Rect::new(mid - 16.0, r.cy() - 16.0 - lift, 32.0, 32.0);
-    p.rring(b, 16.0, 1.5, theme::TEXT_SECONDARY);
-    let letter = match source {
-        Source::Wikipedia => plx_platform::i18n::msg::mray_badge_wikipedia_c(),
-        Source::Fandom => plx_platform::i18n::msg::mray_badge_fandom_c(),
-    };
-    p.text(letter.as_ptr(), b.x + 16.0, plx_gfx::text::text_vcenter_y(theme::size::MICRO, 1, b.cy()), theme::size::MICRO, theme::TEXT_PRIMARY, 1, 1);
-    let left = mid - (14.0 * dots as f32 - 6.0) * 0.5;
+    // the pager, when there is more than one line to page
+    let dots = if n > 1 { n } else { 0 };
+    let left = r.x + r.w - 24.0 - PAGER_STEP * dots as f32 + (PAGER_STEP - PAGER_DOT);
     for i in 0..dots {
         let c = if i == at { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY };
-        p.rrect(Rect::new(left + 14.0 * i as f32, r.cy() + 14.0, 8.0, 8.0), 4.0, 4.0, c);
+        let dot = Rect::new(left + PAGER_STEP * i as f32, r.cy() - PAGER_DOT * 0.5, PAGER_DOT, PAGER_DOT);
+        p.rrect(dot, PAGER_DOT * 0.5, PAGER_DOT * 0.5, c);
     }
 }
 

@@ -21,7 +21,7 @@ pub const NAME: &str = "M-Ray";
 
 /// A scene lists at most five faces and two trivia lines; the cast row is a film's billing.
 const MAX_FACES: usize = 5;
-const MAX_TRIVIA: usize = 2;
+pub const MAX_TRIVIA: usize = 2;
 pub const MAX_CAST: usize = 40;
 /// A scene answer is a few KB; past this the read fails and the pause screen stays as it was.
 const MAX_BODY: usize = 256 * 1024;
@@ -109,6 +109,16 @@ pub struct Face {
 pub enum Source {
     Wikipedia,
     Fandom,
+}
+
+impl Source {
+    /// The site's own name: the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Wikipedia => "Wikipedia",
+            Source::Fandom => "Fandom",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

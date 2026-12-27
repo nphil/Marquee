@@ -134,13 +134,5 @@
   "mray.finding": {
     "value": "Finding who's on screen…",
     "description": "Player > M-Ray. Pill shown while the scene is being analysed after pausing."
-  },
-  "mray.badge_wikipedia": {
-    "value": "W",
-    "description": "Player > M-Ray. One letter in the ring that names the trivia's source (Wikipedia / Fandom)."
-  },
-  "mray.badge_fandom": {
-    "value": "F",
-    "description": "Player > M-Ray. One letter in the ring that names the trivia's source (Wikipedia / Fandom)."
   }
 }

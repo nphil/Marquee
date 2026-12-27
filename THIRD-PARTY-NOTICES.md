@@ -189,6 +189,11 @@ The path data `M5 13l4 4L19 7` on a 24×24 grid is identical to Heroicons v1
 `optimized/outline/check.svg` (confirmed against upstream). *Modified*: stroke width 2 → 3,
 stroke colour set to white.
 
+**Simple Icons** — the Wikipedia and Fandom marks (`assets/icons/wikipedia.svg`, `assets/icons/fandom.svg`)
+Licence: **CC0-1.0**. *Modified*: an explicit white fill added. Each names the site a line of trivia comes
+from. The marks belong to the Wikimedia Foundation and Fandom, Inc., who neither endorse nor sponsor
+this application.
+
 The remaining icons in the application are original work by the Marquee author. See section 4
 for a trademark note that applies to some of them.
 

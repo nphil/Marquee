@@ -150,7 +150,8 @@ his profile.
     name (`mentioned`) get a pill, never while the service is still finding; `name_pills` fits them
     between the Cast dock and the trivia pill. The dock's photos and "+N" count only people not already
     on screen as a tag or pill; the row of circles opens only from the dock and lists everyone. The
-    fill is `theme::MRAY_GLASS`.
+    trivia pill is the bulb, the text, a source line under it (the site's mark and name) and the
+    pager's dots. The fill is `theme::MRAY_GLASS`.
   - **Focus.** It stays on the transport (OK resumes) until Up from the transport's top row, and while
     M-Ray holds it no transport control keeps its focused look. Down leaves; Back hides M-Ray and lands
     on the progress bar; Play/Pause resumes from anywhere. The key chip shows Up twice from the progress

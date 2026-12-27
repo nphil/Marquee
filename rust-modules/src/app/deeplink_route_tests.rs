@@ -11,8 +11,16 @@ use plx_plex::plex::ServerId;
 
 const KNOWN: &str = "12345";
 
-/// Knows one movie, `KNOWN`; every other path is a 404.
+/// A season of the show `SHOW`.
+const SEASON: &str = "22838";
+const SHOW: &str = "22800";
+
+/// Knows one movie, `KNOWN`, and one season; every other path is a 404.
 fn one_movie(path: &str) -> (&'static str, String) {
+    if path == format!("/library/metadata/{SEASON}") {
+        return ("200 OK", format!(r#"{{"MediaContainer":{{"size":1,"Metadata":[
+            {{"ratingKey":"{SEASON}","parentRatingKey":"{SHOW}","type":"season","title":"Season 3","index":3}}]}}}}"#));
+    }
     if path == format!("/library/metadata/{KNOWN}") {
         ("200 OK", format!(r#"{{"MediaContainer":{{"size":1,"Metadata":[
             {{"ratingKey":"{KNOWN}","type":"movie","title":"Film","viewOffset":60000,"duration":5400000}}]}}}}"#))
@@ -147,6 +155,18 @@ fn a_link_lands_on_its_detail_page_with_home_alone_behind_it() {
         AppArg::Home,
         AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: KNOWN.into() }),
     ], "want [Home, Detail({KNOWN})], have {} entries", rig.stack().len());
+    plx_plex::plex::reset_servers_for_test();
+}
+
+#[test]
+fn a_link_to_a_season_opens_its_show() {
+    let mut rig = Rig::new(AppArg::Home);
+    plx_platform::tv::launch::offer(&payload(SEASON));
+    rig.run();
+    assert!(rig.stack() == vec![
+        AppArg::Home,
+        AppArg::Content(ContentArg::Detail { sid: rig.sid, rk: SHOW.into() }),
+    ], "want [Home, Detail({SHOW})], have {} entries", rig.stack().len());
     plx_plex::plex::reset_servers_for_test();
 }
 

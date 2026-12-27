@@ -592,7 +592,14 @@ pub(crate) unsafe fn menu_play_tick(
     }
     if open {
         *menu_play_await = None;
-        super::bridge::open_detail(pages, bridge, sid, expect, None, None);
+        // A season has no page of its own: its show opens on it, as a season card's press does.
+        let season = bridge.metadata_view().current()
+            .filter(|d| d.kind == "season" && !d.parent_rk.is_empty())
+            .map(|d| (d.parent_rk.clone(), d.index as std::os::raw::c_int));
+        match season {
+            Some((show, number)) => super::bridge::open_detail(pages, bridge, sid, &show, Some(number), None),
+            None => super::bridge::open_detail(pages, bridge, sid, expect, None, None),
+        }
         return;
     }
     // The season resolution reads whatever `current()` holds — which, now that `landed` is

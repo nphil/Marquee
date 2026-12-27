@@ -15,7 +15,7 @@ luna://com.webos.applicationManager/launch
 | --- | --- | --- |
 | `ratingKey` | required | The item, as a string or a number; digits only. |
 | `server` | optional | The server's `machineIdentifier`. Without it, the signed-in current server. |
-| `action` | optional | `open` (the default) lands on the item's detail page; `play` starts it where Resume would. Anything else is `open`. |
+| `action` | optional | `open` (the default) lands on the item's detail page, a season on its show's page with that season selected; `play` starts it where Resume would. Anything else is `open`. |
 
 - Unknown keys are ignored. A launch with no `plex` object is an ordinary launch, unchanged.
 - The page opens with Home alone underneath it, so BACK returns to Home.
