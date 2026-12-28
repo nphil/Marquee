@@ -443,12 +443,13 @@ fn same_art(s: &Pslot, srv: ServerId, key: &[u8]) -> bool {
 
 /// `key` without its trailing credential. [`plx_plex::plex::Client::with_token`] appends
 /// `X-Plex-Token=` as the LAST parameter of every built request (the test pinning the token to the
-/// end of the key holds that); a percent-encoded `url=` value cannot contain a literal `=`, so the
-/// last occurrence is the parameter. A key with no token (a baked fan key) is returned whole.
+/// end of the key holds that). A key with no token (a baked fan key) is returned whole.
 fn sans_token(key: &[u8]) -> &[u8] {
-    const TOKEN: &[u8] = b"X-Plex-Token=";
-    match key.windows(TOKEN.len()).rposition(|w| w == TOKEN) {
-        Some(i) if i > 0 && matches!(key[i - 1], b'&' | b'?') => &key[..i - 1],
+    // The name without its `=`: `plx_base::eventlog::redact_tokens` says why.
+    const NAME: &[u8] = b"X-Plex-Token";
+    let Some(last) = key.iter().rposition(|b| matches!(b, b'&' | b'?')) else { return key };
+    match key[last + 1..].strip_prefix(NAME) {
+        Some([b'=', ..]) => &key[..last],
         _ => key,
     }
 }
