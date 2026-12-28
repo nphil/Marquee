@@ -2521,7 +2521,7 @@ path. Never run only this one before a release. `tests/README.md` has the tier t
   and green on the simulator with a stored session; pair a `/tmp/plxnative-servers` entry's
   `"scheme":"https"` with its new `"pin":"<address>"` field to put a pinned TLS origin through the
   registry headlessly),
-  `/tmp/plxnative-failtest[=verdict|audio|novideo|stream|connection|tv|jail|none]` (force one
+  `/tmp/plxnative-failtest[=verdict|audio|novideo|stream|refused_start|connection|tv|jail|none]` (force one
   variant of the full-screen **failure read-out** — the one screen that cannot be reached on
   purpose, since it needs a server that refuses, and the one most meant to be LOOKED at: it is
   shaped to survive a phone photograph in an issue thread. Live-read, so arming it mid-playback

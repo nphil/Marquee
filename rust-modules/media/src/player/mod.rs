@@ -467,6 +467,14 @@ pub fn busy_caption_with(st: PlaybackState, audio_switch: bool) -> &'static std:
     }
 }
 
+/// The words beside the spinner while a conversion the server refused to start is asked for again.
+pub fn start_wait_text() -> Option<&'static std::ffi::CStr> {
+    SHARED
+        .start_refused
+        .load(std::sync::atomic::Ordering::Acquire)
+        .then(plx_platform::i18n::msg::widgets_status_waiting_server_c)
+}
+
 /// Test-only: stand the audio-switch state up (`0` none, `1` picked, `2` reloading).
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_audio_switch_for_test(state: u8) {
@@ -950,6 +958,10 @@ pub enum FailureKind {
     NoVideoTrack,
     /// The producer never opened a usable media stream or produced a video access unit.
     MediaSource,
+    /// The server would not start the conversion, however often it was asked
+    /// ([`crate::start_again`]). It gives no reason; the one seen is a full folder for its temporary
+    /// files.
+    StartRefused,
     /// The media producer stopped after playback had already begun. The signal does not identify
     /// whether that happened in the network, parser, allocator or ABR controller, so neither the
     /// stable code nor the viewer-facing sentence blames a server or connection.
@@ -995,6 +1007,7 @@ impl FailureKind {
             FailureKind::NoVideoTranscodeTarget => C::NoVideoTranscodeTarget,
             FailureKind::NoVideoTrack => C::NoVideoTrack,
             FailureKind::MediaSource => C::MediaSource,
+            FailureKind::StartRefused => C::StartRefused,
             FailureKind::PlaybackInterrupted => C::PlaybackInterrupted,
             FailureKind::TvPipeline => C::TvPipeline,
             FailureKind::JailMissingRtkmem => C::JailMissingRtkmem,
@@ -1067,7 +1080,7 @@ pub struct FailureContext {
 pub fn failure_actions(kind: FailureKind, cx: FailureContext) -> Vec<FailureAction> {
     use FailureAction as A;
     use FailureKind as K;
-    let transient = matches!(kind, K::MediaSource | K::PlaybackInterrupted | K::LoadTimeout
+    let transient = matches!(kind, K::MediaSource | K::StartRefused | K::PlaybackInterrupted | K::LoadTimeout
         | K::ReleaseTimeout | K::ResolveFailed | K::Unspecified);
     let mut v = Vec::with_capacity(4);
     match kind {
@@ -1160,6 +1173,8 @@ pub(crate) enum RuntimeFailure {
     Unknown,
     /// The producer never opened a usable media stream or produced a video access unit.
     MediaSource,
+    /// The server refused to start the conversion. See [`FailureKind::StartRefused`].
+    StartRefused,
     /// The media producer stopped after it had supplied at least one access unit. The worker's
     /// flag deliberately says nothing narrower about why it stopped.
     PlaybackInterrupted,
@@ -1175,7 +1190,7 @@ pub(crate) enum RuntimeFailure {
     ServerStopped,
 }
 
-/// PURE: turn the four terminal worker signals into one cause. More specific downstream evidence
+/// PURE: turn the terminal worker signals into one cause. More specific downstream evidence
 /// wins over the generic producer flag when concurrent teardown makes more than one bit visible.
 /// `load_timed_out` is checked FIRST and independently of `load_failed`, even though `pump.rs`
 /// always sets both together on a budget expiry: the distinction this function exists to make is
@@ -1186,6 +1201,7 @@ fn runtime_failure(
     io_failed: bool,
     load_failed: bool,
     load_timed_out: bool,
+    start_refused: bool,
 ) -> RuntimeFailure {
     if load_timed_out {
         RuntimeFailure::LoadTimeout
@@ -1193,6 +1209,8 @@ fn runtime_failure(
         RuntimeFailure::TvPipeline
     } else if io_failed {
         RuntimeFailure::PlaybackInterrupted
+    } else if demux_failed && start_refused {
+        RuntimeFailure::StartRefused
     } else if demux_failed {
         RuntimeFailure::MediaSource
     } else {
@@ -1220,6 +1238,7 @@ fn live_runtime_failure(ps: &crate::route::PlaybackSession) -> RuntimeFailure {
         SHARED.load_failed.load(Relaxed),
         // The refused start's cause: an abandoned Load exists only after the budget fired.
         SHARED.load_timed_out.load(Relaxed) || ps.native_start_refused == Some(crate::route::StartRefusal::LoadTimeout),
+        SHARED.start_refused.load(std::sync::atomic::Ordering::Acquire),
     )
 }
 
@@ -1310,6 +1329,14 @@ fn error_shape(
             panel: plx_platform::i18n::msg::widgets_panel_open(),
             readout: plx_platform::i18n::msg::widgets_reason_open(),
             detail: std::borrow::Cow::Borrowed(""),
+            no_pass: false,
+        },
+        RuntimeFailure::StartRefused => ErrorShape {
+            kind: FailureKind::StartRefused,
+            caption: plx_platform::i18n::msg::widgets_failure_start_refused_c(),
+            panel: plx_platform::i18n::msg::widgets_panel_start_refused(),
+            readout: plx_platform::i18n::msg::widgets_reason_start_refused(),
+            detail: std::borrow::Cow::Borrowed(plx_platform::i18n::msg::widgets_reason_start_refused_help()),
             no_pass: false,
         },
         RuntimeFailure::PlaybackInterrupted => ErrorShape {
@@ -1557,7 +1584,8 @@ const FAILTEST_VERDICT: &str =
 ///
 /// Arms: `verdict` (the pre-flight refusal, with the server's own sentence quoted), `audio` (the
 /// audio-only transcode — pair with `/tmp/plxnative-nopass` for the PLEX PASS capsule), `novideo`
-/// (an audio-only file that direct-played), `stream` (no usable media), `connection` (an interrupted
+/// (an audio-only file that direct-played), `stream` (no usable media), `refused_start` (the server
+/// would not start the conversion), `connection` (an interrupted
 /// transfer), `tv` (the native pipeline refused Load), `jail` (this device's jail is missing
 /// `/dev/rtkmem` — forces [`jail_error_shape`] regardless of the real device probe, since most
 /// dev machines are not an affected SoC), and `none` (no cause was reported). It feeds
@@ -1577,6 +1605,7 @@ fn failtest_arm(ps: &crate::route::PlaybackSession) -> Option<ErrorShape> {
         "audio" => error_shape(true, true, sub, None, RuntimeFailure::Unknown),
         "novideo" => error_shape(true, false, sub, None, RuntimeFailure::Unknown),
         "stream" => error_shape(false, false, sub, None, RuntimeFailure::MediaSource),
+        "refused_start" => error_shape(false, true, sub, None, RuntimeFailure::StartRefused),
         "connection" => error_shape(false, false, sub, None, RuntimeFailure::PlaybackInterrupted),
         "tv" => error_shape(false, false, sub, None, RuntimeFailure::TvPipeline),
         "load_timeout" => error_shape(false, false, sub, None, RuntimeFailure::LoadTimeout),
@@ -3064,7 +3093,7 @@ pub fn failtest_policy_shape_for_test(verdict: &str) -> ErrorShape {
 pub fn every_failure_row() -> Vec<(FailureKind, FailureContext, Vec<FailureAction>)> {
     use FailureKind as K;
     let kinds = [K::DecisionRefused, K::PlaybackPolicy, K::NoVideoTranscodeTarget, K::NoVideoTrack,
-        K::MediaSource, K::PlaybackInterrupted, K::TvPipeline, K::LoadTimeout,
+        K::MediaSource, K::StartRefused, K::PlaybackInterrupted, K::TvPipeline, K::LoadTimeout,
         K::ReleaseTimeout, K::JailMissingRtkmem, K::ResolveFailed, K::PreviewNotDirect, K::ServerStopped,
         K::Unspecified];
     let mut out = Vec::new();
@@ -3288,6 +3317,7 @@ mod tests {
             (K::NoVideoTranscodeTarget, "no_video_transcode_target"),
             (K::NoVideoTrack, "no_video_track"),
             (K::MediaSource, "media_source"),
+            (K::StartRefused, "start_refused"),
             (K::PlaybackInterrupted, "playback_interrupted"),
             (K::TvPipeline, "tv_pipeline"),
             (K::JailMissingRtkmem, "jail_missing_rtkmem"),
@@ -4084,21 +4114,28 @@ mod tests {
         use plx_plex::plex::serverinfo::Subscription as Sub;
         let cases = [
             (
-                (true, false, false, false),
+                (true, false, false, false, true),
+                RuntimeFailure::StartRefused,
+                FailureKind::StartRefused,
+                "start_refused",
+                "Plex server",
+            ),
+            (
+                (true, false, false, false, false),
                 RuntimeFailure::MediaSource,
                 FailureKind::MediaSource,
                 "media_source",
                 "media stream",
             ),
             (
-                (false, true, false, false),
+                (false, true, false, false, false),
                 RuntimeFailure::PlaybackInterrupted,
                 FailureKind::PlaybackInterrupted,
                 "playback_interrupted",
                 "stopped after it had started",
             ),
             (
-                (false, false, true, false),
+                (false, false, true, false, false),
                 RuntimeFailure::TvPipeline,
                 FailureKind::TvPipeline,
                 "tv_pipeline",
@@ -4108,22 +4145,23 @@ mod tests {
                 // The budget always sets `load_failed` alongside `load_timed_out` — see
                 // `Shared::load_timed_out`'s doc — but the KIND must still differ from the
                 // ordinary refusal case above, which is what this row pins.
-                (false, false, true, true),
+                (false, false, true, true, false),
                 RuntimeFailure::LoadTimeout,
                 FailureKind::LoadTimeout,
                 "load_timeout",
                 "TV",
             ),
             (
-                (false, false, false, false),
+                // Still being asked again: nothing has failed yet.
+                (false, false, false, false, true),
                 RuntimeFailure::Unknown,
                 FailureKind::Unspecified,
                 "unspecified",
                 "identify the problem",
             ),
         ];
-        for ((demux, io, load, timed_out), want, kind, code, words) in cases {
-            let cause = runtime_failure(demux, io, load, timed_out);
+        for ((demux, io, load, timed_out, refused), want, kind, code, words) in cases {
+            let cause = runtime_failure(demux, io, load, timed_out, refused);
             assert_eq!(
                 cause, want,
                 "the flags must resolve to the subsystem that stopped"
@@ -4146,12 +4184,12 @@ mod tests {
             );
         }
         assert_eq!(
-            runtime_failure(true, true, true, false),
+            runtime_failure(true, true, true, false, true),
             RuntimeFailure::TvPipeline,
             "the most specific downstream signal must win if teardown exposes all three",
         );
         assert_eq!(
-            runtime_failure(true, true, true, true),
+            runtime_failure(true, true, true, true, true),
             RuntimeFailure::LoadTimeout,
             "a timed-out Load must win over every other concurrently-set signal",
         );
@@ -4769,8 +4807,8 @@ mod native_failure_regressions {
     #[test]
     fn timeout_is_distinct_from_pipeline_refusal_and_resets_per_session() {
         let _serial = plx_base::testlock::serial();
-        assert_eq!(runtime_failure(true, true, true, true), RuntimeFailure::LoadTimeout);
-        assert_eq!(runtime_failure(false, false, true, false), RuntimeFailure::TvPipeline);
+        assert_eq!(runtime_failure(true, true, true, true, false), RuntimeFailure::LoadTimeout);
+        assert_eq!(runtime_failure(false, false, true, false, false), RuntimeFailure::TvPipeline);
         SHARED.load_timed_out.store(true, Relaxed);
         SHARED.reset_session();
         assert!(!SHARED.load_timed_out.load(Relaxed));

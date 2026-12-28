@@ -5725,6 +5725,13 @@ pub fn copies_video_progressively(ps: &PlaybackSession) -> bool {
         && ps.cur_contract.remux
         && matches!(ps.cur_contract.delivery, plx_plex::plex::TranscodeDelivery::ProgressiveMkv)
 }
+/// The server to ask again when it refuses to start this playback's conversion
+/// ([`crate::start_again`]); `None` for a direct play and for HLS, whose segments are polled for anyway.
+pub(crate) fn conversion_client(ps: &PlaybackSession) -> Option<&'static plx_plex::plex::Client> {
+    (is_transcoding(ps) && matches!(ps.cur_contract.delivery, plx_plex::plex::TranscodeDelivery::ProgressiveMkv))
+        .then(|| cur_client(ps))
+        .flatten()
+}
 /// Did the server REFUSE this item at `/decision`, before playback? Cheap in-place check —
 /// `player::state()` derives `Error` from it on every frame of the player route.
 pub fn play_refused(ps: &PlaybackSession) -> bool {

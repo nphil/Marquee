@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- A film that Plex converts no longer just fails when Plex is short of space for temporary files. Marquee ends what an earlier, abruptly closed Marquee left running there, asks again for about 15 seconds with "Waiting for the Plex server…" on screen, and says why if Plex still refuses.
+
 ## 0.26.1
 
 - A Dolby Vision film that stores a picture checksum behind each frame's dynamic metadata (the UHD Blu-ray of John Wick) no longer plays with sound and a black picture: the metadata is handed to the TV last, where it looks for it.

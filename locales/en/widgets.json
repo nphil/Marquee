@@ -312,6 +312,10 @@
     "value": "Buffering…",
     "description": "Short player status beside a spinner or terminal playback error."
   },
+  "widgets.status.waiting_server": {
+    "value": "Waiting for the Plex server…",
+    "description": "Short player status beside a spinner while the app asks the server again to start a video it refused to start."
+  },
   "widgets.status.switching_audio": {
     "value": "Switching audio…",
     "description": "Short player status beside a spinner while the stream is rebuilt for an audio track the viewer picked."
@@ -374,6 +378,10 @@
     "value": "Playback failed — the media stream could not be opened",
     "description": "Player error caption or supporting subscription fact."
   },
+  "widgets.failure.start_refused": {
+    "value": "Playback failed — the Plex server could not start this video",
+    "description": "Player error caption or supporting subscription fact."
+  },
   "widgets.failure.stopped": {
     "value": "Playback failed — playback stopped after starting",
     "description": "Player error caption or supporting subscription fact."
@@ -401,6 +409,14 @@
   "widgets.reason.open": {
     "value": "The media stream could not be opened",
     "description": "Explanation beneath the playback-failed heading. Device paths and project identifiers stay unchanged."
+  },
+  "widgets.reason.start_refused": {
+    "value": "The Plex server could not start this video",
+    "description": "Explanation beneath the playback-failed heading. Device paths and project identifiers stay unchanged."
+  },
+  "widgets.reason.start_refused_help": {
+    "value": "Its space for temporary files may be full. Stop other streams, or try again in a few minutes.",
+    "description": "Beneath widgets.reason.start_refused: the likely cause on the server and what helps."
   },
   "widgets.reason.stopped": {
     "value": "Playback stopped after it had started",
@@ -645,6 +661,11 @@
     "value": "the media stream could not be opened or read",
     "translate": false,
     "description": "Playback verdict line: the media stream could not be opened or read."
+  },
+  "widgets.panel.start_refused": {
+    "value": "the server refused to start the conversion",
+    "translate": false,
+    "description": "Playback verdict line: the server refused to start the conversion."
   },
   "widgets.panel.stopped": {
     "value": "the media producer stopped before playback completed",

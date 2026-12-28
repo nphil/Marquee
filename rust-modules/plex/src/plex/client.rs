@@ -586,6 +586,12 @@ impl Client {
         r.ok().then_some(r.body)
     }
 
+    /// GET a JSON body for a caller with its own shape.
+    #[track_caller]
+    pub(super) fn get_bytes_json(&self, path_no_token: &str) -> Option<Vec<u8>> {
+        self.body_2xx_bulk(path_no_token, &[ACCEPT_JSON])
+    }
+
     /// GET → parse the `{ "MediaContainer": … }` envelope into the flat container.
     #[track_caller]
     pub(super) fn get_json(&self, path_no_token: &str) -> Option<MediaContainer> {

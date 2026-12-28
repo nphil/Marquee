@@ -1103,6 +1103,8 @@ pub enum FailureClass {
     NoVideoTrack,
     /// The producer never opened a usable media stream or produced a video access unit.
     MediaSource,
+    /// The server refused to start the conversion, however often it was asked.
+    StartRefused,
     /// The media producer stopped after playback had already begun.
     PlaybackInterrupted,
     /// Starfish refused the Load declaration, so no decoder session could start.
@@ -1131,12 +1133,13 @@ impl FailureClass {
     /// Every class, so a test can hold the declared `playback.failed` domain to the enum it is
     /// built from.
     #[cfg(any(test, feature = "test-support"))]
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::DecisionRefused,
         Self::PlaybackPolicy,
         Self::NoVideoTranscodeTarget,
         Self::NoVideoTrack,
         Self::MediaSource,
+        Self::StartRefused,
         Self::PlaybackInterrupted,
         Self::TvPipeline,
         Self::OriginalRollback,
@@ -1158,6 +1161,7 @@ impl FailureClass {
             Self::NoVideoTranscodeTarget => "no_video_transcode_target",
             Self::NoVideoTrack => "no_video_track",
             Self::MediaSource => "media_source",
+            Self::StartRefused => "start_refused",
             Self::PlaybackInterrupted => "playback_interrupted",
             Self::TvPipeline => "tv_pipeline",
             Self::OriginalRollback => "original_rollback",

@@ -768,6 +768,32 @@ impl Client {
         self.get_ok(&self.transcode_stop_query(session, false))
     }
 
+    /// Register the conversion of `start_path` (the path and query of a start URL) again, from the same
+    /// parameters. PMS spends a session's `/decision` on the start it refuses: the same URL answers 400
+    /// until it is decided again (measured on 1.43.6).
+    #[track_caller]
+    pub fn transcode_register_again(&self, _off: &plx_base::task::OffFrame, start_path: &str) -> bool {
+        let Some((_, query)) = start_path.split_once('?') else { return false };
+        // The request layer adds the token itself.
+        let query: Vec<&str> = query.split('&').filter(|p| !p.starts_with("X-Plex-Token=")).collect();
+        let header = format!("X-Plex-Session-Identifier: {}", session_of(start_path));
+        let path = format!("/video/:/transcode/universal/decision?{}", query.join("&"));
+        self.get_json_with_headers(&path, &[&header]).is_some()
+    }
+
+    /// End the conversions this app left running on the server, all but the one of `start_path`, and say
+    /// how many. An app that was killed cannot stop its own: PMS keeps such a session paused, with its
+    /// temporary files, for minutes. Only the server's owner may read the session list; for anyone else
+    /// this ends nothing.
+    #[track_caller]
+    pub fn transcode_stop_leftovers(&self, _off: &plx_base::task::OffFrame, start_path: &str) -> usize {
+        let Some(body) = self.get_bytes_json("/status/sessions") else { return 0 };
+        leftovers(&body, &self.client_id, session_of(start_path))
+            .iter()
+            .filter(|session| self.transcode_stop(session))
+            .count()
+    }
+
     fn transcode_stop_query(&self, session: &str, close_resource: bool) -> String {
         QueryBuilder::new("/video/:/transcode/universal/stop")
             .str("session", session)
@@ -823,10 +849,56 @@ impl Client {
     }
 }
 
+/// The `session=` of a start URL.
+fn session_of(start_path: &str) -> &str {
+    let query = start_path.split_once('?').map_or("", |(_, q)| q);
+    query.split('&').find_map(|p| p.strip_prefix("session=")).unwrap_or("")
+}
+
+/// The conversions a `/status/sessions` body lists for `client_id`, without `keep`.
+fn leftovers(body: &[u8], client_id: &str, keep: &str) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        #[serde(rename = "MediaContainer")]
+        container: Sessions,
+    }
+    #[derive(serde::Deserialize)]
+    struct Sessions {
+        #[serde(rename = "Metadata", default)]
+        playing: Vec<Playing>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Playing {
+        #[serde(rename = "Player", default)]
+        player: Player,
+        #[serde(rename = "TranscodeSession", default)]
+        conversion: Conversion,
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct Player {
+        #[serde(rename = "machineIdentifier", default)]
+        id: String,
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct Conversion {
+        #[serde(default)]
+        key: String,
+    }
+    let Ok(list) = serde_json::from_slice::<Envelope>(body) else { return Vec::new() };
+    list.container
+        .playing
+        .iter()
+        .filter(|p| !client_id.is_empty() && p.player.id == client_id)
+        .filter_map(|p| p.conversion.key.strip_prefix("/transcode/sessions/"))
+        .filter(|session| !session.is_empty() && *session != keep)
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        link_policy, Ceiling, Client, LinkPolicy, Location, TranscodeDelivery, TranscodeSpec,
+        leftovers, link_policy, session_of, Ceiling, Client, LinkPolicy, Location, TranscodeDelivery, TranscodeSpec,
     };
     use plx_platform::devcaps::Caps;
     use crate::plex::{AudioEnhancements, EncodeContract, Origin, ServerId, SourceVideo};
@@ -1035,6 +1107,61 @@ mod tests {
             );
         }
         server.join().unwrap();
+    }
+
+    /// Another television, another app's direct play and the start being repeated are none of ours to end.
+    #[test]
+    fn only_this_apps_other_conversions_are_left_over() {
+        let body = br#"{"MediaContainer":{"size":4,"Metadata":[
+            {"title":"a","Player":{"machineIdentifier":"cid","state":"paused"},"TranscodeSession":{"key":"/transcode/sessions/old"}},
+            {"title":"b","Player":{"machineIdentifier":"other"},"TranscodeSession":{"key":"/transcode/sessions/theirs"}},
+            {"title":"c","Player":{"machineIdentifier":"cid"}},
+            {"title":"d","Player":{"machineIdentifier":"cid"},"TranscodeSession":{"key":"/transcode/sessions/new"}}]}}"#;
+        let start = "/video/:/transcode/universal/start.mkv?path=%2Fa&session=new&X-Plex-Token=t";
+        assert_eq!(leftovers(body, "cid", session_of(start)), ["old"]);
+        assert!(leftovers(body, "", "new").is_empty(), "an app without an identity owns nothing");
+        assert!(leftovers(br#"{"MediaContainer":{"size":0}}"#, "cid", "new").is_empty());
+    }
+
+    /// The repeated `/decision` carries the start's own parameters, and one token.
+    // Dev-only: see the comment on `transcode_ping_distinguishes_present_absent_and_unknown_cleanup_state`.
+    #[cfg(feature = "devtriggers")]
+    #[test]
+    fn a_refused_start_is_registered_again_with_its_own_parameters() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port() as i32;
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept decision");
+            let mut lines = Vec::new();
+            for line in BufReader::new(&socket).lines() {
+                let line = line.expect("header");
+                if line.is_empty() {
+                    break;
+                }
+                lines.push(line);
+            }
+            let body = r#"{"MediaContainer":{"generalDecisionCode":1001}}"#;
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                .expect("response");
+            lines
+        });
+        let client = Client::new(ServerId::from_raw(1), "mach", Origin::http("127.0.0.1", port), "tok", "cid");
+        let off = plx_base::task::OffFrame::for_test();
+        assert!(client.transcode_register_again(
+            &off,
+            "/video/:/transcode/universal/start.mkv?path=%2Fa&session=s1&boostDialog=1&X-Plex-Token=tok",
+        ));
+        let lines = server.join().unwrap();
+        assert!(
+            lines[0].starts_with(
+                "GET /video/:/transcode/universal/decision?path=%2Fa&session=s1&boostDialog=1&X-Plex-Token=tok "
+            ),
+            "{}",
+            lines[0],
+        );
+        assert!(lines.iter().any(|l| l == "X-Plex-Session-Identifier: s1"), "{lines:?}");
     }
 
     /// An empty `session=` is not a transcode identity. PMS logs "without a valid session GUID"
