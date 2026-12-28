@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.26.2
 
 - A film that Plex converts no longer just fails when Plex is short of space for temporary files. Marquee ends what an earlier, abruptly closed Marquee left running there, asks again for about 15 seconds with "Waiting for the Plex server…" on screen, and says why if Plex still refuses.
 
