@@ -1,5 +1,11 @@
 # Marquee changelog
 
+## Unreleased
+
+- With M-Ray on, a small card with one line of trivia now comes up in the top left corner now and then while a film or episode plays: at most twice in an episode and three times in a film, never near the start or the end, and never over the controls. It takes no key and can be turned off with "Trivia while watching" on the M-Ray settings page.
+- Trivia can come from Reddit, shown with its site mark, or be a line the owner wrote, which names no source. A line already read on the pause screen is not repeated on the card.
+- A performer's Discover page still opens without an internet connection when M-Ray stored that person earlier.
+
 ## 0.25.0
 
 - The trivia card on M-Ray's pause screen names where a line comes from: the site's logo and name, Wikipedia or Fandom, on a small line under the text. Before, that was only a W or an F in a ring.

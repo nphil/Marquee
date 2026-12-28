@@ -12,7 +12,7 @@ fn scene(faces: Vec<Face>, cast: usize, trivia: usize) -> Scene {
         phase: if faces.is_empty() { Phase::NoFaces } else { Phase::Ready },
         faces,
         cast: (100..100 + cast as u64).map(person).collect(),
-        trivia: (0..trivia).map(|i| Trivia { text: format!("t{i}"), source: Source::Wikipedia }).collect(),
+        trivia: (0..trivia).map(|i| Trivia { id: Some(i as u64 + 1), text: format!("t{i}"), source: Source::Wikipedia }).collect(),
     }
 }
 fn loading(cast: usize, trivia: usize) -> Scene {
@@ -658,4 +658,21 @@ fn five_crowded_faces_with_every_spot_blocked_are_still_placed_quickly() {
     let all: Vec<_> = (0..faces.len()).map(|i| candidates(i, &faces, &everywhere)).collect();
     let visited = Search::over(&all).visited;
     assert!(visited < 5_000, "{visited} partial placements");
+}
+
+#[test]
+fn a_trivia_line_is_reported_once_a_pause_after_three_seconds_on_screen() {
+    let mut m = shown(scene(vec![], 3, 2));
+    let mut present = plx_machine::present::Present::new();
+    let mut handle = plx_machine::machine::PresentHandle::of(&mut present);
+    let mut reports = Vec::new();
+    for now in (SHOW_MS..SHOW_MS + 10_000).step_by(16) {
+        m.tick(input(now));
+        m.motion.step(plx_machine::machine::Tick { ms: now, dt_us: 16_000 }, &mut handle);
+        reports.extend(m.take_read(now).map(|id| (id, now - SHOW_MS)));
+    }
+    assert!(matches!(reports.as_slice(), [(1, at)] if *at >= READABLE_MS), "{reports:?}");
+    // playing again and pausing anew is another pause
+    m.tick(Input { paused: false, ..input(20_000) });
+    assert_eq!(m.take_read(30_000), None);
 }

@@ -55,7 +55,7 @@ fn the_switch_is_one_edit_and_the_page_then_reads_and_asks_the_service() {
     reply.send(true).unwrap();
     let (_, out) = poll(&mut page);
     let [crate::registry::PreferenceCmd::MrayRead { reply }] = out.as_slice() else { panic!("the read follows") };
-    reply.send((HOME.into(), true, true)).unwrap();
+    reply.send((HOME.into(), true, true, true)).unwrap();
     let (_, out) = poll(&mut page);
     let [crate::registry::PreferenceCmd::MrayStatus { reply }] = out.as_slice() else { panic!("then the status") };
     assert_eq!(page.state.probe, Probe::Checking);
@@ -96,7 +96,7 @@ fn a_typed_address_settles_and_a_bad_one_says_why() {
 fn the_summary_names_the_host_when_on_and_says_off_or_not_set_up_otherwise() {
     let _guard = plx_base::testlock::serial();
     let _en = language_on_this_thread_for_test(plx_platform::i18n::Preference::En);
-    let link = MrayLink { url: HOME.into(), token: "t".into(), enabled: true };
+    let link = MrayLink { url: HOME.into(), token: "t".into(), enabled: true, ..Default::default() };
     assert_eq!(summary(&link), "mray.example.net");
     assert_eq!(summary(&MrayLink { enabled: false, ..link.clone() }), "Off");
     assert_eq!(summary(&MrayLink { token: String::new(), ..link }), "Not set up");
@@ -127,7 +127,7 @@ fn every_mray_string_fits_in_every_language() {
         let tag = language.tag();
         for (url, token_set) in [("", false), (HOME, true), ("https://mray.example.net:8443", true)] {
             for enabled in [false, true] {
-                let stored = Stored { url, token_set, enabled };
+                let stored = Stored { url, token_set, enabled, watching: enabled };
                 for probe in probes {
                     for problem in problems {
                         let status = status_text(stored, problem, probe);

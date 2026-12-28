@@ -280,6 +280,7 @@ pub enum Icon {
     /// The sites a trivia line can come from, drawn beside the site's name: their own marks.
     Wikipedia,
     Fandom,
+    Reddit,
 }
 
 /// **Where a mark's INK sits inside its 24-unit viewBox**, as `(left, right)` fractions — and
@@ -421,6 +422,7 @@ fn src(id: Icon) -> &'static str {
         Icon::Photos => include_str!("../../../assets/icons/photos.svg"),
         Icon::Wikipedia => include_str!("../../../assets/icons/wikipedia.svg"),
         Icon::Fandom => include_str!("../../../assets/icons/fandom.svg"),
+        Icon::Reddit => include_str!("../../../assets/icons/reddit.svg"),
     }
 }
 

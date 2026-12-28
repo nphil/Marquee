@@ -4,6 +4,8 @@
   "mray.copy": "Al pausar una película muestra quién sale en pantalla, el resto del reparto y curiosidades. También encuentra más fotos de cada intérprete.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Reparto y curiosidades al pausar",
+  "mray.watching": "Curiosidades mientras ves",
+  "mray.watching_detail": "Una tarjeta pequeña de vez en cuando",
   "mray.section_connection": "Conexión",
   "mray.address": "Servidor NAS",
   "mray.address_detail": "https:// o http://",

@@ -33,7 +33,7 @@ use std::cell::RefCell;
 
 mod person;
 mod title_info;
-pub use person::{Bio, Credit, Job};
+pub use person::{stored_person, Bio, Credit, Job};
 pub use title_info::{is_video_key, Info, Person, Role, SeasonArt, Stage, Still, Video, VideoKind};
 
 // ---- transport -----------------------------------------------------------------------------------

@@ -19,6 +19,14 @@
     "value": "Cast and trivia when paused",
     "description": "Settings > Integrations > M-Ray page. Line under the switch row."
   },
+  "mray.watching": {
+    "value": "Trivia while watching",
+    "description": "Settings > Integrations > M-Ray page. Row label of the switch for the trivia card shown during playback."
+  },
+  "mray.watching_detail": {
+    "value": "A small card now and then during playback",
+    "description": "Settings > Integrations > M-Ray page. Line under that switch row."
+  },
   "mray.section_connection": {
     "value": "Connection",
     "description": "Settings > Integrations > M-Ray page. Section title above the server row."

@@ -194,6 +194,10 @@ Licence: **CC0-1.0**. *Modified*: an explicit white fill added. Each names the s
 from. The marks belong to the Wikimedia Foundation and Fandom, Inc., who neither endorse nor sponsor
 this application.
 
+The Reddit site mark (`assets/icons/reddit.svg`) is drawn for this application and names Reddit as the
+source of a line. The mark it depicts belongs to Reddit, Inc., who neither endorse nor sponsor this
+application.
+
 The remaining icons in the application are original work by the Marquee author. See section 4
 for a trademark note that applies to some of them.
 

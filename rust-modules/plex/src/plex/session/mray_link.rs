@@ -25,6 +25,10 @@ pub struct MrayLink {
     /// The viewer turned M-Ray on; off until they do (or an import file does).
     #[serde(default)]
     pub enabled: bool,
+    /// The viewer turned the trivia card shown while a title plays off. Stored this way round, so a
+    /// link saved before the switch existed has it on.
+    #[serde(default)]
+    pub watching_off: bool,
 }
 
 impl std::fmt::Debug for MrayLink {
@@ -41,7 +45,7 @@ impl std::fmt::Debug for MrayLink {
 
 impl MrayLink {
     pub fn is_empty(&self) -> bool {
-        self.url.is_empty() && self.token.is_empty() && !self.enabled
+        self.url.is_empty() && self.token.is_empty() && !self.enabled && !self.watching_off
     }
 
     pub fn is_complete(&self) -> bool {
@@ -51,6 +55,11 @@ impl MrayLink {
     /// On and complete: the only state in which anything asks the service.
     pub fn is_ready(&self) -> bool {
         self.enabled && self.is_complete()
+    }
+
+    /// Whether the card shown while a title plays may ask the service.
+    pub fn shows_while_watching(&self) -> bool {
+        self.is_ready() && !self.watching_off
     }
 
     pub fn host(&self) -> Option<&str> {
@@ -85,6 +94,8 @@ impl MrayLink {
 pub enum MrayChange {
     Url(String),
     Enabled(bool),
+    /// "Trivia while watching".
+    Watching(bool),
     Forget,
 }
 
@@ -93,6 +104,7 @@ impl std::fmt::Debug for MrayChange {
         match self {
             MrayChange::Url(url) => write!(f, "MrayChange::Url({url:?})"),
             MrayChange::Enabled(on) => write!(f, "MrayChange::Enabled({on})"),
+            MrayChange::Watching(on) => write!(f, "MrayChange::Watching({on})"),
             MrayChange::Forget => f.write_str("MrayChange::Forget"),
         }
     }
@@ -103,6 +115,7 @@ impl MrayChange {
         match self {
             MrayChange::Url(url) => MrayLink { url: url.clone(), ..link.clone() },
             MrayChange::Enabled(enabled) => MrayLink { enabled: *enabled, ..link.clone() },
+            MrayChange::Watching(on) => MrayLink { watching_off: !on, ..link.clone() },
             MrayChange::Forget => MrayLink::default(),
         }
     }
@@ -113,7 +126,7 @@ mod tests {
     use super::*;
 
     fn link() -> MrayLink {
-        MrayLink { url: "https://mray.example.net".into(), token: "s3cret-token".into(), enabled: true }
+        MrayLink { url: "https://mray.example.net".into(), token: "s3cret-token".into(), enabled: true, ..Default::default() }
     }
 
     #[test]

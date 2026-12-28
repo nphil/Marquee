@@ -4,6 +4,8 @@
   "mray.copy": "Pokazuje, kto jest na ekranie, resztę obsady i ciekawostki, gdy film jest zatrzymany. Znajduje też więcej zdjęć aktorów.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Obsada i ciekawostki przy pauzie",
+  "mray.watching": "Ciekawostki podczas oglądania",
+  "mray.watching_detail": "Od czasu do czasu mała karta",
   "mray.section_connection": "Połączenie",
   "mray.address": "Serwer NAS",
   "mray.address_detail": "https:// lub http://",

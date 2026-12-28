@@ -189,7 +189,7 @@ pub(super) fn execute(command: PreferenceCmd) {
         }
         PreferenceCmd::MrayRead { reply } => {
             let link = plx_plex::plex::session::peek().mray();
-            let _ = reply.send((link.url.clone(), !link.token.is_empty(), link.enabled));
+            let _ = reply.send((link.url.clone(), !link.token.is_empty(), link.enabled, !link.watching_off));
             plx_machine::idle::invalidate();
         }
         PreferenceCmd::MrayStatus { reply } => {
@@ -220,6 +220,26 @@ pub(super) fn execute(command: PreferenceCmd) {
             let _ = plx_base::task::spawn_small("mray-prepare", move || {
                 // an older service has no such route; the pause asks either way
                 let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).prepare(&item, kf);
+            });
+        }
+        PreferenceCmd::MrayTrivia { item, reply } => {
+            let link = plx_plex::plex::session::peek().mray();
+            if !link.shows_while_watching() {
+                return;
+            }
+            let _ = plx_base::task::spawn_small("mray-trivia", move || {
+                let _ = reply.send(plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).trivia(&item));
+                plx_machine::idle::invalidate();
+            });
+        }
+        PreferenceCmd::MrayShown { ids } => {
+            let link = plx_plex::plex::session::peek().mray();
+            if !link.is_ready() {
+                return;
+            }
+            let _ = plx_base::task::spawn_small("mray-shown", move || {
+                // an older service has no such route
+                let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).trivia_shown(&ids);
             });
         }
         PreferenceCmd::MrayPhotos { who, reply } => {

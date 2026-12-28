@@ -32,6 +32,8 @@ pub const POLL_MS: u32 = 1000;
 pub const LIMIT_MS: u32 = 45_000;
 /// The key-hint chip fades this long after the last key or arrival.
 pub const HINT_MS: u32 = 6000;
+/// A trivia line this long on screen counts as read and is reported to the service.
+pub const READABLE_MS: u32 = 3000;
 /// Film times this close are the same frame: the boxes of an answer belong to one frame only, and a
 /// playhead settling after the pause must not ask twice.
 pub const SAME_FRAME_MS: u64 = 120;
@@ -593,6 +595,10 @@ pub struct Model {
     focus_prev: Focus,
     /// Counts data changes, for the idle gate.
     generation: u8,
+    /// The numbered trivia line on screen, and since when.
+    reading: Option<(u64, u32)>,
+    /// The lines this pause has already reported as read.
+    read: Vec<u64>,
 }
 
 const NO_PICTURE: Rect = Rect::new(0.0, 0.0, SCR_W, SCR_H);
@@ -623,6 +629,8 @@ impl Model {
             focus_at: 0,
             focus_prev: Focus::Transport,
             generation: 0,
+            reading: None,
+            read: Vec::new(),
         }
     }
 
@@ -804,7 +812,29 @@ impl Model {
         }
         self.refresh(i.now);
         self.motion.aim(if i.shown { self.pieces() } else { 0 }, i.now);
+        // on screen means the pill is wanted and its entrance has all but finished
+        let on_screen = (self.motion.wanted() & (1 << P_TRIVIA) != 0 && self.motion.alpha(P_TRIVIA) > 0.9)
+            .then(|| self.trivia().get(self.trivia_i).and_then(|t| t.id))
+            .flatten();
+        if self.reading.map(|r| r.0) != on_screen {
+            self.reading = on_screen.map(|id| (id, i.now));
+        }
         ask
+    }
+
+    /// The numbered trivia line the viewer can see.
+    pub fn reading(&self) -> Option<u64> {
+        self.reading.map(|r| r.0)
+    }
+
+    /// The line that has just been on screen for [`READABLE_MS`]: each once a pause.
+    pub fn take_read(&mut self, now: u32) -> Option<u64> {
+        let (id, since) = self.reading?;
+        if now.saturating_sub(since) < READABLE_MS || self.read.contains(&id) {
+            return None;
+        }
+        self.read.push(id);
+        Some(id)
     }
 
     /// The pieces on screen now.
@@ -998,9 +1028,13 @@ impl Model {
         self.last_tag = None;
         self.trivia_i = 0;
         self.trivia_from = None;
+        self.reading = None;
+        self.read.clear();
     }
 
     fn reset(&mut self) {
+        self.reading = None;
+        self.read.clear();
         self.load = Load::Idle;
         self.key = None;
         self.hidden = false;

@@ -4,6 +4,8 @@
   "mray.copy": "Zeigt bei einem pausierten Film, wer im Bild ist, die übrige Besetzung und Wissenswertes. Findet auch weitere Fotos einer Person.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Besetzung und Wissenswertes bei Pause",
+  "mray.watching": "Trivia beim Ansehen",
+  "mray.watching_detail": "Ab und zu eine kleine Karte beim Ansehen",
   "mray.section_connection": "Verbindung",
   "mray.address": "NAS-Server",
   "mray.address_detail": "https:// oder http://",

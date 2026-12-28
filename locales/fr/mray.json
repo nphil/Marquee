@@ -4,6 +4,8 @@
   "mray.copy": "Affiche qui est à l'écran, le reste de la distribution et des anecdotes quand un film est en pause. Trouve aussi d'autres photos des artistes.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Distribution et anecdotes en pause",
+  "mray.watching": "Anecdotes pendant la lecture",
+  "mray.watching_detail": "Une petite carte de temps en temps",
   "mray.section_connection": "Connexion",
   "mray.address": "Serveur NAS",
   "mray.address_detail": "https:// ou http://",

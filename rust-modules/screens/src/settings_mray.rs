@@ -22,6 +22,7 @@ enum MrId {
     Address,
     Amazon,
     Usage,
+    Watching,
 }
 
 impl FormId for MrId {
@@ -31,6 +32,7 @@ impl FormId for MrId {
             MrId::Amazon => 2,
             MrId::Usage => 3,
             MrId::Enabled => 4,
+            MrId::Watching => 5,
         })
     }
 }
@@ -56,6 +58,7 @@ struct Stored<'a> {
     url: &'a str,
     token_set: bool,
     enabled: bool,
+    watching: bool,
 }
 
 impl Stored<'_> {
@@ -115,10 +118,17 @@ fn mray_form(stored: Stored<'_>, typing: Option<&str>, probe: Probe, problem: bo
         _ => (String::new(), None),
     };
     let mut form = Form::new()
-        .section(FormSection::new("").item(
-            MrId::Enabled, RowKind::Toggle, MrId::Enabled,
-            Row::new(msg::mray_enabled()).detail(msg::mray_enabled_detail()).toggle(stored.enabled),
-        ))
+        .section(
+            FormSection::new("")
+                .item(
+                    MrId::Enabled, RowKind::Toggle, MrId::Enabled,
+                    Row::new(msg::mray_enabled()).detail(msg::mray_enabled_detail()).toggle(stored.enabled),
+                )
+                .item(
+                    MrId::Watching, RowKind::Toggle, MrId::Watching,
+                    Row::new(msg::mray_watching()).detail(msg::mray_watching_detail()).toggle(stored.watching),
+                ),
+        )
         .section(FormSection::new(msg::mray_section_connection()).item(
             MrId::Address, RowKind::Button, MrId::Address,
             Row::new(msg::mray_address())
@@ -157,7 +167,7 @@ pub(super) struct MrayPage {
     form: FormTable<MrId, MrId, SettingsPage>,
     state: MrState,
     write: Option<Receiver<bool>>,
-    read: Option<Receiver<(String, bool, bool)>>,
+    read: Option<Receiver<(String, bool, bool, bool)>>,
     probe: Option<Receiver<Result<Status, MrayError>>>,
 }
 
@@ -166,6 +176,7 @@ struct MrState {
     url: String,
     token_set: bool,
     enabled: bool,
+    watching: bool,
     edit: Option<Edit>,
     probe: Probe,
     problem: Option<UrlProblem>,
@@ -173,14 +184,14 @@ struct MrState {
 
 impl MrState {
     fn stored(&self) -> Stored<'_> {
-        Stored { url: &self.url, token_set: self.token_set, enabled: self.enabled }
+        Stored { url: &self.url, token_set: self.token_set, enabled: self.enabled, watching: self.watching }
     }
 }
 
 impl LogicalState for MrState {
     fn write(&self, w: &mut Canon) {
         // the token is never written, and of a draft only its length
-        w.u32(self.sel.0).str(&self.url).bool(self.token_set).bool(self.enabled);
+        w.u32(self.sel.0).str(&self.url).bool(self.token_set).bool(self.enabled).bool(self.watching);
         w.u32(self.edit.as_ref().map_or(0, |e| 1 + e.buf.text().len() as u32));
         w.u32(match self.probe {
             Probe::Idle => 0,
@@ -192,8 +203,8 @@ impl LogicalState for MrState {
     }
     fn probe(&self, out: &mut String) {
         out.push_str(&format!(
-            "mray sel={} url_set={} token_set={} on={} editing={} probe={:?}",
-            self.sel.0, !self.url.is_empty(), self.token_set, self.enabled, self.edit.is_some(), self.probe
+            "mray sel={} url_set={} token_set={} on={} watching={} editing={} probe={:?}",
+            self.sel.0, !self.url.is_empty(), self.token_set, self.enabled, self.watching, self.edit.is_some(), self.probe
         ));
     }
 }
@@ -208,6 +219,7 @@ impl MrayPage {
                 url: String::new(),
                 token_set: false,
                 enabled: false,
+                watching: true,
                 edit: None,
                 probe: Probe::Idle,
                 problem: None,
@@ -264,10 +276,12 @@ impl MrayPage {
         match &change {
             MrayChange::Url(url) => self.state.url.clone_from(url),
             MrayChange::Enabled(on) => self.state.enabled = *on,
+            MrayChange::Watching(on) => self.state.watching = *on,
             MrayChange::Forget => {
                 self.state.url.clear();
                 self.state.token_set = false;
                 self.state.enabled = false;
+                self.state.watching = true;
             }
         }
         let (reply, receipt) = std::sync::mpsc::channel();
@@ -316,6 +330,10 @@ impl MrayPage {
                 let on = !self.state.enabled;
                 self.send(MrayChange::Enabled(on), fx);
             }
+            MrId::Watching => {
+                let on = !self.state.watching;
+                self.send(MrayChange::Watching(on), fx);
+            }
             MrId::Address => {
                 self.begin_edit(fx);
                 return;
@@ -343,8 +361,9 @@ impl MrayPage {
                 Err(TryRecvError::Empty) => {}
                 answer => {
                     self.read = None;
-                    if let Ok((url, token_set, enabled)) = answer {
-                        (self.state.url, self.state.token_set, self.state.enabled) = (url, token_set, enabled);
+                    if let Ok((url, token_set, enabled, watching)) = answer {
+                        (self.state.url, self.state.token_set) = (url, token_set);
+                        (self.state.enabled, self.state.watching) = (enabled, watching);
                         self.ask_status(fx);
                     }
                     moved = true;

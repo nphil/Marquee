@@ -4,6 +4,8 @@
   "mray.copy": "Показывает, кто в кадре, остальной актёрский состав и факты, когда фильм на паузе. Также находит другие фото актёров.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Актёры и факты на паузе",
+  "mray.watching": "Интересные факты при просмотре",
+  "mray.watching_detail": "Иногда небольшая карточка на экране",
   "mray.section_connection": "Подключение",
   "mray.address": "Сервер NAS",
   "mray.address_detail": "https:// или http://",

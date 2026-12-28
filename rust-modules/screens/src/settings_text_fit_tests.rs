@@ -103,7 +103,7 @@ fn every_settings_row_fits_its_column_in_every_language() {
         overflowing_root(&format!("{tag} yattee on"), &RootInputs { yattee: plx_plex::plex::session::YatteeLink {
             url: "https://yattee.example.net:8443".into(), username: "u".into(), password: "p".into(), enabled: true }, ..base_root_inputs() }, &mut out);
         overflowing_root(&format!("{tag} mray on"), &RootInputs { mray: plx_plex::plex::session::MrayLink {
-            url: "https://mray.example.net:8443".into(), token: "t".into(), enabled: true }, ..base_root_inputs() }, &mut out);
+            url: "https://mray.example.net:8443".into(), token: "t".into(), enabled: true, ..Default::default() }, ..base_root_inputs() }, &mut out);
         overflowing_root(&format!("{tag} radarr, sonarr and a clean-up waiting"), &RootInputs { arr: ArrRoot {
             radarr: plx_plex::plex::session::ArrLink { url: "https://radarr.example.net:7878".into(), api_key: "k".into() },
             sonarr: plx_plex::plex::session::ArrLink { url: "https://sonarr.example.net:8989".into(), api_key: "k".into() },

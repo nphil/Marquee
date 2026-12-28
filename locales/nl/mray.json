@@ -4,6 +4,8 @@
   "mray.copy": "Toont wie er in beeld is, de rest van de cast en weetjes als een film op pauze staat. Vindt ook meer foto's van een acteur.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Cast en weetjes bij pauze",
+  "mray.watching": "Weetjes tijdens het kijken",
+  "mray.watching_detail": "Af en toe een klein kaartje",
   "mray.section_connection": "Verbinding",
   "mray.address": "NAS-server",
   "mray.address_detail": "https:// of http://",

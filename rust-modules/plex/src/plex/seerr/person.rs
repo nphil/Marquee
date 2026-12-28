@@ -128,6 +128,12 @@ fn credits_of(body: &Value) -> Vec<Credit> {
     out
 }
 
+/// The same person as M-Ray stored them: `{"person": .., "credits": ..}`, each as Seerr answers it.
+pub fn stored_person(body: &[u8]) -> Option<(Bio, Vec<Credit>)> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    Some((Bio::of(v.get("person")?)?, credits_of(v.get("credits")?)))
+}
+
 impl<T: Transport> Seerr<'_, T> {
     /// The person and their credits. A person TMDB has no record of is `NotFound`.
     pub fn person(&self, id: u32) -> Result<(Bio, Vec<Credit>), SeerrError> {
@@ -160,6 +166,18 @@ mod tests {
         assert_eq!(got.age_at_death(), None);
         assert!(bio(json!({"id": 0, "name": "x"})).is_none());
         assert!(bio(json!({"id": 5, "name": ""})).is_none(), "an empty profile is an unknown person");
+    }
+
+    #[test]
+    fn a_stored_person_reads_as_seerrs_answers_do() {
+        let body = json!({
+            "person": {"id": 6384, "name": "Keanu Reeves", "biography": "An actor."},
+            "credits": {"cast": [credit("movie", 1, 50, json!({"character": "Neo"}))], "crew": []},
+        });
+        let (bio, credits) = stored_person(body.to_string().as_bytes()).unwrap();
+        assert_eq!((bio.name.as_str(), bio.biography.as_str(), credits.len()), ("Keanu Reeves", "An actor.", 1));
+        assert_eq!((credits[0].jobs.as_slice(), credits[0].plex.clone()), (&[Job::Played("Neo".into())][..], None));
+        assert!(stored_person(br#"{"error":"unknown"}"#).is_none());
     }
 
     #[test]

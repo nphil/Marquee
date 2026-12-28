@@ -3,6 +3,10 @@
 //!
 //! * `GET /v1/scene?item=<ratingKey>&t=<ms>&wait=<ms>` answers `{status, faces[], cast[], trivia[]}`;
 //!   `status` is `loading` (ask again in a second), `ready`, `no_faces` or `unavailable`.
+//! * `GET /v1/trivia?item=<ratingKey>` answers a title's trivia lines; `POST /v1/trivia/shown` tells
+//!   the service which were on screen long enough to read.
+//! * `POST /v1/opened` asks it to store a title or person the viewer looked at; `GET /v1/person`
+//!   answers what it stored about a person, for when Seerr cannot.
 //! * `GET /v1/photos` answers a performer's photos ([`photos`]).
 //! * `GET /v1/status` answers the service's state, also while it is off.
 //! * `POST /v1/enable` and `POST /v1/disable` switch the service and answer the status.
@@ -13,6 +17,7 @@
 pub mod photos;
 
 pub use super::bazarr::TransportError;
+use super::seerr::{Bio, Credit, Kind};
 use super::session::MrayLink;
 use serde_json::Value;
 
@@ -23,8 +28,11 @@ pub const NAME: &str = "M-Ray";
 const MAX_FACES: usize = 5;
 pub const MAX_TRIVIA: usize = 2;
 pub const MAX_CAST: usize = 40;
-/// A scene answer is a few KB; past this the read fails and the pause screen stays as it was.
-const MAX_BODY: usize = 256 * 1024;
+/// Lines asked for a title: more than a playback ever shows.
+const TRIVIA_LIMIT: usize = 12;
+/// A scene answer is a few KB, a busy performer's credits a few hundred; past this the read fails
+/// and the screen stays as it was.
+const MAX_BODY: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
@@ -109,22 +117,38 @@ pub struct Face {
 pub enum Source {
     Wikipedia,
     Fandom,
+    Reddit,
+    /// A line the owner wrote: it names no source.
+    Mine,
 }
 
 impl Source {
-    /// The site's own name: the same in every language.
-    pub fn name(self) -> &'static str {
+    /// The site's own name, the same in every language; `None` where no source line is drawn.
+    pub fn name(self) -> Option<&'static str> {
         match self {
-            Source::Wikipedia => "Wikipedia",
-            Source::Fandom => "Fandom",
+            Source::Wikipedia => Some("Wikipedia"),
+            Source::Fandom => Some("Fandom"),
+            Source::Reddit => Some("Reddit"),
+            Source::Mine => None,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trivia {
+    /// The line's number at the service, for the "shown" report; an older service sends none.
+    pub id: Option<u64>,
     pub text: String,
     pub source: Source,
+}
+
+/// A title's lines for the card shown while it plays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TitleTrivia {
+    /// The lines not shown lately, best next first.
+    pub lines: Vec<Trivia>,
+    /// The service is still collecting: asking again later may bring lines.
+    pub checking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,20 +206,42 @@ pub fn parse_scene(body: &[u8]) -> Result<Scene, MrayError> {
         .take(MAX_FACES)
         .collect();
     let cast = list("cast").iter().filter_map(person).take(MAX_CAST).collect();
-    let trivia = list("trivia")
-        .iter()
-        .filter_map(|t| {
-            let text = t.get("text")?.as_str().map(str::trim).filter(|s| !s.is_empty())?;
-            let source = match t.get("source").and_then(Value::as_str)? {
-                "wikipedia" => Source::Wikipedia,
-                "fandom" => Source::Fandom,
-                _ => return None,
-            };
-            Some(Trivia { text: text.to_string(), source })
-        })
-        .take(MAX_TRIVIA)
-        .collect();
+    let trivia = list("trivia").iter().filter_map(trivia_line).take(MAX_TRIVIA).collect();
     Ok(Scene { phase, faces, cast, trivia })
+}
+
+/// One trivia entry; `None` without text or from a source this app cannot name.
+fn trivia_line(t: &Value) -> Option<Trivia> {
+    let text = t.get("text")?.as_str().map(str::trim).filter(|s| !s.is_empty())?;
+    let source = match t.get("source").and_then(Value::as_str)? {
+        "wikipedia" => Source::Wikipedia,
+        "fandom" => Source::Fandom,
+        "reddit" => Source::Reddit,
+        "mine" => Source::Mine,
+        _ => return None,
+    };
+    Some(Trivia { id: t.get("id").and_then(Value::as_u64), text: text.to_string(), source })
+}
+
+/// `GET /v1/trivia`: only lines that are fresh and can be reported as shown.
+pub fn parse_trivia(body: &[u8]) -> Result<TitleTrivia, MrayError> {
+    let v: Value = serde_json::from_slice(body).map_err(|_| MrayError::NotMray)?;
+    let checking = match v.get("status").and_then(Value::as_str).ok_or(MrayError::NotMray)? {
+        "checking" => true,
+        "ready" | "none" => false,
+        _ => return Err(MrayError::NotMray),
+    };
+    let lines = v
+        .get("trivia")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("fresh").and_then(Value::as_bool) == Some(true))
+        .filter_map(trivia_line)
+        .filter(|t| t.id.is_some())
+        .take(TRIVIA_LIMIT)
+        .collect();
+    Ok(TitleTrivia { lines, checking })
 }
 
 /// The Amazon recognition helper's state, as the settings page shows it.
@@ -277,6 +323,35 @@ impl<'a, T: Transport> Mray<'a, T> {
         self.call("POST", &format!("/v1/prepare?item={key}{kf}"), Some(b"{}")).map(drop)
     }
 
+    /// The trivia of title `rating_key`, for the card shown while it plays.
+    pub fn trivia(&self, rating_key: &str) -> Result<TitleTrivia, MrayError> {
+        let key = query_key(rating_key);
+        parse_trivia(&self.call("GET", &format!("/v1/trivia?item={key}&limit={TRIVIA_LIMIT}"), None)?)
+    }
+
+    /// These lines were on screen long enough to read.
+    pub fn trivia_shown(&self, ids: &[u64]) -> Result<(), MrayError> {
+        let body = serde_json::json!({ "ids": ids }).to_string();
+        self.call("POST", "/v1/trivia/shown", Some(body.as_bytes())).map(drop)
+    }
+
+    /// The viewer looked at this title, or at this person (`None`): the service stores it.
+    pub fn opened(&self, kind: Option<Kind>, tmdb: u32) -> Result<(), MrayError> {
+        let kind = match kind {
+            Some(Kind::Movie) => "movie",
+            Some(Kind::Tv) => "tv",
+            None => "person",
+        };
+        let body = serde_json::json!({ "kind": kind, "tmdb": tmdb }).to_string();
+        self.call("POST", "/v1/opened", Some(body.as_bytes())).map(drop)
+    }
+
+    /// What the service stored about the person `tmdb`, read as Seerr's answers are.
+    pub fn person(&self, tmdb: u32) -> Result<(Bio, Vec<Credit>), MrayError> {
+        let body = self.call("GET", &format!("/v1/person?id={tmdb}"), None)?;
+        super::seerr::stored_person(&body).ok_or(MrayError::NotMray)
+    }
+
     pub fn status(&self) -> Result<Status, MrayError> {
         parse_status(&self.call("GET", "/v1/status", None)?)
     }
@@ -309,7 +384,25 @@ mod tests {
         assert_eq!(s.faces[0].person.name, "Ann");
         assert_eq!(s.faces[0].bbox, FaceBox { x: 0.1, y: 0.2, w: 0.1, h: 0.2 });
         assert_eq!(s.cast.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Bob"]);
-        assert_eq!(s.trivia, vec![Trivia { text: "Shot in one take.".into(), source: Source::Wikipedia }]);
+        assert_eq!(s.trivia, vec![Trivia { id: None, text: "Shot in one take.".into(), source: Source::Wikipedia }]);
+    }
+
+    #[test]
+    fn trivia_for_playback_keeps_only_fresh_numbered_lines_from_known_sources() {
+        let got = parse_trivia(
+            br#"{"status":"ready","trivia":[
+              {"id":1,"text":"a","source":"reddit","url":"u","fresh":true},
+              {"id":2,"text":"b","source":"mine","url":"","fresh":true},
+              {"id":3,"text":"seen","source":"fandom","url":"u","fresh":false},
+              {"text":"no number","source":"wikipedia","fresh":true},
+              {"id":5,"text":"x","source":"imdb","fresh":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(got.lines.iter().map(|t| (t.id, t.source)).collect::<Vec<_>>(), [(Some(1), Source::Reddit), (Some(2), Source::Mine)]);
+        assert!(!got.checking);
+        assert_eq!((Source::Reddit.name(), Source::Mine.name()), (Some("Reddit"), None));
+        assert!(parse_trivia(br#"{"status":"checking","trivia":[]}"#).unwrap().checking);
+        assert_eq!(parse_trivia(br#"{"error":"not found"}"#), Err(MrayError::NotMray));
     }
 
     #[test]
@@ -338,7 +431,7 @@ mod tests {
 
     #[test]
     fn the_client_builds_its_paths_and_maps_refusals() {
-        let link = MrayLink { url: "https://m".into(), token: "t".into(), enabled: true };
+        let link = MrayLink { url: "https://m".into(), token: "t".into(), enabled: true, ..Default::default() };
         let ok = Fake(RefCell::new(vec![]), 200, r#"{"status":"loading"}"#);
         Mray::new(&link, &ok).scene("10/2?x", 5000, None).unwrap();
         assert_eq!(ok.0.borrow()[0], "GET /v1/scene?item=102x&t=5000&wait=1500");

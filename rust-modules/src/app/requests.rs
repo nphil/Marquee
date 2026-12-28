@@ -13,7 +13,7 @@
 //! `AlreadyRequested` when Seerr (or Pulsarr, which asks for every Watchlist add) already has it.
 use super::*;
 use plx_plex::plex::discover_titles::{self, DiscoverError, WatchedSet};
-use plx_plex::plex::seerr::{Browse, CurlTransport, Have, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
+use plx_plex::plex::seerr::{Bio, Browse, Credit, CurlTransport, Have, Kind, Scores, Seerr, SeerrError, Shelf, Sort};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use plx_plex::plex::session::Seat;
@@ -140,7 +140,7 @@ impl SeerrJob {
                 RequestsReply::Detail { kind, tmdb, result }
             }
             Self::Person { tmdb, art } => {
-                let result = seerr.person(tmdb).map(|(bio, credits)| {
+                let result = seerr.person(tmdb).or_else(|error| stored_person(tmdb, error)).map(|(bio, credits)| {
                     let credits = credits
                         .into_iter()
                         .map(|credit| {
@@ -196,6 +196,47 @@ impl SeerrJob {
             }
         }
     }
+}
+
+/// The person as M-Ray stored them, when Seerr cannot be reached or fails; otherwise Seerr's own
+/// `error` stands.
+fn stored_person(tmdb: u32, error: SeerrError) -> Result<(Bio, Vec<Credit>), SeerrError> {
+    let link = plx_plex::plex::session::peek().mray();
+    if !link.is_ready() {
+        return Err(error);
+    }
+    fall_back_to(error, || plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).person(tmdb).ok())
+}
+
+/// `stored` stands in for an outage only, never for an answer Seerr gave (a refused sign-in, an
+/// unknown person).
+fn fall_back_to<T>(error: SeerrError, stored: impl FnOnce() -> Option<T>) -> Result<T, SeerrError> {
+    match error {
+        SeerrError::Unreachable | SeerrError::TimedOut | SeerrError::Refused => stored().ok_or(error),
+        _ => Err(error),
+    }
+}
+
+/// The titles and people M-Ray was already told the viewer looked at, this app run.
+static OPENED: Mutex<Vec<(Option<Kind>, u32)>> = Mutex::new(Vec::new());
+
+/// Tells M-Ray, once a run, that a Discover title (or, without a kind, a person) was opened, so it
+/// keeps them for later. Nothing waits for it.
+fn mray_opened(kind: Option<Kind>, tmdb: u32) {
+    let link = plx_plex::plex::session::peek().mray();
+    if !link.is_ready() {
+        return;
+    }
+    {
+        let mut told = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+        if told.contains(&(kind, tmdb)) {
+            return;
+        }
+        told.push((kind, tmdb));
+    }
+    let _ = plx_base::task::spawn_small("mray-opened", move || {
+        let _ = plx_plex::plex::mray::Mray::new(&link, &plx_plex::plex::mray::CurlTransport).opened(kind, tmdb);
+    });
 }
 
 /// Answer even if neither a usable link nor a worker is available.
@@ -1047,10 +1088,12 @@ impl Bridge {
             RequestsCmd::Search { query, page, reply } => run(SeerrJob::Search { query, page }, reply),
             RequestsCmd::Detail { kind, tmdb, reply } => {
                 let art = self.stores.watchlist.view().art_server();
+                mray_opened(Some(kind), tmdb);
                 run(SeerrJob::Detail { kind, tmdb, art }, reply);
             }
             RequestsCmd::Person { tmdb, reply } => {
                 let art = self.stores.watchlist.view().art_server();
+                mray_opened(None, tmdb);
                 run(SeerrJob::Person { tmdb, art }, reply);
             }
             RequestsCmd::CatalogTitle { hex, reply } => catalog_title_worker(hex, reply),

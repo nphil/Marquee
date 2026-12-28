@@ -3,7 +3,9 @@
 Answers on the same loopback listener as the mock PMS (`mock_pms.MockPms.handle` asks `MrayFixture.handle`).
 Wire shapes follow the service's contract: `GET /v1/scene?item=&t=&wait=` answers `loading` on the first ask
 for a (item, time bucket) and `ready` after, `GET /v1/photos?person=|name=&born=` answers a performer's photos
-(pictures of the demo catalog), `GET /v1/status` works while the service is off, and
+(pictures of the demo catalog), `GET /v1/trivia` answers the lines of a playing title (`POST /v1/trivia/shown`
+reports them), `POST /v1/opened` and `GET /v1/person` are the store-and-answer pair for Discover pages,
+`GET /v1/status` works while the service is off, and
 `POST /v1/enable|disable` answer the status. Everything is pure and pinned: no clock, no randomness. The app
 is pointed here by the scene's own setup (the `mray` trigger); nothing in the product knows this module exists.
 """
@@ -20,10 +22,19 @@ CAST = [
     (1005, "Ines Calder", "Elder", 5, 0, 0, 0, 0),
 ]
 TRIVIA = [
-    {"text": "The film was made with open-source tools only and released under a free licence.", "source": "wikipedia",
+    {"id": 1, "text": "The film was made with open-source tools only and released under a free licence.", "source": "wikipedia",
      "url": "https://en.wikipedia.org/wiki/Sintel"},
-    {"text": "Sintel's dragon is named Scales; the voice of the young dragon was never recorded.", "source": "fandom",
+    {"id": 2, "text": "Sintel's dragon is named Scales; the voice of the young dragon was never recorded.", "source": "fandom",
      "url": "https://example.fandom.com/wiki/Sintel"},
+]
+
+# the lines of `GET /v1/trivia`, for the card shown while the title plays
+TITLE_TRIVIA = [
+    {"id": 11, "text": "The snow scenes were rebuilt twice: the first drifts looked like spilled sugar next to the characters.",
+     "source": "reddit", "url": "https://www.reddit.com/r/example/comments/1", "fresh": True},
+    TRIVIA[0] | {"id": 12, "fresh": True},
+    {"id": 13, "text": "Watch for the dragon's scale on her belt.", "source": "mine", "url": "", "fresh": True},
+    TRIVIA[1] | {"id": 14, "fresh": False},
 ]
 
 
@@ -97,6 +108,25 @@ class MrayFixture:
             return _json({"status": "building" if self.mode == "loading" else "ready",
                           "person": {"tmdb_id": int(q.get("person", "0")), "name": q.get("name", "")},
                           "photos": photos(shown, host)})
+        if p == "/v1/trivia":
+            if not self.enabled or q.get("item") != self.item:
+                return _json({"status": "none", "trivia": []})
+            if self.mode == "loading":
+                return _json({"status": "checking", "trivia": []})
+            return _json({"status": "ready", "trivia": TITLE_TRIVIA[: int(q.get("limit", "12"))]})
+        if p == "/v1/trivia/shown" and method == "POST":
+            ids = json.loads(body or b"{}").get("ids")
+            return _json({"ok": True}) if isinstance(ids, list) else _json({"error": "bad_request"}, 400)
+        if p == "/v1/opened" and method == "POST":
+            return _json({"status": "queued"}, 202)
+        if p == "/v1/person":
+            if q.get("id") != str(CAST[0][0]):
+                return _json({"error": "unknown"}, 404)
+            return _json({"person": {"id": CAST[0][0], "name": CAST[0][1], "biography": "An actor of the demo catalog.",
+                                     "knownForDepartment": "Acting"},
+                          "credits": {"cast": [{"id": 45745, "mediaType": "movie", "title": "Sintel",
+                                                "releaseDate": "2010-09-27", "character": CAST[0][2], "voteCount": 500}],
+                                      "crew": []}})
         if p != "/v1/scene":
             return None
         if self.scene is not None and self.mode == "ok":

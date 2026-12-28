@@ -141,13 +141,13 @@ const CIRCLE_LIFT: f32 = 8.0;
 const CIRCLE_REST_DIM: f32 = 0.3;
 const TRIVIA_W: f32 = 760.0;
 /// Left of the text: the bulb and its air.
-const TRIVIA_LEAD: f32 = 70.0;
+pub(super) const TRIVIA_LEAD: f32 = 70.0;
 /// Right of the text: the pager's dots and their air.
 const TRIVIA_TAIL: f32 = 24.0 + MAX_TRIVIA as f32 * PAGER_STEP - (PAGER_STEP - PAGER_DOT) + 24.0;
 const TRIVIA_TEXT_W: f32 = TRIVIA_W - TRIVIA_LEAD - TRIVIA_TAIL;
 const PAGER_DOT: f32 = 8.0;
 const PAGER_STEP: f32 = 14.0;
-const TRIVIA_LINE: f32 = 30.0;
+pub(super) const TRIVIA_LINE: f32 = 30.0;
 /// The source line under the text, and the site's mark on it.
 const TRIVIA_SOURCE: f32 = 34.0;
 const SOURCE_MARK: f32 = 20.0;
@@ -268,6 +268,13 @@ impl PlayerScreen {
             // no request: the cast the title page already holds
             let cast = own_cast(H::metadata(cx).current(), &[rk.as_str(), plx_media::route::cur_show_rk(ps)]);
             self.mray.model.use_own_cast(cast, tick.ms);
+        }
+        if let Some(id) = self.mray.model.reading() {
+            self.mray_card.card.seen(id);
+        }
+        if let Some(id) = self.mray.model.take_read(tick.ms) {
+            self.mray_card.card.pause_showed(id, tick.ms);
+            fx.push(Fx::App(AppFx::Preferences(PreferenceCmd::MrayShown { ids: vec![id] })));
         }
         let mut present = fx.present();
         self.mray.model.motion.step(*tick, &mut present);
@@ -590,7 +597,7 @@ fn focus_amount(m: &Model, which: Focus, now: u32) -> f32 {
 }
 
 /// Raised glass: focus lifts the piece's shadow and brightens it, with no outline.
-fn glass(p: Painter, r: Rect, rad: f32, focus: f32) {
+pub(super) fn glass(p: Painter, r: Rect, rad: f32, focus: f32) {
     let boost = theme::GLASS_RIM_LIGHT[3] - theme::GLASS_RIM[3];
     if focus > 0.0 {
         p.focus_shadow_outside(r, rad, focus);
@@ -767,10 +774,10 @@ fn draw_note(p: Painter, r: Rect, line: &std::ffi::CStr, now: u32) {
     p.text(line.as_ptr(), x + Spinner::inline_gutter(), plx_gfx::text::text_vcenter_y(theme::size::BODY, 0, r.cy()), theme::size::BODY, theme::TEXT_PRIMARY, 0, 0);
 }
 
-type Lines = Vec<std::rc::Rc<std::ffi::CStr>>;
+pub(super) type Lines = Vec<std::rc::Rc<std::ffi::CStr>>;
 
 /// The trivia text in its column, as many lines as it takes: nothing the service sends is cut.
-fn wrap(m: &dyn Measure, text: &str, budget: f32) -> Lines {
+pub(super) fn wrap(m: &dyn Measure, text: &str, budget: f32) -> Lines {
     let size = theme::size::CAPTION;
     let mut lines = Vec::new();
     let (mut start, mut end) = (0, 0);
@@ -788,30 +795,57 @@ fn wrap(m: &dyn Measure, text: &str, budget: f32) -> Lines {
 
 /// The trivia pill, its source named under the text; `old` is the line fading out under the one
 /// fading in.
+fn source_mark(source: Source) -> Option<(plx_ui::icons::Icon, &'static str)> {
+    use plx_ui::icons::Icon;
+    let mark = match source {
+        Source::Wikipedia => Icon::Wikipedia,
+        Source::Fandom => Icon::Fandom,
+        Source::Reddit => Icon::Reddit,
+        Source::Mine => return None,
+    };
+    source.name().map(|name| (mark, name))
+}
+
+/// The room the source line takes under the text: none for a line that names no source.
+pub(super) fn source_height(source: Source) -> f32 {
+    if source_mark(source).is_some() { TRIVIA_SOURCE } else { 0.0 }
+}
+
+pub(super) fn source_width(m: &dyn Measure, source: Source) -> Option<f32> {
+    source_mark(source).map(|(_, name)| SOURCE_MARK + 10.0 + m.width_str(name, theme::size::MICRO, false))
+}
+
+/// The bulb, and [`trivia_text`]: the pause pill and the card shown while playing draw the same.
+pub(super) fn trivia_bulb(p: Painter, r: Rect, ink: [f32; 4]) {
+    let bulb = Rect::new(r.x + 24.0, r.cy() - 14.0, 28.0, 28.0);
+    plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, ink);
+}
+
+/// A line's text beside the bulb of glass `r`, its source's mark and name under it, centred as one
+/// block.
+pub(super) fn trivia_text(p: Painter, r: Rect, lines: &Lines, source: Source, ink: [f32; 4], source_ink: [f32; 4]) {
+    let x = r.x + TRIVIA_LEAD;
+    let sz = theme::size::CAPTION;
+    let top = r.cy() - (TRIVIA_LINE * lines.len() as f32 + source_height(source)) * 0.5;
+    let row = |i: usize| plx_gfx::text::text_vcenter_y(sz, 0, top + TRIVIA_LINE * (i as f32 + 0.5));
+    for (i, l) in lines.iter().enumerate() {
+        p.text(l.as_ptr(), x, row(i), sz, ink, 0, 0);
+    }
+    let Some((mark, name)) = source_mark(source) else { return };
+    let cy = top + TRIVIA_LINE * lines.len() as f32 + TRIVIA_SOURCE * 0.5 + 4.0;
+    plx_ui::icons::draw(p, mark, Rect::new(x, cy - SOURCE_MARK * 0.5, SOURCE_MARK, SOURCE_MARK), source_ink);
+    let (name, sz) = (cstr(name), theme::size::MICRO);
+    p.text(name.as_ptr(), x + SOURCE_MARK + 10.0, plx_gfx::text::text_vcenter_y(sz, 0, cy), sz, source_ink, 0, 0);
+}
+
 fn draw_trivia(
     p: Painter, r: Rect, line: (&(Lines, Source), f32), old: Option<(&(Lines, Source), f32)>, n: usize, at: usize, focus: f32,
 ) {
     let r = Rect { y: r.y - model::FOCUS_LIFT * focus, ..r }.scaled(1.0 + 0.04 * focus);
     glass(p, r, 36.0_f32.min(r.h * 0.5), focus);
-    let bulb = Rect::new(r.x + 24.0, r.cy() - 14.0, 28.0, 28.0);
-    plx_ui::icons::draw(p, plx_ui::icons::Icon::Bulb, bulb, theme::TEXT_PRIMARY);
-    let x = r.x + TRIVIA_LEAD;
-    let sz = theme::size::CAPTION;
+    trivia_bulb(p, r, theme::TEXT_PRIMARY);
     for ((lines, source), alpha) in [Some(line), old].into_iter().flatten() {
-        let q = p.alpha(alpha);
-        let top = r.cy() - (TRIVIA_LINE * lines.len() as f32 + TRIVIA_SOURCE) * 0.5;
-        let row = |i: usize| plx_gfx::text::text_vcenter_y(sz, 0, top + TRIVIA_LINE * (i as f32 + 0.5));
-        for (i, l) in lines.iter().enumerate() {
-            q.text(l.as_ptr(), x, row(i), sz, theme::TEXT_PRIMARY, 0, 0);
-        }
-        let cy = top + TRIVIA_LINE * lines.len() as f32 + TRIVIA_SOURCE * 0.5 + 4.0;
-        let mark = match source {
-            Source::Wikipedia => plx_ui::icons::Icon::Wikipedia,
-            Source::Fandom => plx_ui::icons::Icon::Fandom,
-        };
-        plx_ui::icons::draw(q, mark, Rect::new(x, cy - SOURCE_MARK * 0.5, SOURCE_MARK, SOURCE_MARK), theme::TEXT_SECONDARY);
-        let (name, sz) = (cstr(source.name()), theme::size::MICRO);
-        q.text(name.as_ptr(), x + SOURCE_MARK + 10.0, plx_gfx::text::text_vcenter_y(sz, 0, cy), sz, theme::TEXT_SECONDARY, 0, 0);
+        trivia_text(p.alpha(alpha), r, lines, *source, theme::TEXT_PRIMARY, theme::TEXT_SECONDARY);
     }
     // the pager, when there is more than one line to page
     let dots = if n > 1 { n } else { 0 };

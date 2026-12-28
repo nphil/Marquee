@@ -134,8 +134,8 @@ his profile.
   `session/mray_link.rs` (import door `marquee-mray-import.json` `{url, token}` switches it on), page
   `screens/src/settings_mray.rs`. Pure model, placement and spring motion: `appkit/src/mray.rs`; the
   layer inside `PlayerScreen`: `screens/src/player/mray.rs` (hides with the HUD, so the panel dim covers
-  it). Requests go only through `PreferenceCmd::MrayScene` / `MrayPrepare`, which the app drops unless
-  the plugin is ready; `prepare` is sent once per title, 5 s in, and again when a video-copying conversion starts over. Reduced motion reads
+  it). The page's requests go only through `PreferenceCmd::Mray*`, which the app drops unless the plugin
+  is ready; `prepare` is sent once per title, 5 s in, and again when a video-copying conversion starts over. Reduced motion reads
   `PLX_REDUCED_MOTION` (no app setting exists yet).
   - **The frame.** An answer belongs to one frame: the ask, the cache and the running pause are keyed by
     title and playhead, 120 ms apart at most. A conversion that copies the video is labelled from its
@@ -150,17 +150,32 @@ his profile.
     name (`mentioned`) get a pill, never while the service is still finding; `name_pills` fits them
     between the Cast dock and the trivia pill. The dock's photos and "+N" count only people not already
     on screen as a tag or pill; the row of circles opens only from the dock and lists everyone. The
-    trivia pill is the bulb, the text, a source line under it (the site's mark and name) and the
-    pager's dots. The fill is `theme::MRAY_GLASS`.
+    trivia pill is the bulb, the text, a source line under it (the site's mark and name; none for the
+    owner's own lines, source `mine`) and the pager's dots. The fill is `theme::MRAY_GLASS`.
   - **Focus.** It stays on the transport (OK resumes) until Up from the transport's top row, and while
     M-Ray holds it no transport control keeps its focused look. Down leaves; Back hides M-Ray and lands
     on the progress bar; Play/Pause resumes from anywhere. The key chip shows Up twice from the progress
     bar or below and once from the buttons row.
   - **Frames at rest.** Nothing in M-Ray asks for a frame once its springs have landed and the key chip
     has faded; only the app-wide 2 s keepalive presents (`machine/src/present.rs`).
+  - **Playback card.** One trivia line in the top left while a film or episode plays (bottom holds
+    the transport, Skip and Up Next; bottom centre captions; top right clock and notices). Schedule and
+    motion are pure (`appkit/src/mray_card.rs`: gaps, limits and timings are its constants), the page's
+    "is the picture clear" and the drawing are `screens/src/player/mray_card.rs`. It is off while paused,
+    any HUD, panel, stats read-out, busy or stall read-out, seek, Skip / Up Next, a marker (from one
+    card's length before it) or a sign subtitle in that corner; anything of these, or a playhead jump,
+    sends a card that is up away. Lines come from `GET /v1/trivia` (`PreferenceCmd::MrayTrivia`, dropped
+    unless ready and "Trivia while watching" is on: `MrayLink::watching_off`); only `fresh` ones with an
+    `id`, two text lines at most, a longer one passed over. Frames are asked for only while it moves.
+  - **Shown lines.** A line 3 s on screen, on the card or on the pause pill (once a pause), is reported
+    with `POST /v1/trivia/shown`. A service without `/v1/trivia` is not asked again for that title.
+  - **Stored pages.** Opening a Discover title or performer page sends `POST /v1/opened` once a run
+    (`src/app/requests.rs`). When Seerr cannot be reached, times out or fails (never on a refusal or
+    unknown person) the performer page reads `GET /v1/person` with Seerr's own parsers.
   - **Person page.** The Requests page when Seerr is set up, else Plex's own person page for someone the
     title credits, else the press does nothing.
-  - **Simulator.** `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`; `mraykeys` (default
+  - **Simulator.** `mray_link` / `mray_mode` scene keys, `tests/mock_mray.py`; `mraycard` (a presence
+    0..1) draws the card at once, held there (scene `mray-card`); `mraykeys` (default
     `up,up,down,ok`) sends keys once M-Ray is up and still. `mray-loading` settles in 700 ms (the reply
     poll never lets it rest longer). `tools/mray_real.py` renders the same page over a given still and
     reply json (`+chip` captures while the key chip is up); film stills are never committed.

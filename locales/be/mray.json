@@ -4,6 +4,8 @@
   "mray.copy": "Паказвае, хто ў кадры, астатніх акцёраў і цікавосткі, калі фільм на паўзе. Таксама знаходзіць іншыя фота акцёра.",
   "mray.enabled": "M-Ray",
   "mray.enabled_detail": "Акцёры і цікавосткі на паўзе",
+  "mray.watching": "Цікавыя факты падчас прагляду",
+  "mray.watching_detail": "Часам маленькая картка на экране",
   "mray.section_connection": "Падключэнне",
   "mray.address": "Сервер NAS",
   "mray.address_detail": "https:// або http://",

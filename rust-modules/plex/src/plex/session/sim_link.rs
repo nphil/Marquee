@@ -35,7 +35,7 @@ pub(super) fn mdblist() -> Option<MdbListLink> {
 /// The mock M-Ray service: the harness's loopback listener, when the scene turns M-Ray on.
 pub(super) fn mray() -> Option<MrayLink> {
     static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| plx_base::devtrig::read("mray").is_some_and(|v| v == "on"));
-    (*ON).then(base).flatten().map(|url| MrayLink { url: url.into(), token: "demo-mray-token".into(), enabled: true })
+    (*ON).then(base).flatten().map(|url| MrayLink { url: url.into(), token: "demo-mray-token".into(), enabled: true, watching_off: false })
 }
 
 pub(super) fn arr(kind: ArrKind) -> Option<ArrLink> {

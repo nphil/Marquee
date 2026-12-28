@@ -28,6 +28,7 @@ pub mod input;
 pub mod overlay;
 mod prefetch;
 mod mray;
+mod mray_card;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]
@@ -241,6 +242,7 @@ pub struct PlayerScreen {
     prefetch: prefetch::Prefetch,
     /// M-Ray, the pause screen's cast layer: dormant (and free) while the plugin is off.
     mray: mray::Layer,
+    mray_card: mray_card::CardLayer,
 }
 
 impl PlayerScreen {
@@ -274,6 +276,7 @@ impl PlayerScreen {
             compiled,
             prefetch: prefetch::Prefetch::default(),
             mray: mray::Layer::new(),
+            mray_card: Default::default(),
         }
     }
 
@@ -642,6 +645,7 @@ impl PlayerScreen {
         mix(plx_media::player::active_bitmap_key(pos).unwrap_or(0) as u64);
         mix(u64::from(hud_up));
         mix(self.mray.fingerprint(now));
+        mix(self.mray_card_fingerprint(now));
         // a style picker's sample line follows the picks it previews
         if self.hud_policy == HudPolicy::Preview {
             mix(0x5A17 + (u64::from(self.model.sub_size.index()) << 8) + (u64::from(self.model.sub_position.index()) << 16)
@@ -963,6 +967,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Machine<H> for PlayerScreen 
                 self.publish();
                 self.step_prefetch(tick, cx, fx);
                 self.step_mray(tick, cx, fx);
+                self.step_mray_card(tick, cx, fx);
                 Handled::Yes
             }
             ScreenEvent::Unmount => {
@@ -2707,6 +2712,7 @@ impl<H: PlayerLike + crate::registry::MetadataLike> Screen<H> for PlayerScreen {
         // terminal `Error` (which is not `is_busy()`, so it does not pin the HUD) keeps its message
         // instead of vanishing with the 4.5 s linger. AFTER the transport, so it is never dimmed by
         // the scrim; BEFORE the overlay panels, which the container draws above this page.
+        self.draw_mray_card(f.painter, now);
         self.draw_mray(f, ps, now);
         plx_appkit::player_hud::classic::draw_readout(ps, self.busy, now, self.failure_sel, f.measure);
         if self.repair_alert.visible() {

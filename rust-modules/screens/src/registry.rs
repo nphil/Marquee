@@ -388,8 +388,9 @@ pub enum PreferenceCmd {
     /// session's ticketed update; `reply` learns whether it is durable. A switch edit also tells the
     /// service to enable or disable itself. The token rides only in the stored link.
     MrayLink { change: plx_plex::plex::session::MrayChange, reply: std::sync::mpsc::Sender<bool> },
-    /// The stored link as the page may know it: the address, whether a token is set, whether it is on.
-    MrayRead { reply: std::sync::mpsc::Sender<(String, bool, bool)> },
+    /// The stored link as the page may know it: the address, whether a token is set, whether it is
+    /// on, and whether trivia may show while a title plays.
+    MrayRead { reply: std::sync::mpsc::Sender<(String, bool, bool, bool)> },
     /// Ask the stored service for its status (it answers while switched off, too).
     MrayStatus { reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::Status, plx_plex::plex::mray::MrayError>> },
     /// The pause screen's scene of title `item` at `position_ms`. Answered only while the link is
@@ -398,6 +399,11 @@ pub enum PreferenceCmd {
     /// Title `item` started playing: the service is asked to get it ready, and nothing waits for the
     /// answer. Dropped unless the link is switched on and complete.
     MrayPrepare { item: String, kf: Option<plx_plex::plex::mray::Keyframe> },
+    /// The trivia of title `item`, for the card shown while it plays. The sender is dropped unless the
+    /// link is switched on and complete and "Trivia while watching" is on.
+    MrayTrivia { item: String, reply: std::sync::mpsc::Sender<Result<plx_plex::plex::mray::TitleTrivia, plx_plex::plex::mray::MrayError>> },
+    /// These trivia lines were on screen long enough to read; nothing waits for the answer.
+    MrayShown { ids: Vec<u64> },
     /// A performer's photos. The answers come down the channel as the service collects them, the
     /// last one with `building` off. The sender is dropped after it, at a failure, and at once
     /// unless the link is switched on and complete.

@@ -159,7 +159,7 @@ fn parse(app: App, bytes: &[u8]) -> Result<Link, Refusal> {
     if app == App::Mray {
         let url = MrayLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
         let token = MrayLink::normalize_token(field("token")?).ok_or(Refusal::Key)?;
-        return Ok(Link::Mray(MrayLink { url, token, enabled: false }));
+        return Ok(Link::Mray(MrayLink { url, token, ..Default::default() }));
     }
     let url = BazarrLink::normalize_url(field("url")?).map_err(|_| Refusal::Address)?;
     let api_key = BazarrLink::normalize_key(field("api_key")?).ok_or(Refusal::Key)?;
@@ -370,7 +370,7 @@ mod tests {
         let dir = scratch("mray");
         let path = write_for(App::Mray, &dir, 0o600, r#"{"url":"https://mray.example.net/","token":" tok-123 "}"#);
         let Ok(Link::Mray(link)) = read(App::Mray, &path) else { panic!("a good file") };
-        assert_eq!(link, MrayLink { url: "https://mray.example.net".into(), token: "tok-123".into(), enabled: false });
+        assert_eq!(link, MrayLink { url: "https://mray.example.net".into(), token: "tok-123".into(), ..Default::default() });
         assert!(App::Mray.apply(&Session::default(), Link::Mray(link)).mray().is_ready());
         assert_eq!(parse(App::Mray, br#"{"url":"https://m.example.net"}"#).unwrap_err(), Refusal::NotJson);
         assert_eq!(parse(App::Mray, br#"{"url":"https://m.example.net","token":"a b"}"#).unwrap_err(), Refusal::Key);

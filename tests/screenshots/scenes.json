@@ -149,6 +149,16 @@
   ],
   "review_scenes": [
     {
+      "name": "mray-card",
+      "state": "The trivia card over a playing film, top left: the `mraycard` trigger draws the first line of the M-Ray stand-in that fits, held at rest, with the HUD gone. The clock sink plays from the resume point and clockstop holds it at 7:26 while still playing.",
+      "mray_link": true,
+      "triggers": {"play": "102", "clocksink": "", "simvideo": "", "clockstop": "446020", "mraycard": "1"},
+      "after_ms": 14000,
+      "expect": ["simvideo: first picture decoded", "clockstop: clock held at 446020 ms", "mraycard: line laid out"],
+      "expect_http": [{"path": "/v1/trivia"}],
+      "outputs": [{"file": "mray-card.jpg", "size": "1920x1080"}]
+    },
+    {
       "name": "mray-cast",
       "state": "The pause screen with M-Ray on after Up, Up, Down and OK: the cast row open from the Cast dock, under the tags, and the key hint in a top corner.",
       "mray_link": true,
