@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.26.1
 
 - A Dolby Vision film that stores a picture checksum behind each frame's dynamic metadata (the UHD Blu-ray of John Wick) no longer plays with sound and a black picture: the metadata is handed to the TV last, where it looks for it.
 
