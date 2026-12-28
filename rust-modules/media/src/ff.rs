@@ -3950,6 +3950,9 @@ const HEVC_NAL_DV_RPU: u8 = 62;
 /// wraps each enhancement-layer NAL in. It is what `dovi_tool demux` splits the enhancement layer
 /// out by, and what `dovi_tool convert --discard` drops.
 const HEVC_NAL_DV_EL: u8 = 63;
+/// HEVC end of sequence and end of bitstream: the only NALs that may follow an RPU.
+const HEVC_NAL_EOS: u8 = 36;
+const HEVC_NAL_EOB: u8 = 37;
 
 /// `nuh_layer_id` of an HEVC NAL (`nal` starts at the 2-byte NAL header): bit 0 of byte 0 is the
 /// high bit, the top five bits of byte 1 the rest. Zero throughout a single-layer stream.
@@ -4177,6 +4180,10 @@ fn h264_is_rap(nal: &[u8], intra_ok: bool) -> bool {
 /// ([`dovi_converts_to_p81`]). Every enhancement-layer NAL ([`is_dv_enhancement_layer`]) is
 /// dropped and every RPU is rewritten by [`rewrite_dv_rpu_p7_to_p81`], so what leaves here is the
 /// single-layer stream the Load payload declares (`DolbyHdrInfo profileId 8`).
+///
+/// A Dolby Vision RPU leaves here as the last NAL of its access unit. A file may store a suffix SEI
+/// behind it (the picture hash of the *John Wick* UHD Blu-ray, on every frame), and LG's decoder then
+/// does not find the dynamic metadata: the picture is black while the clock runs on.
 unsafe fn packet_to_annexb(
     data: *const u8,
     size: usize,
@@ -4224,6 +4231,9 @@ unsafe fn packet_to_annexb(
     // pass 2: emit each NAL as 00 00 00 01 + bytes, dropping per-frame HDR10+ SEI (HEVC) and, on a
     // converted Dolby Vision Profile 7, the enhancement layer (its RPUs are rewritten instead)
     let sc = [0u8, 0, 0, 1];
+    // where the RPU went in `out`, and where the NALs that end the sequence start
+    let mut rpu_at: Option<(usize, usize)> = None;
+    let mut end_at: Option<usize> = None;
     let mut i = 0usize;
     while i + nls <= size {
         let mut nl = 0usize;
@@ -4256,8 +4266,10 @@ unsafe fn packet_to_annexb(
                                 rpu.len()
                             ));
                         }
+                        let at = out.len();
                         out.extend_from_slice(&sc);
                         out.extend_from_slice(&rpu);
+                        rpu_at = Some((at, out.len()));
                     }
                     None => {
                         let n = DV_RPU_FAILED.fetch_add(1, Ordering::Relaxed) + 1;
@@ -4295,9 +4307,23 @@ unsafe fn packet_to_annexb(
                 }
             }
         }
+        let at = out.len();
         out.extend_from_slice(&sc);
         out.extend_from_slice(nal);
+        if is_hevc {
+            match (nal[0] >> 1) & 0x3f {
+                HEVC_NAL_DV_RPU => rpu_at = Some((at, out.len())),
+                HEVC_NAL_EOS | HEVC_NAL_EOB => end_at = end_at.or(Some(at)),
+                _ => {}
+            }
+        }
         i += nl;
+    }
+    if let Some((from, to)) = rpu_at {
+        let last = end_at.unwrap_or(out.len());
+        if to < last {
+            out[from..last].rotate_left(to - from);
+        }
     }
     is_key
 }
