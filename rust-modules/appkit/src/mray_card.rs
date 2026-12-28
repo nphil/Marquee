@@ -207,6 +207,17 @@ impl Card {
         self.last_pause = Some(now);
     }
 
+    /// For staged captures: takes `rk` as the title playing. True once for it, when the caller has
+    /// to ask for its lines without the wait [`Card::tick`] keeps.
+    pub fn stage(&mut self, rk: &str) -> bool {
+        if rk == self.rk {
+            return false;
+        }
+        self.rk = rk.to_string();
+        self.inflight = true;
+        true
+    }
+
     /// The first delivered line `fits` accepts, shown or not: for staged captures.
     pub fn first_line(&self, fits: impl Fn(&Trivia) -> bool) -> Option<&Trivia> {
         self.lines.iter().find(|t| fits(t))

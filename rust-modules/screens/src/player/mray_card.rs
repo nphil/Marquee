@@ -167,9 +167,7 @@ impl PlayerScreen {
         if rk.is_empty() {
             return;
         }
-        // the model is used only to ask and to hold the answer
-        let watch = Watch { now: u32::MAX, rk: &rk, episode: false, position_ms: 0, duration_ms: 0, clear: false };
-        if layer.card.tick(watch, |_| false) == Act::Ask {
+        if layer.card.stage(&rk) {
             self.ask_mray_trivia(rk, fx);
         } else if self.mray_card.laid.is_none() {
             if let Some(t) = self.mray_card.card.first_line(|t| fits(m, t)) {
