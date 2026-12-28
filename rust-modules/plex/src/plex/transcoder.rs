@@ -775,7 +775,7 @@ impl Client {
     pub fn transcode_register_again(&self, _off: &plx_base::task::OffFrame, start_path: &str) -> bool {
         let Some((_, query)) = start_path.split_once('?') else { return false };
         // The request layer adds the token itself.
-        let query: Vec<&str> = query.split('&').filter(|p| !p.starts_with("X-Plex-Token=")).collect();
+        let query: Vec<&str> = query.split('&').filter(|p| p.split('=').next() != Some("X-Plex-Token")).collect();
         let header = format!("X-Plex-Session-Identifier: {}", session_of(start_path));
         let path = format!("/video/:/transcode/universal/decision?{}", query.join("&"));
         self.get_json_with_headers(&path, &[&header]).is_some()

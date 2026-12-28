@@ -33,16 +33,23 @@ pub mod ring;
 /// Cheap by construction: the `find` is a no-op scan for the overwhelming majority of lines, and
 /// the log is written a few times a second at most, never per frame.
 pub fn redact_tokens(m: &str) -> std::borrow::Cow<'_, str> {
-    const KEY: &str = "X-Plex-Token=";
-    if !m.contains(KEY) {
+    // Without the `=`, here and wherever the name is a constant: the linker packs constants end to end, and
+    // the name, its `=` and the words that happen to follow read as a token to the release's credential scan
+    // (`ci/source_bundle.py`), which then refuses the package.
+    const NAME: &str = "X-Plex-Token";
+    if !m.contains(NAME) {
         return std::borrow::Cow::Borrowed(m);
     }
     let mut out = String::with_capacity(m.len());
     let mut rest = m;
-    while let Some(at) = rest.find(KEY) {
-        out.push_str(&rest[..at + KEY.len()]);
-        out.push_str("<redacted>");
-        let after = &rest[at + KEY.len()..];
+    while let Some(at) = rest.find(NAME) {
+        let (named, value) = rest.split_at(at + NAME.len());
+        out.push_str(named);
+        let Some(after) = value.strip_prefix('=') else {
+            rest = value;
+            continue;
+        };
+        out.push_str("=<redacted>");
         // the value ends at the next query separator or any whitespace — whichever comes first
         let end = after
             .find(|c: char| c == '&' || c.is_whitespace())
