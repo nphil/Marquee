@@ -793,8 +793,7 @@ pub(super) fn wrap(m: &dyn Measure, text: &str, budget: f32) -> Lines {
     lines
 }
 
-/// The trivia pill, its source named under the text; `old` is the line fading out under the one
-/// fading in.
+/// The site's mark and name; none for the owner's own lines.
 fn source_mark(source: Source) -> Option<(plx_ui::icons::Icon, &'static str)> {
     use plx_ui::icons::Icon;
     let mark = match source {
@@ -838,6 +837,8 @@ pub(super) fn trivia_text(p: Painter, r: Rect, lines: &Lines, source: Source, in
     p.text(name.as_ptr(), x + SOURCE_MARK + 10.0, plx_gfx::text::text_vcenter_y(sz, 0, cy), sz, source_ink, 0, 0);
 }
 
+/// The trivia pill, its source named under the text; `old` is the line fading out under the one
+/// fading in.
 fn draw_trivia(
     p: Painter, r: Rect, line: (&(Lines, Source), f32), old: Option<(&(Lines, Source), f32)>, n: usize, at: usize, focus: f32,
 ) {

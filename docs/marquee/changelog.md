@@ -1,6 +1,6 @@
 # Marquee changelog
 
-## Unreleased
+## 0.26.0
 
 - With M-Ray on, a small card with one line of trivia now comes up in the top left corner now and then while a film or episode plays: at most twice in an episode and three times in a film, never near the start or the end, and never over the controls. It takes no key and can be turned off with "Trivia while watching" on the M-Ray settings page.
 - Trivia can come from Reddit, shown with its site mark, or be a line the owner wrote, which names no source. A line already read on the pause screen is not repeated on the card.
