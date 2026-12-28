@@ -3224,7 +3224,11 @@ fn watch_stalls(ps: &mut crate::route::PlaybackSession, pa: &mut super::adapter:
     use super::stall_watch::Action;
     let obs = stall_observation(ps, pa);
     let watch = pa.stall_watch();
-    let (notice, action) = watch.step(now, obs);
+    let (mut notice, action) = watch.step(now, obs);
+    // The wait has its own words ([`super::start_wait_text`]), and the network is not the hold-up.
+    if SHARED.start_refused.load(Acquire) {
+        notice = super::stall_watch::Notice::None;
+    }
     let restarts = watch.restarts();
     SHARED.stall_notice.store(notice as u8, Relaxed);
     SHARED.dg_stall_restarts.store(restarts, Relaxed);

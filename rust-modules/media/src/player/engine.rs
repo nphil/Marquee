@@ -2435,11 +2435,12 @@ fn start_bufferfeed_inner(
             crate::ff::native_audio::reset();
             splice_ready = session_rate == super::RATE_NORMAL && crate::route::copies_video_progressively(ps);
             let mode = if splice_ready { splice::Mode::Keep } else { splice::Mode::Off };
+            let again = crate::route::conversion_client(ps);
             // A clock-only reader (a sidecar) reads no subtitle: the demuxer keeps what it enumerates.
             SHARED.side_subs_owner.store(side_target.as_ref().is_some_and(|t| !t.clock_only()), Ordering::Release);
             stream_th = plx_base::task::spawn_off_frame_keeping("demux", move |off| {
                 plx_net::stream::set_thread_keepalive(keepalive);
-                crate::ff::demux(off, origin, path, acodec, abr, auto_original, aqp, aqap, hsp, opus_tx, mode)
+                crate::ff::demux(off, origin, path, acodec, abr, auto_original, aqp, aqap, hsp, opus_tx, mode, again)
             });
             if stream_th.is_none() {
                 SHARED.side_subs_owner.store(false, Ordering::Release);
@@ -3154,7 +3155,8 @@ pub(crate) fn spawn_continuation(
     let hsp = threads::SendPtr(&mut **hs as *mut HttpStream);
     plx_base::task::spawn_off_frame_keeping("demux", move |off| {
         plx_net::stream::set_thread_keepalive(keepalive);
-        crate::ff::demux(off, origin, path, acodec, None, None, aqp, aqap, hsp, None, splice::Mode::Continue)
+        // A refused session is the splice's to answer: it plays out and reloads.
+        crate::ff::demux(off, origin, path, acodec, None, None, aqp, aqap, hsp, None, splice::Mode::Continue, None)
     })
 }
 

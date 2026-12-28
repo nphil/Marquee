@@ -4946,10 +4946,46 @@ fn hls_open_plain(
 
 /// Why a progressive media open produced no source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MediaOpenFail {
+pub(crate) enum MediaOpenFail {
     /// Teardown won; not a playback failure.
     Aborted,
+    /// The server refused to start the conversion ([`crate::start_again`]).
+    Refused,
     Failed,
+}
+
+impl MediaOpenFail {
+    /// What an open of `path` that ended in `status` (0: no answer) failed as.
+    fn of(path: &str, status: c_int) -> Self {
+        if crate::start_again::refused(path, status) { Self::Refused } else { Self::Failed }
+    }
+}
+
+/// Publish what a curl open of `path` came to: the same two diagnostics the plaintext open does.
+fn curl_opened(
+    path: &str,
+    opened: Result<Box<crate::curlio::CurlSource>, crate::curlio::OpenErr>,
+) -> Result<(Src, i64), MediaOpenFail> {
+    match opened {
+        Ok(cs) => {
+            let (st, size) = (cs.status(), cs.size());
+            SHARED.file_size.store(size, Ordering::Release);
+            SHARED.dg_http_status.store(st, Ordering::Relaxed);
+            crate::player::log(&format!("ff: open https status={st} clen={size}"));
+            Ok((Src::Curl(cs), size))
+        }
+        Err(crate::curlio::OpenErr::Aborted) => Err(MediaOpenFail::Aborted),
+        Err(e) => {
+            // A status we could not stream is worth publishing; a transport failure has
+            // no status, and 0 is how the panel already spells "never answered".
+            let st = if let crate::curlio::OpenErr::Status(st) = e { st } else { 0 };
+            if st != 0 {
+                SHARED.dg_http_status.store(st, Ordering::Relaxed);
+            }
+            crate::player::log(&format!("ff: https open FAILED: {e:?}"));
+            Err(MediaOpenFail::of(path, st))
+        }
+    }
 }
 
 /// Open an https redirect target on the curl source at byte `at`. The reservation publishes
@@ -5007,23 +5043,7 @@ fn open_plain_progressive(
                 size,
             ))
         }
-        Ok(Opened::Tls(t)) => match open_curl_hop(&t.url(), 0, aq_p) {
-            Ok(cs) => {
-                let (st, size) = (cs.status(), cs.size());
-                SHARED.file_size.store(size, Ordering::Release);
-                SHARED.dg_http_status.store(st, Ordering::Relaxed);
-                crate::player::log(&format!("ff: open https status={st} clen={size}"));
-                Ok((Src::Curl(cs), size))
-            }
-            Err(crate::curlio::OpenErr::Aborted) => Err(MediaOpenFail::Aborted),
-            Err(e) => {
-                if let crate::curlio::OpenErr::Status(st) = e {
-                    SHARED.dg_http_status.store(st, Ordering::Relaxed);
-                }
-                crate::player::log(&format!("ff: https open FAILED: {e:?}"));
-                Err(MediaOpenFail::Failed)
-            }
-        },
+        Ok(Opened::Tls(t)) => curl_opened(path, open_curl_hop(&t.url(), 0, aq_p)),
         Err(e) => {
             if unsafe { crate::aq::aq_is_aborted(aq_p) } {
                 return Err(MediaOpenFail::Aborted);
@@ -5031,7 +5051,7 @@ fn open_plain_progressive(
             let st = plx_net::stream::hs_status(hs_p);
             SHARED.dg_http_status.store(st, Ordering::Relaxed);
             crate::player::log(&format!("ff: http_open FAILED status={st} ({e:?})"));
-            Err(MediaOpenFail::Failed)
+            Err(MediaOpenFail::of(path, st))
         }
     }
 }
@@ -9557,6 +9577,7 @@ mod pre_audio_headroom_tests {
 /// what keeps the `plex.direct` hostname TLS validates against intact all the way down here
 /// (`net/origin.rs`). `hs` is still passed on both paths — it is the Engine's, and it stays
 /// unused (fd = -1, published as `SHARED.hs_ptr`) when the origin turns out to be https.
+/// `again` is the server a refused conversion is asked for again on ([`crate::start_again`]).
 pub fn demux(
     off: &plx_base::task::OffFrame,
     origin: plx_plex::plex::Origin,
@@ -9569,6 +9590,7 @@ pub fn demux(
     hs: SendPtr<HttpStream>,
     mut opus_metadata: Option<std::sync::mpsc::Sender<Option<(i64, Vec<u8>)>>>,
     mode: splice::Mode,
+    again: Option<&'static plx_plex::plex::Client>,
 ) {
     // A continuation (`player::splice`) feeds queues another producer filled: it replaces nothing
     // that one published about the film.
@@ -9755,41 +9777,38 @@ pub fn demux(
                 // before anything else can fail, because the read-out panel is the first thing anybody
                 // looks at when a part will not play and it must mean the same thing either way.
                 let open_began = std::time::Instant::now();
-                let (src, size) = if origin.is_tls() {
-                    let reservation = curl_open
-                        .take()
-                        .expect("TLS reserved its abort handle above");
-                    match crate::curlio::CurlSource::open_reserved(&url, 0, reservation) {
-                        Ok(cs) => {
-                            let (st, size) = (cs.status(), cs.size());
-                            SHARED.file_size.store(size, Ordering::Release);
-                            SHARED.dg_http_status.store(st, Ordering::Relaxed);
-                            crate::player::log(&format!("ff: open https status={st} clen={size}"));
-                            (Src::Curl(cs), size)
+                let mut server = again.map(|client| crate::start_again::Plex {
+                    off,
+                    client,
+                    path: &path,
+                    aborted: || crate::aq::aq_is_aborted(aq_p),
+                });
+                let opened = crate::start_again::open(
+                    server.as_mut().map(|s| s as &mut dyn crate::start_again::Server),
+                    || {
+                        if !origin.is_tls() {
+                            // Redirects followed; an https hop comes back as the curl source.
+                            return open_plain_progressive(hs_p, &origin, &path, aq_p);
                         }
-                        Err(e) => {
-                            // A status we could not stream is worth publishing; a transport failure has
-                            // no status, and 0 is how the panel already spells "never answered".
-                            if let crate::curlio::OpenErr::Status(st) = e {
-                                SHARED.dg_http_status.store(st, Ordering::Relaxed);
-                            }
-                            crate::player::log(&format!("ff: https open FAILED: {e:?}"));
-                            SHARED.fail_demux(DemuxExitClass::HttpsOpenFailed);
-                            break;
-                        }
+                        curl_opened(&path, match curl_open.take() {
+                            Some(reservation) => crate::curlio::CurlSource::open_reserved(&url, 0, reservation),
+                            None => open_curl_hop(&url, 0, aq_p),
+                        })
+                    },
+                );
+                let (src, size) = match opened {
+                    Ok(opened) => opened,
+                    Err(MediaOpenFail::Aborted) => {
+                        crate::player::log("ff: aborted during open");
+                        break;
                     }
-                } else {
-                    // Redirects followed; an https hop comes back as the curl source.
-                    match open_plain_progressive(hs_p, &origin, &path, aq_p) {
-                        Ok(opened) => opened,
-                        Err(MediaOpenFail::Aborted) => {
-                            crate::player::log("ff: aborted during open");
-                            break;
-                        }
-                        Err(MediaOpenFail::Failed) => {
-                            SHARED.fail_demux(DemuxExitClass::HttpOpenFailed);
-                            break;
-                        }
+                    Err(MediaOpenFail::Refused | MediaOpenFail::Failed) => {
+                        SHARED.fail_demux(if origin.is_tls() {
+                            DemuxExitClass::HttpsOpenFailed
+                        } else {
+                            DemuxExitClass::HttpOpenFailed
+                        });
+                        break;
                     }
                 };
 

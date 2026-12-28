@@ -94,6 +94,11 @@ and seeks by time via `av_seek_frame` (libavformat's own Cues index).
   made or was refused (`export_epoch`, `export_refused`), reopens quietly at the playhead the way a
   stall restart does; a refusal is retried once per playback. No signal inside the app says "frames
   shown but no video signal" (that is the TV's capture service), so the freeze watch does not guess.
+- `../start_again.rs` — a conversion the server refuses to start (`start.mkv` answered 404: its folder
+  for temporary files is full). The demuxer's open ends this app's own leftover conversions there,
+  registers the conversion again and repeats the open for 15 s; `Shared::start_refused` puts "Waiting for
+  the Plex server…" beside the spinner and, after the last refusal, makes the failure
+  `FailureKind::StartRefused`. A splice does not wait: it plays out and reloads, and that open does.
 - `stream_restart.rs` — the pure machine for a read that fails mid-film (`Shared::stream_read_lost`,
   set by `ff` only after a picture): `pump::drive_stream_restart` observes, steps it and carries the
   step out, and while a restart is owed the pump's source-failure branches and the stall watch are

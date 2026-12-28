@@ -937,6 +937,9 @@ pub struct Shared {
     /// DEMUX thread — the third writer of this block. 0/0 = no connection was ever made, which is
     /// a different failure from a connection that answered 401.
     pub dg_http_status: AtomicI32,
+    /// The server refused to start this playback's conversion: being asked again while the open is
+    /// pending, given up once the demuxer failed. Written by the demux thread ([`crate::start_again`]).
+    pub start_refused: AtomicBool,
     pub dg_net_rx: AtomicI64,
     /// How many times the freeze safety net has restarted this playback. The pump republishes its
     /// own count every tick, so the reset a restart's reload makes does not lose it.
@@ -1114,6 +1117,7 @@ impl Shared {
             dg_cb_err_num: AtomicI32::new(0),
             refusal_path: AtomicU8::new(RefusalPath::None as u8),
             dg_http_status: AtomicI32::new(0),
+            start_refused: AtomicBool::new(false),
             dg_transport_rc: AtomicI32::new(0),
             dg_transport_age_ms: AtomicI64::new(-1),
             dg_transport_reopen_failed: AtomicBool::new(false),
@@ -1864,6 +1868,7 @@ impl Shared {
         self.dg_cb_err_num.store(0, Ordering::Relaxed);
         self.refusal_path.store(RefusalPath::None as u8, Ordering::Relaxed);
         self.dg_http_status.store(0, Ordering::Relaxed);
+        self.start_refused.store(false, Ordering::Relaxed);
         self.dg_transport_rc.store(0, Ordering::Relaxed);
         self.dg_transport_age_ms.store(-1, Ordering::Relaxed);
         self.dg_transport_reopen_failed.store(false, Ordering::Relaxed);

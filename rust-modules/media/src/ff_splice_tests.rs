@@ -218,7 +218,7 @@ impl Player {
         let origin = plx_plex::plex::Origin::http("127.0.0.1", i32::from(port));
         let thread = std::thread::spawn(move || {
             let off = plx_base::task::OffFrame::for_test();
-            demux(&off, origin, "/session.mkv".into(), "ac3".into(), None, None, vp, ap, hp, None, splice::Mode::Keep)
+            demux(&off, origin, "/session.mkv".into(), "ac3".into(), None, None, vp, ap, hp, None, splice::Mode::Keep, None)
         });
         Player { video, audio, hs, thread: Some(thread), popped: Popped::default() }
     }
