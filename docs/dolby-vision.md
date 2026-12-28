@@ -66,6 +66,14 @@ server's `DOVI*` fields: such a stream is declared as what is fed (`profileId 8`
 otherwise, and is not `base_layer_unusable`, so the server may copy it. A host test holds the
 MEL rewrite to `dovi_tool`'s own mode-2 fixture byte for byte.
 
+**The RPU leaves as the last NAL of its access unit**, whatever the profile: `packet_to_annexb` moves
+any NAL stored behind it, except an end of sequence or bitstream, in front of it. Of 27 UHD films
+checked on 2026-12-28, 17 carry RPUs and one has something behind them: *John Wick* (2014), a suffix
+SEI with the picture hash (payload 132) on every frame. It played black on the dev set (screen
+captures, seven starts of seven) while the clock ran and no frame was reported dropped, and the
+kernel logged `DOVI_FWSync_GetRFOTTMetaData: RAW MD Not received from F/W`. A suffix SEI in front of
+the RPU does no harm: *Evil Dead Burn* carries some and shows its picture.
+
 **What it does not do.** The enhancement layer's own contribution is discarded: for a MEL that is
 nothing, for a FEL it is the residual detail the full enhancement layer adds above the base layer,
 exactly what `dovi_tool -m 2` discards — what reaches the panel is the base layer and the

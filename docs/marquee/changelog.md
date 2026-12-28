@@ -1,5 +1,9 @@
 # Marquee changelog
 
+## Unreleased
+
+- A Dolby Vision film that stores a picture checksum behind each frame's dynamic metadata (the UHD Blu-ray of John Wick) no longer plays with sound and a black picture: the metadata is handed to the TV last, where it looks for it.
+
 ## 0.26.0
 
 - With M-Ray on, a small card with one line of trivia now comes up in the top left corner now and then while a film or episode plays: at most twice in an episode and three times in a film, never near the start or the end, and never over the controls. It takes no key and can be turned off with "Trivia while watching" on the M-Ray settings page.

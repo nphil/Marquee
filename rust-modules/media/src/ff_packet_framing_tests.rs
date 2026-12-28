@@ -453,6 +453,23 @@ fn an_unconvertible_rpu_is_dropped_on_an_armed_feed() {
     assert_eq!(out, vec![0, 0, 0, 1, 0x02, 0x01, 0xAA]);
 }
 
+/// A suffix SEI stored behind the RPU goes in front of it, so the RPU ends the access unit; only the
+/// end of the sequence stays behind it. True of a converted Profile 7 and of a stream fed as it is.
+#[test]
+fn the_rpu_is_the_last_nal_of_its_access_unit() {
+    let bl = [0x02u8, 0x01, 0xAA];
+    let el = [0x7Eu8, 0x01, 0x02, 0x01, 0xBB];
+    let hash = [0x50u8, 0x01, 0x84, 0x01, 0xCC, 0x80];
+    let eos = [0x48u8, 0x01];
+    let framed = |nals: &[&[u8]]| nals.iter().flat_map(|n| [&[0, 0, 0, 1], *n].concat()).collect::<Vec<u8>>();
+    let p7 = rpu_fixture_nal(include_bytes!("../../../tests/fixtures/dovi-p7-mel-rpu.bin"));
+    let p8 = rpu_fixture_nal(include_bytes!("../../../tests/fixtures/dovi-p7-mel-to-81-rpu.bin"));
+    let (_, out) = to_annexb_p7(&avcc(&[&bl, &el, &p7, &hash]), &[]);
+    assert_eq!(out, framed(&[&bl, &hash, &p8]));
+    let (_, out) = to_annexb(&avcc(&[&bl, &p8, &hash, &eos]), true, &[]);
+    assert_eq!(out, framed(&[&bl, &hash, &p8, &eos]));
+}
+
 /// Unarmed (every stream that is not a converted Profile 7) nothing changes: enhancement-layer
 /// NALs and RPUs pass through exactly as they always did.
 #[test]
